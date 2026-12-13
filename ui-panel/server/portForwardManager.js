@@ -1,23 +1,40 @@
 const { spawn } = require('./utils/exec');
+const kubectlContext = require('./utils/kubectlContext');
+
+// requestId 后缀：同一毫秒内对同一 Service 的两次请求（并发对话）不能撞号，否则后一个会覆盖
+// map 里的条目，先结束的请求会杀掉别人的 port-forward、自己的进程却再没人 stop。
+let sequence = 0;
 
 class PortForwardManager {
   constructor() {
     this.activeProcesses = new Map();
   }
 
-  async startTemporary(serviceName, namespace = 'default', servicePort = 8000, localPort = 2020) {
-    const requestId = `${serviceName}-${Date.now()}`;
+  /**
+   * @param {object} [options]
+   * @param {string} [options.context] 目标集群的 kubectl context；不传时由 utils/exec 在 spawn 时刻注入活跃集群
+   */
+  async startTemporary(serviceName, namespace = 'default', servicePort = 8000, localPort = 2020, { context } = {}) {
+    sequence += 1;
+    const requestId = `${serviceName}-${Date.now()}-${sequence}`;
     
     return new Promise((resolve, reject) => {
       try {
-        const process = spawn('kubectl', [
+        const process = spawn('kubectl', kubectlContext.injectContextIntoArgs([
           'port-forward',
           `-n`, namespace,
           `service/${serviceName}`,
           `${localPort}:${servicePort}`
-        ]);
+        ], context));
 
         let isReady = false;
+
+        const startupTimer = setTimeout(() => {
+          if (!isReady) {
+            process.kill();
+            reject(new Error('Port-forward startup timeout'));
+          }
+        }, 5000);
 
         process.stdout.on('data', (data) => {
           const output = data.toString();
@@ -25,6 +42,7 @@ class PortForwardManager {
           
           if (output.includes('Forwarding from') && !isReady) {
             isReady = true;
+            clearTimeout(startupTimer);
             
             this.activeProcesses.set(requestId, {
               process,
@@ -50,12 +68,13 @@ class PortForwardManager {
           this.activeProcesses.delete(requestId);
         });
 
-        setTimeout(() => {
-          if (!isReady) {
-            process.kill();
-            reject(new Error('Port-forward startup timeout'));
-          }
-        }, 5000);
+        // spawn 失败（如找不到 kubectl）只发 'error'；没有监听时会作为未捕获异常让进程退出
+        process.on('error', (error) => {
+          console.error(`[Port-Forward ${requestId} Error] ${error.message}`);
+          this.activeProcesses.delete(requestId);
+          clearTimeout(startupTimer);
+          if (!isReady) reject(error);
+        });
 
       } catch (error) {
         reject(error);

@@ -393,48 +393,6 @@ async def cluster_get_eks_creation_status() -> dict[str, Any]:
         return {"success": True, "clusters": clusters}
 
 @_tool()
-async def cluster_configure_dependencies() -> dict[str, Any]:
-    """为当前活跃的 EKS 集群安装和配置依赖（如 GPU 插件、存储驱动等）。
-    EKS 集群创建完成并切换到该集群后，需要先配置依赖才能创建 HyperPod 集群。
-    """
-    try:
-        async with api_client(timeout=600) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/configure-dependencies")
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": "✅ Dependency configuration started",
-                    "clusterTag": result.get("clusterTag"),
-                    "tip": "Use 'cluster_get_dependency_status' to monitor progress. Once completed, you can create a HyperPod cluster."
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
-
-@_tool(read_only=True)
-async def cluster_get_dependency_status(clusterTag: str | None = None) -> dict[str, Any]:
-    """获取集群依赖配置状态
-    
-    Args:
-        clusterTag: 集群标签（可选，默认使用当前活跃集群）
-    """
-    try:
-        if not clusterTag:
-            clusterTag = await _active_cluster_tag()
-        
-        async with api_client() as client:
-            response = await client.get(f"{BASE_URL}/api/cluster/{clusterTag}/dependencies/status")
-            response.raise_for_status()
-            return response.json()
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
-
-@_tool()
 async def hyperpod_create(
     hyperPodTag: str,
     AcceleratedInstanceType: str,
@@ -444,7 +402,8 @@ async def hyperpod_create(
     AcceleratedTrainingPlanArn: str = "",
     computeSubnetId: str = ""
 ) -> dict[str, Any]:
-    """创建 HyperPod 集群（需要先完成 EKS 集群创建和依赖配置）
+    """创建 HyperPod 集群（需要先完成 EKS 集群创建并切换到该集群）。
+    提交前会自动补齐基础组件并安装 HyperPod Helm chart（已存在则跳过），首次可能需要几分钟。
     
     Args:
         hyperPodTag: HyperPod 标签名称
@@ -468,7 +427,7 @@ async def hyperpod_create(
         if computeSubnetId:
             userConfig["computeSubnetId"] = computeSubnetId
         
-        async with api_client(timeout=300) as client:
+        async with api_client(timeout=900) as client:
             response = await client.post(f"{BASE_URL}/api/cluster/create-hyperpod", json={"userConfig": userConfig})
             response.raise_for_status()
             result = response.json()

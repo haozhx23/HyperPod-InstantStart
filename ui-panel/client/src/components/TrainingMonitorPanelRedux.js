@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { useTranslation } from 'react-i18next';
+import i18n, { localeTag } from '../i18n';
 import { getAuthToken } from './AuthGate';
 import {
   Card,
@@ -63,6 +65,7 @@ const POD_COLORS = [
 const TrainingMonitorPanelRedux = () => {
   // Redux state
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const trainingJobsFromStore = useSelector(selectTrainingJobs);
   const trainingJobs = Array.isArray(trainingJobsFromStore) ? trainingJobsFromStore : [];
   const loading = useSelector(selectTrainingLoading);
@@ -254,7 +257,7 @@ const TrainingMonitorPanelRedux = () => {
       const podLogs = prevLogs[podName] || [];
       const newLog = {
         timestamp,
-        data: `Error: ${error}`,
+        data: i18n.t('monitoring.logs.errorLine', { error }),
         type: 'error'
       };
       return {
@@ -281,7 +284,7 @@ const TrainingMonitorPanelRedux = () => {
       ...prev,
       [podName]: false
     }));
-    message.error(`Log stream error for ${podName}: ${error}`);
+    message.error(i18n.t('monitoring.trainingMonitor.streamError', { pod: podName, error }));
   };
 
   // 处理日志流停止
@@ -323,15 +326,15 @@ const TrainingMonitorPanelRedux = () => {
       } else {
         // 如果是资源未找到，显示为 info 而不是 error
         if (result.error && result.error.includes('Resource not found')) {
-          message.info('Selected resource not found');
+          message.info(t('monitoring.trainingMonitor.resourceNotFound'));
         } else {
-          message.error(`Failed to fetch pods: ${result.error}`);
+          message.error(t('monitoring.trainingMonitor.fetchPodsFailedDetail', { error: result.error }));
         }
         setJobPods([]);
       }
     } catch (error) {
       console.error('Error fetching job pods:', error);
-      message.error('Failed to fetch job pods');
+      message.error(t('monitoring.trainingMonitor.fetchPodsFailed'));
       setJobPods([]);
     } finally {
       setPodsLoading(false);
@@ -341,7 +344,7 @@ const TrainingMonitorPanelRedux = () => {
   // 开始日志流
   const startLogStream = (podName) => {
     if (connectionStatus === 'connecting') {
-      message.warning('WebSocket is connecting, please wait a moment...');
+      message.warning(t('monitoring.trainingMonitor.wsConnecting'));
       return;
     }
 
@@ -357,9 +360,9 @@ const TrainingMonitorPanelRedux = () => {
         [podName]: true
       }));
 
-      message.success(`Started log streaming for ${podName}`);
+      message.success(t('monitoring.logs.streamStarted', { pod: podName }));
     } else {
-      message.error(`WebSocket connection not available (${connectionStatus}). Please wait for connection.`);
+      message.error(t('monitoring.trainingMonitor.wsUnavailable', { status: connectionStatus }));
     }
   };
 
@@ -393,11 +396,11 @@ const TrainingMonitorPanelRedux = () => {
         return fullLogs;
       } else {
         const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to fetch logs');
+        throw new Error(errorData.error || t('monitoring.trainingMonitor.fetchLogsFailed'));
       }
     } catch (error) {
       console.error('Failed to fetch full logs:', error);
-      message.error(`Failed to fetch full logs: ${error.message}`);
+      message.error(t('monitoring.trainingMonitor.fetchFullLogsFailed', { error: error.message }));
       return null;
     }
   };
@@ -417,14 +420,14 @@ const TrainingMonitorPanelRedux = () => {
         a.click();
         window.URL.revokeObjectURL(url);
         document.body.removeChild(a);
-        message.success('Log file downloaded successfully');
+        message.success(t('monitoring.trainingMonitor.logDownloaded'));
       } else {
         const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to download logs');
+        throw new Error(errorData.error || t('monitoring.trainingMonitor.downloadLogsFailed'));
       }
     } catch (error) {
       console.error('Failed to download logs:', error);
-      message.error(`Failed to download logs: ${error.message}`);
+      message.error(t('monitoring.trainingMonitor.downloadLogsFailedDetail', { error: error.message }));
     }
   };
 
@@ -433,7 +436,7 @@ const TrainingMonitorPanelRedux = () => {
     const fullLogs = await fetchFullLogs(jobName, podName);
     if (fullLogs) {
       Modal.info({
-        title: `Full Logs - ${podName}`,
+        title: t('monitoring.trainingMonitor.fullLogsTitle', { pod: podName }),
         content: (
           <div style={{ maxHeight: '60vh', overflow: 'auto' }}>
             <pre style={{ fontSize: '12px', lineHeight: '1.4', whiteSpace: 'pre-wrap', wordWrap: 'break-word' }}>
@@ -442,7 +445,7 @@ const TrainingMonitorPanelRedux = () => {
           </div>
         ),
         width: '80%',
-        okText: 'Close'
+        okText: t('common.action.close')
       });
     }
   };
@@ -493,7 +496,7 @@ const TrainingMonitorPanelRedux = () => {
     if (jobPods.length === 0) {
       return (
         <Empty
-          description="No pods found for selected training job"
+          description={t('monitoring.trainingMonitor.noPods')}
           style={{ padding: '40px 0' }}
         />
       );
@@ -525,25 +528,25 @@ const TrainingMonitorPanelRedux = () => {
         style={{
           height: '400px',
           overflow: 'auto',
-          backgroundColor: '#fafafa',
-          color: '#333',
+          backgroundColor: 'var(--theme-bg-code)',
+          color: 'var(--theme-code-text)',
           padding: '12px',
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
           fontSize: '12px',
           lineHeight: '1.4',
-          border: '1px solid #e8e8e8',
+          border: '1px solid var(--theme-border)',
           borderRadius: '4px'
         }}
       >
         {allLogs.length === 0 ? (
-          <div style={{ color: '#999', textAlign: 'center', padding: '20px' }}>
-            No logs available. Click "Start Streaming" to begin monitoring logs.
+          <div style={{ color: 'var(--theme-text-muted)', textAlign: 'center', padding: '20px' }}>
+            {t('monitoring.trainingMonitor.noLogs')}
           </div>
         ) : (
           allLogs.map((log, index) => (
             <div key={index} style={{ marginBottom: '2px' }}>
-              <span style={{ color: '#999', fontSize: '10px' }}>
-                {new Date(log.timestamp).toLocaleTimeString()}
+              <span style={{ color: 'var(--theme-text-muted)', fontSize: '10px' }}>
+                {new Date(log.timestamp).toLocaleTimeString(localeTag())}
               </span>
               <span
                 style={{
@@ -555,7 +558,7 @@ const TrainingMonitorPanelRedux = () => {
               >
                 [{log.podName}]
               </span>
-              <span style={{ color: log.type === 'error' ? '#ff4d4f' : '#333', whiteSpace: 'pre-wrap' }}>
+              <span style={{ color: log.type === 'error' ? '#ff7875' : 'var(--theme-code-text)', whiteSpace: 'pre-wrap' }}>
                 {log.data}
               </span>
             </div>
@@ -572,9 +575,9 @@ const TrainingMonitorPanelRedux = () => {
             backgroundColor: 'rgba(250, 250, 250, 0.9)',
             fontSize: '10px',
             color: autoScroll ? '#52c41a' : '#faad14',
-            borderTop: '1px solid #e8e8e8'
+            borderTop: '1px solid var(--theme-border)'
           }}>
-            {autoScroll ? 'Auto-scrolling enabled' : 'Manual scroll mode'}
+            {autoScroll ? t('monitoring.trainingMonitor.autoScrollOn') : t('monitoring.trainingMonitor.manualScroll')}
           </div>
         )}
       </div>
@@ -587,7 +590,7 @@ const TrainingMonitorPanelRedux = () => {
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Select
           style={{ flex: 1 }}
-          placeholder="Select a training job to monitor"
+          placeholder={t('monitoring.trainingMonitor.selectPlaceholder')}
           value={selectedJob}
           onChange={handleJobSelect}
           loading={loading}
@@ -607,26 +610,26 @@ const TrainingMonitorPanelRedux = () => {
                   }
                 </Tag>
                 <Tag color="blue">
-                  {job.spec.replicas} replicas
+                  {t('monitoring.trainingMonitor.replicaCount', { n: job.spec.replicas })}
                 </Tag>
                 <Text type="secondary" style={{ fontSize: '12px' }}>
-                  Created: {new Date(job.creationTimestamp).toLocaleString()}
+                  {t('monitoring.trainingMonitor.createdAt', { time: new Date(job.creationTimestamp).toLocaleString(localeTag()) })}
                 </Text>
               </Space>
             </Option>
           ))}
         </Select>
         {connectionStatus === 'connected' && (
-          <Tag color="green" style={{ margin: 0 }}>Ready</Tag>
+          <Tag color="green" style={{ margin: 0 }}>{t('monitoring.trainingMonitor.connReady')}</Tag>
         )}
         {connectionStatus === 'connecting' && (
-          <Tag color="orange" style={{ margin: 0 }}>Connecting...</Tag>
+          <Tag color="orange" style={{ margin: 0 }}>{t('monitoring.trainingMonitor.connConnecting')}</Tag>
         )}
         {connectionStatus === 'disconnected' && (
-          <Tag color="red" style={{ margin: 0 }}>Disconnected</Tag>
+          <Tag color="red" style={{ margin: 0 }}>{t('shell.connection.disconnected')}</Tag>
         )}
         {connectionStatus === 'error' && (
-          <Tag color="red" style={{ margin: 0 }}>Error</Tag>
+          <Tag color="red" style={{ margin: 0 }}>{t('shell.connection.error')}</Tag>
         )}
         <Button
           icon={<ReloadOutlined />}
@@ -644,7 +647,7 @@ const TrainingMonitorPanelRedux = () => {
           loading={loading || podsLoading}
           size="small"
         >
-          Refresh
+          {t('common.action.refresh')}
         </Button>
       </div>
 
@@ -653,7 +656,7 @@ const TrainingMonitorPanelRedux = () => {
           <Divider style={{ margin: '12px 0' }} />
           <Row gutter={[16, 8]} align="middle" style={{ marginBottom: 12 }}>
             <Col>
-              <Text strong>Pods ({jobPods.length}):</Text>
+              <Text strong>{t('monitoring.trainingMonitor.podsLabel', { n: jobPods.length })}</Text>
             </Col>
             {jobPods.map((pod, index) => {
               const color = POD_COLORS[index % POD_COLORS.length];
@@ -676,7 +679,7 @@ const TrainingMonitorPanelRedux = () => {
                       loading={podsLoading}
                       disabled={!isStreaming && connectionStatus !== 'connected'}
                     >
-                      {isStreaming ? 'Stop' : 'Start'} Streaming
+                      {isStreaming ? t('monitoring.trainingMonitor.stopStreaming') : t('monitoring.trainingMonitor.startStreaming')}
                     </Button>
                   </Space>
                 </Col>
@@ -695,18 +698,18 @@ const TrainingMonitorPanelRedux = () => {
           {/* 日志显示部分 */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <Space>
-              <Text strong>Training Logs - {selectedJob}</Text>
+              <Text strong>{t('monitoring.trainingMonitor.logsTitle', { job: selectedJob })}</Text>
               {Object.values(logStreaming).some(streaming => streaming) && (
-                <Tag color="green">Live Streaming</Tag>
+                <Tag color="green">{t('monitoring.trainingMonitor.liveStreaming')}</Tag>
               )}
               <Text type="secondary" style={{ fontSize: '12px' }}>
-                Showing last {MAX_DISPLAY_LINES} lines (live)
+                {t('monitoring.trainingMonitor.showingLast', { n: MAX_DISPLAY_LINES })}
               </Text>
             </Space>
             <Space>
               {/* 自动滚动开关 */}
               <Space align="center">
-                <span style={{ fontSize: '12px', color: '#666' }}>Auto-scroll:</span>
+                <span style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.logs.autoScroll')}</span>
                 <Switch
                   size="small"
                   checked={autoScroll}
@@ -716,8 +719,8 @@ const TrainingMonitorPanelRedux = () => {
                       scrollToBottom();
                     }
                   }}
-                  checkedChildren="ON"
-                  unCheckedChildren="OFF"
+                  checkedChildren={t('monitoring.trainingMonitor.switchOn')}
+                  unCheckedChildren={t('monitoring.trainingMonitor.switchOff')}
                 />
               </Space>
               <Button
@@ -725,7 +728,7 @@ const TrainingMonitorPanelRedux = () => {
                 icon={<ClearOutlined />}
                 onClick={clearLogs}
               >
-                Clear Logs
+                {t('monitoring.trainingMonitor.clearLogs')}
               </Button>
               {/* 完整日志操作按钮 */}
               {jobPods.length > 0 && (
@@ -739,7 +742,7 @@ const TrainingMonitorPanelRedux = () => {
                       } else {
                         // 多个pod时显示选择菜单
                         Modal.confirm({
-                          title: 'Select Pod to View Full Logs',
+                          title: t('monitoring.trainingMonitor.selectPodToView'),
                           content: (
                             <div>
                               {jobPods.map(pod => (
@@ -763,7 +766,7 @@ const TrainingMonitorPanelRedux = () => {
                       }
                     }}
                   >
-                    View Full Logs
+                    {t('monitoring.trainingMonitor.viewFullLogs')}
                   </Button>
                   <Button
                     size="small"
@@ -774,7 +777,7 @@ const TrainingMonitorPanelRedux = () => {
                       } else {
                         // 多个pod时显示选择菜单
                         Modal.confirm({
-                          title: 'Select Pod to Download Full Logs',
+                          title: t('monitoring.trainingMonitor.selectPodToDownload'),
                           content: (
                             <div>
                               {jobPods.map(pod => (
@@ -798,7 +801,7 @@ const TrainingMonitorPanelRedux = () => {
                       }
                     }}
                   >
-                    Download Full Logs
+                    {t('monitoring.trainingMonitor.downloadFullLogs')}
                   </Button>
                 </>
               )}
@@ -810,14 +813,14 @@ const TrainingMonitorPanelRedux = () => {
 
       {!selectedJob && (
         <Empty
-          image={<LineChartOutlined style={{ fontSize: '64px', color: '#d9d9d9' }} />}
+          image={<LineChartOutlined style={{ fontSize: '64px', color: 'var(--theme-text-muted)' }} />}
           description={
             <div>
-              <Title level={4} style={{ color: '#999', marginBottom: '8px' }}>
-                Select a Training Job
+              <Title level={4} style={{ color: 'var(--theme-text-secondary)', marginBottom: '8px' }}>
+                {t('monitoring.trainingMonitor.emptyTitle')}
               </Title>
               <Text type="secondary">
-                Choose a training job from the dropdown above to monitor its logs and manage pods.
+                {t('monitoring.trainingMonitor.emptyHint')}
               </Text>
             </div>
           }

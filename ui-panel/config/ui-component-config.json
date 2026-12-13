@@ -27,6 +27,15 @@
         "managedScaling": "on"
       }
     },
+    "hyperpod-inference": {
+      "enabled": "on",
+      "tabs": {
+        "deploy": "on",
+        "deployments": "on",
+        "gateways": "on",
+        "playground": "on"
+      }
+    },
     "training": {
       "enabled": "on",
       "tabs": {
@@ -37,6 +46,7 @@
     "training-recipes": {
       "enabled": "on",
       "tabs": {
+        "ergo": "on",
         "script": "off",
         "torch": "on",
         "llamafactory": "on",

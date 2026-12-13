@@ -25,24 +25,20 @@ import {
   SettingOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import './AdvancedScalingPanelV2.css';
 
 const { Option } = Select;
 const { Panel } = Collapse;
 
 const AdvancedScalingPanelV2 = ({ onDeploy }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [routingPolicy, setRoutingPolicy] = useState('cache_aware');
   const [selectedDeployment, setSelectedDeployment] = useState('');
   const [availableDeployments, setAvailableDeployments] = useState([]);
-
-  // 根据选择的部署获取端口 (从API数据中获取)
-  const getDeploymentPort = (deploymentTag) => {
-    const deployment = availableDeployments.find(d => d.deploymentTag === deploymentTag);
-    return deployment ? deployment.port : 8000;
-  };
 
   // 获取SGLang部署列表
   const fetchDeployments = async () => {
@@ -63,14 +59,14 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
           }
         }
 
-        message.success(`Found ${data.deployments.length} available SGLang deployment(s)`);
+        message.success(t('inference.routing.foundDeployments', { n: data.deployments.length }));
       } else {
-        message.error('Failed to fetch SGLang deployments: ' + data.error);
+        message.error(t('inference.routing.fetchFailed', { error: data.error }));
         setAvailableDeployments([]);
       }
     } catch (error) {
       console.error('Error fetching deployments:', error);
-      message.error('Failed to fetch SGLang deployments');
+      message.error(t('inference.routing.fetchRequestFailed'));
       setAvailableDeployments([]);
     } finally {
       setRefreshing(false);
@@ -99,22 +95,16 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
           deploymentName: routerDeploymentName,
           routingPolicy: values.routingPolicy || 'cache_aware',
           routerPort: values.routerPort || 30000,
-          metricsPort: values.metricsPort || 29000,
 
           // 使用用户选择的serviceType
           serviceType: values.serviceType,
 
-          // 服务发现配置 - 固定针对sglang类型的deployment
+          // 服务发现配置 - 固定针对sglang类型的deployment（worker 端口由 router 从 EndpointSlice 读取）
           targetDeployment: values.targetDeployment,
-          discoveryPort: getDeploymentPort(values.targetDeployment), // 使用自动检测的端口
-          checkInterval: 120, // 固定默认值，不再从表单获取
 
-          // Cache-Aware策略参数
-          cacheThreshold: values.cacheThreshold,
-          balanceAbsThreshold: values.balanceAbsThreshold,
-          balanceRelThreshold: values.balanceRelThreshold,
-          evictionIntervalSecs: values.evictionIntervalSecs,
-          maxTreeSize: values.maxTreeSize
+          // Cache-Aware策略参数（sgl-router 的 --cache-affinity-*）
+          cacheMinMatchedTokens: values.cacheMinMatchedTokens,
+          cacheMinMatchRatio: values.cacheMinMatchRatio
         }
       };
 
@@ -133,8 +123,8 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
     <div className="advanced-scaling-v2">
       <Alert
         type="info"
-        message="Routing with SGLang Router"
-        description="Configure intelligent request routing with SGLang Router. Model deployments are managed in the Model Deployment tab."
+        message={t('inference.routing.introTitle')}
+        description={t('inference.routing.introDescription')}
         showIcon
         style={{ marginBottom: 24 }}
       />
@@ -146,14 +136,11 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
         initialValues={{
           routingPolicy: 'cache_aware',
           routerPort: 30000,
-          metricsPort: 29000,
           serviceType: 'clusterip', // 默认为Cluster IP
           targetDeployment: '', // 将通过fetchDeployments动态设置
-          cacheThreshold: 0.5,
-          balanceAbsThreshold: 32,
-          balanceRelThreshold: 1.1,
-          evictionIntervalSecs: 30,
-          maxTreeSize: 10000
+          // 与 sgl-router 0.1.0 的默认值一致：命中比例 0 等同于不设比例要求
+          cacheMinMatchedTokens: 1024,
+          cacheMinMatchRatio: 0
         }}
       >
         {/* SGLang Router Basic Configuration */}
@@ -161,7 +148,7 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
           title={
             <Space>
               <ShareAltOutlined />
-              <span>SGLang Router Configuration</span>
+              <span>{t('inference.routing.routerConfig')}</span>
             </Space>
           }
           className="section-card"
@@ -172,8 +159,8 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
               <Form.Item
                 label={
                   <Space>
-                    Target SGLang Deployment
-                    <Tooltip title="Select SGLang deployment to route requests to (only ClusterIP services are supported)">
+                    {t('inference.routing.targetDeployment')}
+                    <Tooltip title={t('inference.routing.targetDeploymentTooltip')}>
                       <InfoCircleOutlined />
                     </Tooltip>
                   </Space>
@@ -184,21 +171,21 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
                   <Form.Item
                     name="targetDeployment"
                     noStyle
-                    rules={[{ required: true, message: 'Please select target deployment!' }]}
+                    rules={[{ required: true, message: t('inference.routing.targetDeploymentRequired') }]}
                   >
                     <Select
-                      placeholder={refreshing ? "Loading deployments..." : "Select SGLang deployment"}
+                      placeholder={refreshing ? t('inference.routing.loadingDeployments') : t('inference.routing.selectDeployment')}
                       onChange={(value) => setSelectedDeployment(value)}
                       loading={refreshing}
-                      notFoundContent={refreshing ? <Spin size="small" /> : "No SGLang deployments found"}
+                      notFoundContent={refreshing ? <Spin size="small" /> : t('inference.routing.noDeployments')}
                       style={{ flex: 1 }}
                     >
                       {availableDeployments.map(deployment => (
                         <Option key={deployment.deploymentTag} value={deployment.deploymentTag}>
                           <Space>
                             <span>{deployment.deploymentTag}</span>
-                            <span style={{ color: '#666' }}>
-                              (Port: {deployment.port}, {deployment.status})
+                            <span style={{ color: 'var(--theme-text-secondary)' }}>
+                              {t('inference.routing.deploymentOption', { port: deployment.port, status: deployment.status })}
                             </span>
                           </Space>
                         </Option>
@@ -209,7 +196,7 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
                     icon={<ReloadOutlined />}
                     loading={refreshing}
                     onClick={fetchDeployments}
-                    title="Refresh deployments"
+                    title={t('inference.routing.refreshDeployments')}
                   />
                 </Space.Compact>
               </Form.Item>
@@ -217,37 +204,24 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
           </Row>
 
           <Row gutter={16}>
-            <Col span={8}>
+            <Col span={12}>
               <Form.Item
-                label="Routing Policy"
+                label={t('inference.routing.routingPolicy')}
                 name="routingPolicy"
-                rules={[{ required: true, message: 'Please select routing policy' }]}
+                rules={[{ required: true, message: t('inference.routing.routingPolicyRequired') }]}
               >
                 <Select onChange={setRoutingPolicy}>
-                  <Option value="cache_aware">Cache Aware</Option>
-                  <Option value="round_robin">Round Robin</Option>
-                  <Option value="random">Random</Option>
+                  <Option value="cache_aware">{t('inference.routing.policyCacheAware')}</Option>
+                  <Option value="round_robin">{t('inference.routing.policyRoundRobin')}</Option>
+                  <Option value="random">{t('inference.routing.policyRandom')}</Option>
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={8}>
+            <Col span={12}>
               <Form.Item
-                label="Router Port"
+                label={t('inference.routing.routerPort')}
                 name="routerPort"
-                rules={[{ required: true, message: 'Please enter router port' }]}
-              >
-                <InputNumber
-                  min={8000}
-                  max={65535}
-                  style={{ width: '100%' }}
-                />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item
-                label="Metrics Port"
-                name="metricsPort"
-                rules={[{ required: true, message: 'Please enter metrics port' }]}
+                rules={[{ required: true, message: t('inference.routing.routerPortRequired') }]}
               >
                 <InputNumber
                   min={8000}
@@ -264,22 +238,22 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
               <Form.Item
                 label={
                   <Space>
-                    Service Type
-                    <Tooltip title="Select the service exposure type">
+                    {t('inference.serviceType.label')}
+                    <Tooltip title={t('inference.serviceType.tooltip')}>
                       <InfoCircleOutlined />
                     </Tooltip>
                   </Space>
                 }
                 name="serviceType"
                 rules={[
-                  { required: true, message: 'Please select service type!' }
+                  { required: true, message: t('inference.serviceType.required') }
                 ]}
               >
                 <Radio.Group>
                   <Radio value="external">
                     <Space>
                       <GlobalOutlined />
-                      External Access
+                      {t('inference.serviceType.external')}
                     </Space>
                   </Radio>
                   <Radio value="clusterip">
@@ -299,8 +273,8 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
 
           <Alert
             type="info"
-            message="Router Service Configuration"
-            description="Choose External Access for LoadBalancer service or Cluster IP for internal access only."
+            message={t('inference.routing.serviceNoteTitle')}
+            description={t('inference.routing.serviceNoteDescription')}
             style={{ marginTop: 16 }}
           />
         </Card>
@@ -313,104 +287,48 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
               header={
                 <Space>
                   <SettingOutlined />
-                  <span>Cache-Aware Policy Settings</span>
+                  <span>{t('inference.routing.cacheAwareSettings')}</span>
                 </Space>
               }
               key="cache-aware-settings"
             >
               <Row gutter={16}>
-                <Col span={8}>
+                <Col span={12}>
                   <Form.Item
                     label={
                       <Space>
-                        Cache Threshold
-                        <Tooltip title="Cache matching threshold (0.0-1.0)">
+                        {t('inference.routing.cacheMinMatchedTokens')}
+                        <Tooltip title={t('inference.routing.cacheMinMatchedTokensTooltip')}>
                           <InfoCircleOutlined />
                         </Tooltip>
                       </Space>
                     }
-                    name="cacheThreshold"
+                    name="cacheMinMatchedTokens"
+                  >
+                    <InputNumber
+                      min={0}
+                      precision={0}
+                      step={128}
+                      style={{ width: '100%' }}
+                    />
+                  </Form.Item>
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    label={
+                      <Space>
+                        {t('inference.routing.cacheMinMatchRatio')}
+                        <Tooltip title={t('inference.routing.cacheMinMatchRatioTooltip')}>
+                          <InfoCircleOutlined />
+                        </Tooltip>
+                      </Space>
+                    }
+                    name="cacheMinMatchRatio"
                   >
                     <InputNumber
                       min={0}
                       max={1}
                       step={0.1}
-                      style={{ width: '100%' }}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col span={8}>
-                  <Form.Item
-                    label={
-                      <Space>
-                        Balance Abs Threshold
-                        <Tooltip title="Load imbalance absolute threshold">
-                          <InfoCircleOutlined />
-                        </Tooltip>
-                      </Space>
-                    }
-                    name="balanceAbsThreshold"
-                  >
-                    <InputNumber
-                      min={1}
-                      style={{ width: '100%' }}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col span={8}>
-                  <Form.Item
-                    label={
-                      <Space>
-                        Balance Rel Threshold
-                        <Tooltip title="Load imbalance relative threshold">
-                          <InfoCircleOutlined />
-                        </Tooltip>
-                      </Space>
-                    }
-                    name="balanceRelThreshold"
-                  >
-                    <InputNumber
-                      min={1}
-                      step={0.1}
-                      style={{ width: '100%' }}
-                    />
-                  </Form.Item>
-                </Col>
-              </Row>
-
-              <Row gutter={16}>
-                <Col span={12}>
-                  <Form.Item
-                    label={
-                      <Space>
-                        Eviction Interval (secs)
-                        <Tooltip title="Cache cleanup interval in seconds">
-                          <InfoCircleOutlined />
-                        </Tooltip>
-                      </Space>
-                    }
-                    name="evictionIntervalSecs"
-                  >
-                    <InputNumber
-                      min={10}
-                      style={{ width: '100%' }}
-                    />
-                  </Form.Item>
-                </Col>
-                <Col span={12}>
-                  <Form.Item
-                    label={
-                      <Space>
-                        Max Tree Size
-                        <Tooltip title="Maximum nodes per radix tree">
-                          <InfoCircleOutlined />
-                        </Tooltip>
-                      </Space>
-                    }
-                    name="maxTreeSize"
-                  >
-                    <InputNumber
-                      min={1000}
                       style={{ width: '100%' }}
                     />
                   </Form.Item>
@@ -429,7 +347,7 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
             size="large"
             block
           >
-            {loading ? 'Deploying Router...' : 'Deploy SGLang Router'}
+            {loading ? t('inference.routing.deploying') : t('inference.routing.deploy')}
           </Button>
         </Form.Item>
       </Form>

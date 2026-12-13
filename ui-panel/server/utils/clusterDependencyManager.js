@@ -3,9 +3,20 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('yaml');
 const dependencyConfig = require('./dependencyConfigLoader');
+const kubectlContext = require('./kubectlContext');
+
+// 与 SageMaker 控制台创建的集群保持一致：控制台通过 CloudFormation 的 HelmChartStack
+// 把 HyperPod Helm chart 装成 kube-system 下的 `dependencies` release。
+const HYPERPOD_HELM_RELEASE = 'dependencies';
+const HYPERPOD_CHART_DIR = './sagemaker-hyperpod-cli/helm_chart/HyperPodHelmChart';
+const HYPERPOD_VALUES_FILE = 'hyperpod-dependencies-values.yaml';
+
+// 同一集群的基础组件安装只跑一份：EKS 创建完成时的后台安装和 Create HyperPod
+// 可能同时触发，两份 eksctl 并发会在同一个 IAM role / add-on 上互相冲突。
+const baseDependencyRuns = new Map();
 
 class ClusterDependencyManager {
-  
+
   /**
    * 执行非阻塞命令
    */
@@ -15,18 +26,18 @@ class ClusterDependencyManager {
       const logFile = '/app/tmp/cluster-dependency.log';
       const timestamp = new Date().toISOString();
       const logHeader = `\n=== ${timestamp} ===\nExecuting: ${command.substring(0, 100)}...\n`;
-      
+
       try {
         fs.appendFileSync(logFile, logHeader);
       } catch (err) {
         console.error('Failed to write log header:', err);
       }
-      
+
       const child = spawn('bash', ['-c', `${command} >> ${logFile} 2>&1`], {
         stdio: 'pipe',
         ...options
       });
-      
+
       child.on('close', (code) => {
         const logFooter = `\n--- Command completed with exit code: ${code} ---\n`;
         try {
@@ -34,14 +45,14 @@ class ClusterDependencyManager {
         } catch (err) {
           console.error('Failed to write log footer:', err);
         }
-        
+
         if (code === 0) {
           resolve();
         } else {
           reject(new Error(`Command failed with exit code ${code}`));
         }
       });
-      
+
       child.on('error', (error) => {
         const errorLog = `\n!!! Command execution error: ${error.message} !!!\n`;
         try {
@@ -54,33 +65,28 @@ class ClusterDependencyManager {
     });
   }
 
+  static getConfigDir(clusterTag, clusterManager) {
+    const configDir = path.join(clusterManager.getClusterDir(clusterTag), 'config');
+    if (!fs.existsSync(configDir)) {
+      throw new Error(`Cluster config directory not found: ${configDir}`);
+    }
+    return configDir;
+  }
+
   /**
    * 配置kubectl和OIDC provider
    */
   static async configureKubectlAndOIDC(clusterConfigDir) {
     console.log('Configuring kubectl and OIDC...');
-    
-    const kubectlCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
+
+    const kubectlCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs &&
 echo "=== Configuring kubectl for cluster: $EKS_CLUSTER_NAME ===" &&
 aws eks update-kubeconfig --name $EKS_CLUSTER_NAME --region $AWS_REGION &&
 echo "=== Associating IAM OIDC provider ===" &&
 eksctl utils associate-iam-oidc-provider --region $AWS_REGION --cluster $EKS_CLUSTER_NAME --approve &&
 echo "=== kubectl and OIDC configuration completed ==="'`;
-    
-    await this.executeNonBlocking(kubectlCmd);
-  }
 
-  /**
-   * 安装Helm依赖
-   */
-  static async installHelmDependencies(clusterConfigDir) {
-    console.log('Installing helm dependencies...');
-    
-    // 分步执行，便于调试和错误处理
-    await this.setupHelmRepos(clusterConfigDir);
-    await this.cloneHyperPodCLI(clusterConfigDir);
-    await this.createNamespaces(clusterConfigDir);
-    await this.installHyperPodChart(clusterConfigDir);
+    await this.executeNonBlocking(kubectlCmd);
   }
 
   /**
@@ -88,136 +94,147 @@ echo "=== kubectl and OIDC configuration completed ==="'`;
    */
   static async setupHelmRepos(clusterConfigDir) {
     console.log('Setting up helm repositories...');
-    
-    const repoCmd = `cd ${clusterConfigDir} && 
+
+    const repoCmd = `cd ${clusterConfigDir} &&
 echo "=== Setting up Helm repositories ===" &&
 helm repo add eks https://aws.github.io/eks-charts --debug &&
 helm repo add nvidia https://nvidia.github.io/k8s-device-plugin --debug &&
 echo "=== Updating Helm repositories ===" &&
 helm repo update --debug &&
 echo "=== Helm repositories setup completed ==="`;
-    
+
     await this.executeNonBlocking(repoCmd);
   }
 
   /**
-   * 克隆HyperPod CLI仓库（支持通过配置锁定 tag 版本）
+   * 把 sagemaker-hyperpod-cli 仓库取到配置锁定的 commit。
+   * 锁 commit 而不是 tag：控制台装的是 main 分支，chart 里的部分子 chart
+   * （如 hyperpod-kubernetes-resource-monitor）还没有进任何 release tag。
    */
   static async cloneHyperPodCLI(clusterConfigDir) {
-    console.log('Cloning SageMaker HyperPod CLI repository...');
+    console.log('Fetching SageMaker HyperPod CLI repository...');
 
-    const cliVersion = dependencyConfig.requireVersion(
-      dependencyConfig.load().hyperpodHelmChart.cliVersion,
-      'hyperpodHelmChart.cliVersion'
+    const cliCommit = dependencyConfig.requireVersion(
+      dependencyConfig.load().hyperpodHelmChart.cliCommit,
+      'hyperpodHelmChart.cliCommit'
     );
+    if (!/^[0-9a-f]{40}$/.test(cliCommit)) {
+      throw new Error(
+        `hyperpodHelmChart.cliCommit must be a full 40-character commit SHA, got "${cliCommit}"`
+      );
+    }
 
     const cloneCmd = `cd ${clusterConfigDir} &&
-TARGET_VERSION="${cliVersion}" &&
+TARGET_COMMIT="${cliCommit}" &&
 REPO="./sagemaker-hyperpod-cli" &&
-if [ -d "$REPO/.git" ]; then
-  CURRENT_VERSION=$(git -C "$REPO" describe --tags --exact-match 2>/dev/null || true)
-  if [ "$CURRENT_VERSION" != "$TARGET_VERSION" ]; then
-    echo "Replacing SageMaker HyperPod CLI repository ($CURRENT_VERSION -> $TARGET_VERSION)..."
-    rm -rf "$REPO"
-  fi
-elif [ -e "$REPO" ]; then
-  echo "Replacing invalid SageMaker HyperPod CLI directory..."
-  rm -rf "$REPO"
-fi &&
-if [ ! -d "$REPO/.git" ]; then
-  echo "Cloning SageMaker HyperPod CLI repository (version: $TARGET_VERSION)..."
-  git clone --branch "$TARGET_VERSION" --depth 1 https://github.com/aws/sagemaker-hyperpod-cli.git "$REPO"
+if [ -d "$REPO/.git" ] && [ "$(git -C "$REPO" rev-parse HEAD)" = "$TARGET_COMMIT" ]; then
+  echo "SageMaker HyperPod CLI repository is already at $TARGET_COMMIT."
 else
-  echo "SageMaker HyperPod CLI repository is already at $TARGET_VERSION."
+  echo "Fetching SageMaker HyperPod CLI repository at $TARGET_COMMIT..." &&
+  rm -rf "$REPO" &&
+  git init -q "$REPO" &&
+  git -C "$REPO" fetch -q --depth 1 https://github.com/aws/sagemaker-hyperpod-cli.git "$TARGET_COMMIT" &&
+  git -C "$REPO" checkout -q FETCH_HEAD
 fi`;
 
     await this.executeNonBlocking(cloneCmd);
   }
 
   /**
-   * 创建必要的命名空间
-   * 同时打上 Helm 接管的 label/annotation，避免后续 `helm install hyperpod-dependencies`
-   * 因为 namespace 已存在但缺少 ownership metadata 而报 "cannot be imported" 错误。
+   * 集群里是否已经有 HyperPod Helm chart 的 release。
+   * 只有 helm 明确报 "release: not found" 才算没有；集群连不上等其他错误直接抛出。
    */
-  static async createNamespaces(clusterConfigDir) {
-    console.log('Creating namespaces...');
-    const namespaceCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs &&
-kubectl create namespace aws-hyperpod --dry-run=client -o yaml | kubectl apply -f - &&
-kubectl create namespace kubeflow --dry-run=client -o yaml | kubectl apply -f - &&
-for ns in aws-hyperpod kubeflow; do
-  kubectl label namespace "$ns" app.kubernetes.io/managed-by=Helm --overwrite
-  kubectl annotate namespace "$ns" meta.helm.sh/release-name=hyperpod-dependencies meta.helm.sh/release-namespace=kube-system --overwrite
-done'`;
-
-    await this.executeNonBlocking(namespaceCmd);
+  static hasHyperPodHelmRelease(context) {
+    try {
+      execSync(`helm status ${HYPERPOD_HELM_RELEASE} --namespace kube-system --kube-context ${context}`, { stdio: 'pipe' });
+      return true;
+    } catch (error) {
+      const stderr = String(error.stderr || '');
+      if (stderr.includes('release: not found')) return false;
+      throw new Error(`Failed to check helm release ${HYPERPOD_HELM_RELEASE}: ${stderr.trim() || error.message}`);
+    }
   }
 
   /**
-   * 安装HyperPod Helm Chart
-   * 只服务 HyperPod 节点（chart 默认 affinity 就是 ml.* 白名单）。
+   * 安装 HyperPod Helm chart。
+   * values 照搬控制台创建的集群（2026-12-07 hypd-26120710 上 `helm get values dependencies`），
+   * region 换成目标集群自己的。不加 --wait：创建 HyperPod 之前集群里还没有节点，
+   * chart 里的 Deployment 要等节点加入后才能调度，控制台的安装同样不等待。
    */
-  static async installHyperPodChart(clusterConfigDir) {
+  static async installHyperPodChart(clusterConfigDir, context, region) {
     console.log('Installing HyperPod helm chart...');
 
-    const { efaDevicePluginImageTag } = dependencyConfig.load().hyperpodHelmChart;
-
-    // 与 chart 默认值一致地声明开关；字段必须精确匹配 Chart.yaml 里的 condition key。
-    // region 不写在这里，由下面的 helm 命令用 `--set global.region=$AWS_REGION`（cluster_envs 里的
-    // 集群 region）传入：chart 的 health-monitoring-agent 按 region 选镜像，取不到 global.region 时
-    // 改从节点标签探测，依赖配置时集群往往还没有节点，就会回退到 us-east-1。
     const values = {
-      'cert-manager': { enabled: false },
-      'neuron-device-plugin': { devicePlugin: { enabled: false } },
-      'nvidia-device-plugin': { devicePlugin: { enabled: true } },
-      'aws-efa-k8s-device-plugin': {
-        devicePlugin: { enabled: true },
-        ...(efaDevicePluginImageTag && { image: { tag: efaDevicePluginImageTag } }),
-      },
-      'health-monitoring-agent': { enabled: true },
-      'hyperpod-patching': { enabled: true },
-      mlflow: { enabled: false },
-      'mpi-operator': { enabled: false },
-      trainingOperators: { enabled: false },
-      inferenceOperators: { enabled: false },
-      'deep-health-check': { enabled: false },
-      'job-auto-restart': { enabled: false },
-      storage: { enabled: false },
+      'aws-efa-k8s-device-plugin': { devicePlugin: { enabled: true } },
       'cluster-role-and-bindings': { enabled: false },
-      'namespaced-role-and-bindings': { enabled: false },
-      'team-role-and-bindings': { enabled: false },
+      'deep-health-check': { enabled: true },
       'gpu-operator': { enabled: false },
+      'health-monitoring-agent': { enabled: true, region },
+      'hyperpod-kubernetes-resource-monitor': { enabled: true, region },
+      'hyperpod-patching': { enabled: true },
+      'job-auto-restart': { enabled: false },
+      mlflow: { enabled: true },
+      'mpi-operator': { enabled: true },
+      'namespaced-role-and-bindings': { enabled: false },
+      'neuron-device-plugin': { devicePlugin: { enabled: true } },
+      'nvidia-device-plugin': { devicePlugin: { enabled: true } },
+      trainingOperators: { enabled: false },
     };
 
-    const valuesPath = path.join(clusterConfigDir, 'hyperpod-values-override.yaml');
+    const valuesPath = path.join(clusterConfigDir, HYPERPOD_VALUES_FILE);
     fs.writeFileSync(valuesPath, yaml.stringify(values));
-    console.log(`Wrote helm overrides to ${valuesPath}`);
+    console.log(`Wrote helm values to ${valuesPath}`);
 
-    const installCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs &&
-echo "=== Building HyperPod Helm Chart dependencies ===" &&
-helm dependency build sagemaker-hyperpod-cli/helm_chart/HyperPodHelmChart --debug &&
-echo "=== Installing HyperPod Helm Chart ===" &&
-echo "Cluster: \$EKS_CLUSTER_NAME" &&
-echo "Region: \$AWS_REGION" &&
-echo "--- values override ---" && cat hyperpod-values-override.yaml && echo "--- end ---" &&
-helm upgrade --install hyperpod-dependencies ./sagemaker-hyperpod-cli/helm_chart/HyperPodHelmChart --kube-context arn:aws:eks:\$AWS_REGION:\$(aws sts get-caller-identity --query Account --output text):cluster/\$EKS_CLUSTER_NAME --namespace kube-system -f hyperpod-values-override.yaml --set global.region=\$AWS_REGION --atomic --timeout=10m &&
-echo "=== HyperPod Helm Chart installation completed ==="'`;
+    const installCmd = `cd ${clusterConfigDir} &&
+echo "=== Building HyperPod Helm chart dependencies ===" &&
+helm dependency build ${HYPERPOD_CHART_DIR} &&
+echo "=== Installing HyperPod Helm chart (release ${HYPERPOD_HELM_RELEASE}, context ${context}) ===" &&
+cat ${HYPERPOD_VALUES_FILE} &&
+helm install ${HYPERPOD_HELM_RELEASE} ${HYPERPOD_CHART_DIR} --kube-context ${context} --namespace kube-system -f ${HYPERPOD_VALUES_FILE} &&
+echo "=== HyperPod Helm chart installation completed ==="`;
 
     await this.executeNonBlocking(installCmd);
   }
 
+  /**
+   * 创建 HyperPod 前确保 HyperPod Helm chart 已安装。
+   * 用 API 创建 HyperPod 时必须先装好这套 chart，否则创建可能失败；控制台创建的集群由
+   * CloudFormation 代装。release 已存在就跳过，不改动已有安装。
+   */
+  static async ensureHyperPodHelmChart(clusterTag, clusterManager) {
+    const configDir = this.getConfigDir(clusterTag, clusterManager);
+    const { context } = kubectlContext.resolveClusterTarget(clusterTag);
 
+    if (this.hasHyperPodHelmRelease(context)) {
+      console.log(`HyperPod Helm chart release "${HYPERPOD_HELM_RELEASE}" already exists on ${clusterTag}, skipping`);
+      return { installed: false };
+    }
+
+    // context 是 EKS 集群 ARN：arn:aws:eks:<region>:<account>:cluster/<name>
+    const region = context.split(':')[3];
+    await this.setupHelmRepos(configDir);
+    await this.cloneHyperPodCLI(configDir);
+    await this.installHyperPodChart(configDir, context, region);
+    return { installed: true };
+  }
+
+  /**
+   * 安装 S3 CSI Driver（EKS add-on + IRSA role）。add-on 已存在时跳过，不碰已有的 role 配置。
+   */
   static async installGeneralDependencies(clusterConfigDir) {
     console.log('Installing EKS general dependencies...');
-    
-    const commands = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
-    
-    # 安装S3 CSI驱动程序
+
+    const commands = `cd ${clusterConfigDir} && bash -c 'set -e && source cluster_envs &&
+
     echo "=== Installing S3 CSI Driver ==="
-    
-    # 获取账户ID
-    ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+    if aws eks describe-addon --cluster-name $EKS_CLUSTER_NAME --addon-name aws-mountpoint-s3-csi-driver --region $AWS_REGION >/dev/null 2>&1; then
+        echo "S3 CSI driver addon already exists, skipping"
+        exit 0
+    fi
+
     ROLE_NAME=SM_HP_S3_CSI_ROLE_$EKS_CLUSTER_NAME
-    
+
     # 创建IAM服务账户和角色
     echo "Creating IAM service account for S3 CSI driver..."
     eksctl create iamserviceaccount \\
@@ -230,10 +247,10 @@ echo "=== HyperPod Helm Chart installation completed ==="'`;
         --role-name $ROLE_NAME \\
         --approve \\
         --role-only || echo "S3 CSI service account already exists"
-    
+
     # 获取角色ARN
     ROLE_ARN=$(aws iam get-role --role-name $ROLE_NAME --query "Role.Arn" --output text)
-    
+
     # 安装S3 CSI驱动程序addon
     echo "Installing S3 CSI driver addon..."
     eksctl create addon \\
@@ -241,425 +258,71 @@ echo "=== HyperPod Helm Chart installation completed ==="'`;
         --cluster $EKS_CLUSTER_NAME \\
         --region $AWS_REGION \\
         --service-account-role-arn $ROLE_ARN \\
-        --force || echo "S3 CSI driver addon already exists"
-    
+        --force
+
     echo "S3 CSI Driver installation completed"
-        
-    echo "EKS general dependencies installation completed"
-    '`;
-    
-    await this.executeNonBlocking(commands);
-  }
-
-  /**
-   * 安装 FSx Dependencies
-   */
-  static async installFSxDependencies(clusterConfigDir) {
-    console.log('Installing FSx dependencies...');
-    
-    const commands = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
-    
-    echo "=== Installing FSx CSI Driver ==="
-    
-    # 获取账户ID
-    ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-    ROLE_NAME=SM_HP_FSX_CSI_ROLE_$EKS_CLUSTER_NAME
-    
-    # 创建IAM服务账户和角色
-    echo "Creating IAM service account for FSx CSI driver..."
-    eksctl create iamserviceaccount \\
-        --name fsx-csi-controller-sa \\
-        --namespace kube-system \\
-        --override-existing-serviceaccounts \\
-        --cluster $EKS_CLUSTER_NAME \\
-        --attach-policy-arn arn:aws:iam::aws:policy/AmazonFSxFullAccess \\
-        --role-name $ROLE_NAME \\
-        --region $AWS_REGION \\
-        --approve \\
-        --role-only || echo "FSx CSI service account already exists"
-    
-    # 获取角色ARN
-    ROLE_ARN=$(aws iam get-role --role-name $ROLE_NAME --query "Role.Arn" --output text)
-    
-    # 安装 FSx CSI Driver addon
-    echo "Installing FSx CSI driver addon..."
-    eksctl create addon \\
-        --name aws-fsx-csi-driver \\
-        --cluster $EKS_CLUSTER_NAME \\
-        --service-account-role-arn $ROLE_ARN \\
-        --region $AWS_REGION \\
-        --force || echo "FSx CSI driver addon already exists"
-    
-    echo "FSx CSI Driver installation completed"
     '`;
 
-    await this.executeNonBlocking(commands);
-  }
-
-
-  static async installnlbDependencies(clusterConfigDir) {
-    console.log('Installing NLB dependencies...');
-    
-    const commands = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
-    
-    # 动态获取 ACCOUNT_ID 和 VPC_ID
-    ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-    VPC_ID=$(aws eks describe-cluster --name $EKS_CLUSTER_NAME --region $AWS_REGION --query "cluster.resourcesVpcConfig.vpcId" --output text)
-    
-    # 下载ALB IAM策略
-    curl -o /tmp/alb-iam-policy.json https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/v2.13.0/docs/install/iam_policy.json
-
-    # 检查并处理IAM策略
-    echo "Checking IAM policy status..."
-    POLICY_ARN="arn:aws:iam::\$ACCOUNT_ID:policy/AWSLoadBalancerControllerIAMPolicy"
-    
-    if aws iam get-policy --policy-arn "\$POLICY_ARN" >/dev/null 2>&1; then
-        echo "Policy already exists, skipping creation"
-    else
-        echo "Creating IAM policy..."
-        aws iam create-policy \\
-            --policy-name AWSLoadBalancerControllerIAMPolicy \\
-            --policy-document file:///tmp/alb-iam-policy.json || echo "Policy creation failed"
-    fi
-
-    # 删除现有的AWS Load Balancer Controller（如果存在）
-    echo "Removing existing AWS Load Balancer Controller..."
-    helm uninstall aws-load-balancer-controller -n kube-system >> /app/tmp/dependency-install.log 2>&1 || echo "No existing controller found"
-    
-    # 等待清理完成
-    echo "Waiting for cleanup to complete..."
-    sleep 10
-    
-    # 等待webhook service完全清理
-    while kubectl get service aws-load-balancer-webhook-service -n kube-system >/dev/null 2>&1; do
-        echo "Waiting for webhook service to be removed..."
-        sleep 5
-    done
-
-    # 创建IAM服务账户（先删除再创建确保干净状态）
-    echo "Ensuring clean ServiceAccount state..."
-    eksctl delete iamserviceaccount --cluster=\$EKS_CLUSTER_NAME --region=\$AWS_REGION --namespace=kube-system --name=aws-load-balancer-controller >> /app/tmp/dependency-install.log 2>&1 || echo "ServiceAccount not found, proceeding..."
-    
-    # 使用短的角色名称避免64字符限制
-    ROLE_NAME="ALB-\$EKS_CLUSTER_NAME"
-    
-    echo "Creating ServiceAccount for AWS Load Balancer Controller..."
-    eksctl create iamserviceaccount \\
-      --cluster=\$EKS_CLUSTER_NAME \\
-      --namespace=kube-system \\
-      --name=aws-load-balancer-controller \\
-      --role-name=\$ROLE_NAME \\
-      --attach-policy-arn=arn:aws:iam::\$ACCOUNT_ID:policy/AWSLoadBalancerControllerIAMPolicy \\
-      --region=\$AWS_REGION \\
-      --override-existing-serviceaccounts \\
-      --approve
-    
-    # 验证ServiceAccount创建成功
-    if ! kubectl get serviceaccount aws-load-balancer-controller -n kube-system >/dev/null 2>&1; then
-        echo "❌ Failed to create ServiceAccount"
-        exit 1
-    fi
-    echo "✅ ServiceAccount created successfully"
-
-    # 获取公有子网并添加ELB标签
-    echo "Tagging public subnets for ELB..."
-    PUBLIC_SUBNETS=\$(aws ec2 describe-subnets \\
-        --region \$AWS_REGION \\
-        --filters "Name=vpc-id,Values=\${VPC_ID}" "Name=map-public-ip-on-launch,Values=true" \\
-        --query "Subnets[*].SubnetId" \\
-        --output text)
-    
-    for SUBNET_ID in \$PUBLIC_SUBNETS; do
-        echo "Tagging public subnet: \$SUBNET_ID"
-        aws ec2 create-tags --region \$AWS_REGION --resources \$SUBNET_ID --tags Key=kubernetes.io/role/elb,Value=1 >> /app/tmp/dependency-install.log 2>&1 || echo "Failed to tag \$SUBNET_ID"
-    done
-
-    # 安装AWS Load Balancer Controller
-    echo "Installing AWS Load Balancer Controller..."
-    helm upgrade --install aws-load-balancer-controller eks/aws-load-balancer-controller \\
-      -n kube-system \\
-      --set clusterName=\$EKS_CLUSTER_NAME \\
-      --set serviceAccount.create=false \\
-      --set serviceAccount.name=aws-load-balancer-controller \\
-      --set vpcId=\$VPC_ID \\
-      --set region=\$AWS_REGION \\
-      --timeout=300s
-
-    # 验证Controller安装状态（不等待Pod就绪）
-    echo "Checking AWS Load Balancer Controller installation..."
-    helm list -n kube-system | grep aws-load-balancer-controller || echo "Controller not found in helm list"
-
-    # 最终状态检查
-    echo "Final status check..."
-    if kubectl get deployment aws-load-balancer-controller -n kube-system >/dev/null 2>&1; then
-        echo "✅ AWS Load Balancer Controller deployment exists"
-    else
-        echo "⚠️  AWS Load Balancer Controller deployment not found"
-    fi
-    
-    if kubectl get serviceaccount aws-load-balancer-controller -n kube-system >/dev/null 2>&1; then
-        echo "✅ ServiceAccount exists"
-    else
-        echo "⚠️  ServiceAccount not found"
-    fi
-
-    echo "NLB dependencies installation completed"
-    '`;
-    
-    await this.executeNonBlocking(commands);
-  }
-
-    // # 确保ServiceAccount有正确的IAM角色注解
-    // kubectl annotate serviceaccount aws-load-balancer-controller -n kube-system \\
-    //   eks.amazonaws.com/role-arn=arn:aws:iam::\$ACCOUNT_ID:role/eksctl-\$EKS_CLUSTER_NAME-addon-iamserviceaccount-kube-system-aws-load-balancer-controller \\
-    //   --overwrite || echo "Failed to annotate service account"
-
-  /**
-   * 安装 cert-manager EKS addon（必须在 AWS LB Controller 之前）
-   */
-  static async installCertManager(clusterConfigDir) {
-    console.log('Installing cert-manager addon...');
-    
-    const commands = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
-
-    echo "Creating cert-manager addon..."
-    aws eks create-addon \\
-        --cluster-name \$EKS_CLUSTER_NAME \\
-        --addon-name cert-manager \\
-        --region \$AWS_REGION \\
-        --configuration-values '"'"'{"replicaCount":1,"cainjector":{"replicaCount":1},"webhook":{"replicaCount":1}}'"'"' \\
-        --resolve-conflicts OVERWRITE >> /app/tmp/dependency-install.log 2>&1 || echo "cert-manager addon already exists"
-
-    # kubectl scale deployment cert-manager cert-manager-cainjector cert-manager-webhook -n cert-manager --replicas=1
-
-    echo "Waiting for cert-manager to be ready..."
-    MAX_WAIT=20
-    WAIT_COUNT=0
-    
-    while [ \$WAIT_COUNT -lt \$MAX_WAIT ]; do
-        CERT_STATUS=\$(aws eks describe-addon \\
-            --cluster-name \$EKS_CLUSTER_NAME \\
-            --addon-name cert-manager \\
-            --region \$AWS_REGION \\
-            --query "addon.status" \\
-            --output text 2>/dev/null || echo "UNKNOWN")
-        
-        if [ "\$CERT_STATUS" = "ACTIVE" ]; then
-            echo "✅ cert-manager is ready (ACTIVE)"
-            break
-        elif [ "\$CERT_STATUS" = "CREATE_FAILED" ] || [ "\$CERT_STATUS" = "DEGRADED" ]; then
-            echo "⚠️  cert-manager status: \$CERT_STATUS, but continuing..."
-            break
-        else
-            echo "cert-manager status: \$CERT_STATUS, waiting... (\$((WAIT_COUNT+1))/\$MAX_WAIT)"
-            sleep 15
-            WAIT_COUNT=\$((WAIT_COUNT+1))
-        fi
-    done
-
-    echo "cert-manager installation completed"
-    '`;
-    
     await this.executeNonBlocking(commands);
   }
 
 
   /**
-   * 安装 EKS Pod Identity Agent（所有集群都需要）
+   * 安装 EKS Pod Identity Agent（所有集群都需要）。add-on 已存在时跳过。
    */
   static async installEKSPodIdentity(clusterConfigDir) {
     console.log('Installing EKS Pod Identity Agent...');
-    
-    const commands = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
 
-    # 创建EKS Pod Identity Agent addon
+    const commands = `cd ${clusterConfigDir} && bash -c 'set -e && source cluster_envs &&
+
+    if aws eks describe-addon --cluster-name \$EKS_CLUSTER_NAME --addon-name eks-pod-identity-agent --region \$AWS_REGION >/dev/null 2>&1; then
+        echo "Pod Identity Agent addon already exists, skipping"
+        exit 0
+    fi
+
     echo "Creating EKS Pod Identity Agent addon..."
     aws eks create-addon \\
         --cluster-name \$EKS_CLUSTER_NAME \\
         --addon-name eks-pod-identity-agent \\
         --region \$AWS_REGION \\
-        --resolve-conflicts OVERWRITE >> /app/tmp/dependency-install.log 2>&1 || echo "Pod Identity Agent addon already exists"
+        --resolve-conflicts OVERWRITE
 
     echo "EKS Pod Identity Agent installation completed"
     '`;
-    
+
     await this.executeNonBlocking(commands);
   }
 
-
-
   /**
-   * 导入集群的依赖配置流程
+   * 基础组件：kubeconfig + OIDC、Pod Identity Agent、S3 CSI。
+   * 每一步都先检查、已存在就跳过，可以重复调用。同一集群的并发调用共用一次执行。
    */
-  static async configureImportedClusterDependencies(clusterTag, clusterManager) {
-    try {
-      console.log(`Configuring imported cluster dependencies for: ${clusterTag}`);
-      
-      const clusterDir = clusterManager.getClusterDir(clusterTag);
-      const configDir = path.join(clusterDir, 'config');
-      
-      if (!fs.existsSync(configDir)) {
-        throw new Error(`Cluster config directory not found: ${configDir}`);
-      }
-      
-      // 步骤 1: 配置 kubectl 和 OIDC
-      await this.configureKubectlAndOIDC(configDir);
-
-      // 步骤 2: 安装 S3 CSI Driver
-      await this.installGeneralDependencies(configDir);
-
-
-      console.log(`Successfully configured imported cluster dependencies for: ${clusterTag}`);
-      return { success: true };
-      
-    } catch (error) {
-      console.error(`Error configuring imported cluster dependencies for ${clusterTag}:`, error);
-      throw error;
+  static configureBaseDependencies(clusterTag, clusterManager) {
+    const running = baseDependencyRuns.get(clusterTag);
+    if (running) {
+      console.log(`Base dependencies for ${clusterTag} are already being configured, waiting for that run`);
+      return running;
     }
-  }
 
-  /**
-   * EKS集群基础依赖配置流程（不包含HyperPod专用依赖）
-   * 路由方法：根据集群类型选择配置流程
-   */
-  static async configureClusterDependencies(clusterTag, clusterManager) {
-    try {
-      // 获取集群类型
-      const MetadataUtils = require('./metadataUtils');
-      const clusterType = MetadataUtils.getClusterType(clusterTag);
-      
-      // 检查是否是导入的 raw EKS 集群（需要完整的 HyperPod 依赖）
-      const clusterDir = clusterManager.getClusterDir(clusterTag);
-      const importMetadataPath = path.join(clusterDir, 'metadata', 'import_metadata.json');
-      let isRawEKS = false;
-      
-      if (clusterType === 'imported' && fs.existsSync(importMetadataPath)) {
-        const importMetadata = JSON.parse(fs.readFileSync(importMetadataPath, 'utf8'));
-        // 如果是导入的 EKS 集群（不是已有 HyperPod 的集群），标记为 raw EKS
-        isRawEKS = importMetadata.importType === 'eks' || !importMetadata.hasHyperPod;
-      }
-      
-      if (clusterType === 'imported' && !isRawEKS) {
-        // 导入的已有 HyperPod 的集群使用简化流程
-        return await this.configureImportedClusterDependencies(clusterTag, clusterManager);
-      } else {
-        // 创建的集群或导入的 raw EKS 集群使用完整流程（包含 HyperPod Helm Chart）
-        console.log(`Using full dependency configuration for ${clusterType === 'imported' ? 'imported raw EKS' : 'created'} cluster: ${clusterTag}`);
-        return await this.configureCreatedClusterDependencies(clusterTag, clusterManager);
-      }
-      
-    } catch (error) {
-      console.error(`Error configuring cluster dependencies for ${clusterTag}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * 创建集群的依赖配置流程（完整版）
-   */
-  static async configureCreatedClusterDependencies(clusterTag, clusterManager) {
-    try {
-      console.log(`Configuring created cluster dependencies for: ${clusterTag}`);
-      
-      // 获取集群配置目录
-      const clusterDir = clusterManager.getClusterDir(clusterTag);
-      const configDir = path.join(clusterDir, 'config');
-      
-      // 验证配置目录存在
-      if (!fs.existsSync(configDir)) {
-        throw new Error(`Cluster config directory not found: ${configDir}`);
-      }
-      
+    const run = (async () => {
+      const configDir = this.getConfigDir(clusterTag, clusterManager);
+      console.log(`Configuring base dependencies for: ${clusterTag}`);
       await this.configureKubectlAndOIDC(configDir);
-
-      const depConfig = dependencyConfig.load();
-
-
-      // 安装 HyperPod Helm Chart（可通过配置关闭，适用于纯 EKS Node Group 场景）
-      if (depConfig.hyperpodHelmChart.enabled) {
-        await this.installHelmDependencies(configDir);
-      } else {
-        console.log('HyperPod Helm Chart is disabled in config, skipping');
-      }
-
-
-      // [2026-04-08] cert-manager 已整合到 training operator 一起管理（安装/卸载）
-      // 不再在 configure dependency 阶段安装，改由 managedFeaturesManager 和 hyperPodDependencyManager 负责
-      // await this.installCertManager(configDir);
-
-      // 安装 EKS Pod Identity Agent（所有集群都需要）
       await this.installEKSPodIdentity(configDir);
-
-      // await this.installnlbDependencies(configDir);
-      
       await this.installGeneralDependencies(configDir);
+      console.log(`Base dependencies configured for: ${clusterTag}`);
+    })().finally(() => baseDependencyRuns.delete(clusterTag));
 
-      console.log(`Successfully configured created cluster dependencies for: ${clusterTag}`);
-      return { success: true };
-      
-    } catch (error) {
-      console.error(`Error configuring created cluster dependencies for ${clusterTag}:`, error);
-      throw error;
-    }
+    baseDependencyRuns.set(clusterTag, run);
+    return run;
   }
 
   /**
-   * 检查依赖配置状态
+   * 面板新建的 EKS 集群在 CloudFormation CREATE_COMPLETE 后调用，此时还没有任何 worker 节点。
    */
-  static async checkDependencyStatus(clusterConfigDir) {
-    try {
-      // 检查helm chart是否安装
-      const helmCheckCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && helm list -n kube-system | grep hyperpod-dependencies'`;
-      let hasHelmChart = false;
-      
-      try {
-        execSync(helmCheckCmd, { stdio: 'pipe' });
-        hasHelmChart = true;
-      } catch (error) {
-        hasHelmChart = false;
-      }
-      
-      return {
-        hasHelmChart,
-        isConfigured: hasHelmChart
-      };
-      
-    } catch (error) {
-      console.error('Error checking dependency status:', error);
-      return {
-        hasHelmChart: false,
-        isConfigured: false,
-        error: error.message
-      };
-    }
-  }
+  static async configureNewClusterDependencies(clusterTag, clusterManager) {
 
-  /**
-   * 清理依赖配置（用于重新配置或错误恢复）
-   */
-  static async cleanupDependencies(clusterConfigDir) {
-    try {
-      console.log('Cleaning up cluster dependencies...');
-      
-      // 卸载helm chart
-      const uninstallCmd = `cd ${clusterConfigDir} && bash -c 'source cluster_envs && 
-helm uninstall hyperpod-dependencies -n kube-system || true'`;
-      
-      execSync(uninstallCmd, { stdio: 'inherit' });
-      
-      // 删除克隆的仓库
-      const repoPath = path.join(clusterConfigDir, 'sagemaker-hyperpod-cli');
-      if (fs.existsSync(repoPath)) {
-        execSync(`rm -rf ${repoPath}`, { stdio: 'inherit' });
-      }
-      
-      console.log('Successfully cleaned up dependencies');
-      return { success: true };
-      
-    } catch (error) {
-      console.error('Error cleaning up dependencies:', error);
-      throw error;
-    }
+    await this.configureBaseDependencies(clusterTag, clusterManager);
   }
 
   /**
@@ -672,12 +335,12 @@ helm uninstall hyperpod-dependencies -n kube-system || true'`;
     try {
       const command = `aws ec2 describe-nat-gateways --region ${region} --filter "Name=vpc-id,Values=${vpcId}" "Name=state,Values=available" --query 'NatGateways[0].NatGatewayId' --output text`;
       const result = execSync(command, { encoding: 'utf8' }).trim();
-      
+
       if (result === 'None' || !result) {
         console.warn(`No available NAT Gateway found in VPC ${vpcId}`);
         return 'nat-placeholder';
       }
-      
+
       return result;
     } catch (error) {
       console.error('Error getting NAT Gateway:', error);

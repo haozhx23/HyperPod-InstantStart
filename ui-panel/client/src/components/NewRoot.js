@@ -32,7 +32,7 @@ export default function NewRoot() {
         connectionStatus={connectionStatus}
         getConnectionStatusIndicator={() => getConnectionStatusIndicator(connectionStatus)}
       />
-      <Layout hasSider style={{ background: '#fff' }}>
+      <Layout hasSider style={{ background: 'var(--theme-bg-layout)' }}>
         <AppSidebar />
         {/* body 有 zoom，vh 是物理视口值不随 zoom 缩，所以这里除以 --zoom-factor
             才能让 Content 实际占满视口；--zoom-factor 由 index.js 从 REACT_APP_UI_ZOOM 注入。 */}

@@ -4,13 +4,61 @@ const path = require('path');
 const EKSServiceHelper = require('./eksServiceHelper');
 const { generateNLBAnnotations } = require('./inferenceUtils');
 
+// SGLang 1.0 起官方 router 是独立的 sgl-router（Rust），旧的 sglang_router / sgl-model-gateway 已从 SGLang 镜像移除
+const ROUTER_IMAGE = 'lmsysorg/sgl-router:v0.1.0';
+// 镜像以 65532:65532 运行。Pod 设了 fsGroup，S3 CSI 驱动（v2）才会给挂载加 --gid 和 --allow-other，非 root 进程才能读 /s3
+const ROUTER_FS_GROUP = 65532;
+// router 收到 SIGTERM 后先 drain 30 秒（默认值）；grace period 要比它长，留出在途请求结束的时间
+const ROUTER_TERMINATION_GRACE_SECS = 60;
+
 class RoutingManager {
-  static generateRouterYaml(config) {
+  /**
+   * 从目标 SGLang Deployment 的启动参数里取 router 需要的模型信息。
+   * sgl-router 必须有 --model-id，cache_aware 还要自己加载 tokenizer。
+   * 取参规则与 SGLang 的 `sglang.cli.utils.try_get_model_path` 一致：只认 --model-path / --model。
+   * @param {string} targetDeployment - 部署标签，对应 Deployment `sglang-${targetDeployment}-inference`
+   * @returns {{modelId: string, tokenizerPath: string, localTokenizer: boolean}}
+   */
+  static resolveTargetModel(targetDeployment) {
+    const deploymentName = `sglang-${targetDeployment}-inference`;
+    const deployment = JSON.parse(execSync(`kubectl get deployment ${deploymentName} -o json`, { encoding: 'utf8' }));
+    const container = deployment.spec.template.spec.containers[0];
+    const tokens = [...(container.command || []), ...(container.args || [])];
+    const flagValue = (...flags) => {
+      for (const flag of flags) {
+        const i = tokens.indexOf(flag);
+        if (i >= 0 && i + 1 < tokens.length) return tokens[i + 1];
+        const inline = tokens.find(t => t.startsWith(`${flag}=`));
+        if (inline) return inline.slice(flag.length + 1);
+      }
+      return undefined;
+    };
+
+    const modelPath = flagValue('--model-path', '--model');
+    if (!modelPath) {
+      throw new Error(`Cannot find the model of deployment ${deploymentName}: its command has no --model-path`);
+    }
+    // 本地目录要指到其中的 tokenizer.json（sgl-router 按文件加载，chat template 读同目录的 tokenizer_config.json）；
+    // HuggingFace repo id 原样传，router 启动时自己下载
+    const tokenizerSource = flagValue('--tokenizer-path') || modelPath;
+    const localTokenizer = tokenizerSource.startsWith('/');
+    const tokenizerPath = localTokenizer && !tokenizerSource.endsWith('.json')
+      ? `${tokenizerSource.replace(/\/+$/, '')}/tokenizer.json`
+      : tokenizerSource;
+
+    return {
+      // SGLang 的 served_model_name 默认就是 model_path
+      modelId: flagValue('--served-model-name') || modelPath,
+      tokenizerPath,
+      localTokenizer,
+    };
+  }
+
+  static generateRouterYaml(config, targetModel) {
     const {
       deploymentName = 'sglang-router',
       routingPolicy = 'cache_aware',
       routerPort = 30000,
-      metricsPort = 29000,
       serviceType = 'external'
     } = config;
 
@@ -27,12 +75,11 @@ class RoutingManager {
     const resourceName = `${deploymentName}-${timestamp}`;
 
     // 生成 Deployment 和相关 RBAC 资源
-    const deploymentYaml = this.generateRouterDeploymentYaml(config, resourceName);
+    const deploymentYaml = this.generateRouterDeploymentYaml(config, resourceName, targetModel);
 
-    // 使用 EKSServiceHelper 生成 Service
+    // sgl-router 在主端口上提供 /metrics，没有单独的指标端口
     const portConfig = {
-      http: routerPort,
-      metrics: metricsPort
+      http: routerPort
     };
 
     // 使用用户选择的服务类型
@@ -49,23 +96,29 @@ class RoutingManager {
    * 生成 Router Deployment 及相关 RBAC 资源的 YAML
    * @param {Object} config - 配置对象
    * @param {string} resourceName - 资源名称 (包含时间戳)
+   * @param {Object} targetModel - resolveTargetModel() 的结果
    * @returns {string} Deployment YAML 字符串
    */
-  static generateRouterDeploymentYaml(config, resourceName) {
+  static generateRouterDeploymentYaml(config, resourceName, targetModel) {
     const {
       deploymentName = 'sglang-router',
-      routingPolicy = 'cache_aware',
-      routerPort = 30000,
-      metricsPort = 29000,
-      targetDeployment,
-      discoveryPort = 8000,
-      checkInterval = 120,
-      cacheThreshold = 0.5,
-      balanceAbsThreshold = 32,
-      balanceRelThreshold = 1.1,
-      evictionIntervalSecs = 30,
-      maxTreeSize = 10000
+      routerPort = 30000
     } = config;
+
+    // tokenizer 在 S3 卷上时，挂推理 Pod 用的同一个 PVC（只读）
+    const podSecurityContext = targetModel.localTokenizer ? `
+      securityContext:
+        fsGroup: ${ROUTER_FS_GROUP}` : '';
+    const volumeMounts = targetModel.localTokenizer ? `
+          volumeMounts:
+            - name: persistent-storage-s3
+              mountPath: /s3
+              readOnly: true` : '';
+    const volumes = targetModel.localTokenizer ? `
+      volumes:
+        - name: persistent-storage-s3
+          persistentVolumeClaim:
+            claimName: s3-claim` : '';
 
     return `---
 # ServiceAccount for Router
@@ -76,14 +129,17 @@ metadata:
   namespace: default
 
 ---
-# ClusterRole for Pod discovery
+# ClusterRole for worker discovery：sgl-router 监听 EndpointSlice，并读 Service / Pod 解析归属
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: ${resourceName}
 rules:
+- apiGroups: ["discovery.k8s.io"]
+  resources: ["endpointslices"]
+  verbs: ["get", "list", "watch"]
 - apiGroups: [""]
-  resources: ["pods"]
+  resources: ["services", "pods"]
   verbs: ["get", "list", "watch"]
 
 ---
@@ -124,9 +180,10 @@ spec:
         service-type: "router"
     spec:
       serviceAccountName: ${resourceName}
+      terminationGracePeriodSeconds: ${ROUTER_TERMINATION_GRACE_SECS}${podSecurityContext}
       containers:
         - name: sglang-router
-          image: lmsysorg/sglang:latest
+          image: ${ROUTER_IMAGE}
           resources:
             requests:
               cpu: "2"
@@ -134,81 +191,83 @@ spec:
             limits:
               cpu: "4"
               memory: 8Gi
-          # command: ["sglang-router"]
-          command: ["python", "-m", "sglang_router.launch_router"]
-          args: ${this.generateRouterArgs(config, deploymentName)}
+          # 镜像 ENTRYPOINT 就是 sgl-router，只传参数
+          args: ${this.generateRouterArgs(config, deploymentName, targetModel)}
           ports:
             - containerPort: ${routerPort}
               name: http
-            - containerPort: ${metricsPort}
-              name: metrics
           env:
             - name: RUST_LOG
-              value: "info"`;
+              value: "info"${volumeMounts}${volumes}`;
   }
 
   /**
    * 生成 Router 启动参数
+   * 参数按 sgl-router 0.1.0（SGLang 1.0 镜像自带的同一版本）。旧 sgl-model-gateway 的
+   * --service-discovery-port、--cache-threshold、--balance-abs/rel-threshold、--eviction-interval、
+   * --max-tree-size、--prometheus-port 在 sgl-router 里都会让启动直接失败。
+   *
    * @param {Object} config - 配置对象
    * @param {string} deploymentName - 部署名称
+   * @param {Object} targetModel - resolveTargetModel() 的结果
    * @returns {string} YAML格式的args数组
    */
-  static generateRouterArgs(config, deploymentName) {
+  static generateRouterArgs(config, deploymentName, targetModel) {
     const {
       routingPolicy = 'cache_aware',
       routerPort = 30000,
-      metricsPort = 29000,
       targetDeployment,
-      discoveryPort = 8000,
-      checkInterval = 120,
-      cacheThreshold = 0.5,
-      balanceAbsThreshold = 32,
-      balanceRelThreshold = 1.1,
-      evictionIntervalSecs = 30,
-      maxTreeSize = 10000
+      cacheMinMatchedTokens = 1024,
+      cacheMinMatchRatio = 0
     } = config;
 
     let args = [];
 
-    // 固定的Kubernetes服务发现模式
-    // 根据targetDeployment生成正确的selector - 只使用app标签，避免复杂selector问题
+    // 模型与 tokenizer：值来自集群里的 Deployment，用 JSON.stringify 生成合法的 YAML 双引号字符串
+    args.push(
+      '- "--model-id"',
+      `- ${JSON.stringify(targetModel.modelId)}`,
+      '- "--tokenizer-path"',
+      `- ${JSON.stringify(targetModel.tokenizerPath)}`,
+      // 由引擎自己渲染 chat template 和分词，部署命令里的 --chat-template 等覆盖项照样生效；
+      // router 仍在本地渲染一份用于前缀匹配
+      '- "--disable-input-ids-forwarding"'
+    );
+
+    // Kubernetes 服务发现：sgl-router 按标签匹配 EndpointSlice（标签继承自 Service，不是 Pod 标签）。
+    // 可选的目标部署都有 ClusterIP Service `sglang-<tag>-service`，带同一个 app 标签；
+    // worker 端口取自 EndpointSlice，不再需要 --service-discovery-port
     const podSelector = `app=sglang-${targetDeployment}-inference`;
 
     args.push(
       '- "--service-discovery"',
+      '- "--service-discovery-namespace"',
+      '- "default"',
       '- "--selector"',
-      `- "${podSelector}"`,
-      '- "--service-discovery-port"',
-      `- "${discoveryPort}"`
+      `- "${podSelector}"`
     );
 
     // 路由策略
     args.push('- "--policy"', `- "${routingPolicy}"`);
 
-    // Cache-Aware策略专用参数
+    // Cache-Aware：worker 的前缀缓存命中 token 数和命中比例都达到下限，才优先选它
     if (routingPolicy === 'cache_aware') {
       args.push(
-        '- "--cache-threshold"',
-        `- "${cacheThreshold}"`,
-        '- "--balance-abs-threshold"',
-        `- "${balanceAbsThreshold}"`,
-        '- "--balance-rel-threshold"',
-        `- "${balanceRelThreshold}"`,
-        '- "--eviction-interval"',
-        `- "${evictionIntervalSecs}"`,
-        '- "--max-tree-size"',
-        `- "${maxTreeSize}"`
+        '- "--cache-affinity-min-matched-tokens"',
+        `- "${cacheMinMatchedTokens}"`,
+        '- "--cache-affinity-min-match-ratio"',
+        `- "${cacheMinMatchRatio}"`
       );
     }
 
-    // 基础网络配置
+    // 基础网络配置；/metrics 也在这个端口上
     args.push(
       '- "--host"',
       '- "0.0.0.0"',
       '- "--port"',
       `- "${routerPort}"`,
-      '- "--prometheus-port"',
-      `- "${metricsPort}"`
+      '- "--termination-grace-secs"',
+      `- "${ROUTER_TERMINATION_GRACE_SECS}"`
     );
 
     // 返回YAML格式的数组
@@ -219,7 +278,7 @@ spec:
    * 生成 Router Service YAML (专门匹配Router Deployment的标签)
    * @param {string} serviceType - 服务类型 ('external' 或 'clusterip')
    * @param {string} resourceName - 资源名称 (完整名称包含时间戳)
-   * @param {Object} portConfig - 端口配置对象 {http: 30000, metrics: 29000}
+   * @param {Object} portConfig - 端口配置对象 {http: 30000}
    * @returns {string} Service YAML 字符串
    */
   static generateRouterServiceYaml(serviceType, resourceName, portConfig) {
@@ -271,7 +330,7 @@ ${portsSection}`;
 
   static async applyRouterConfiguration(config) {
     try {
-      const yaml = this.generateRouterYaml(config);
+      const yaml = this.generateRouterYaml(config, this.resolveTargetModel(config.targetDeployment));
 
       // Create deployments/inference directory if it doesn't exist
       const deploymentDir = path.join(__dirname, '../../deployments/inference');
@@ -577,24 +636,8 @@ ${portsSection}`;
       errors.push('Target deployment is required');
     }
 
-    // Service discovery validation
-    if (config.discoveryPort && (config.discoveryPort < 1000 || config.discoveryPort > 65535)) {
-      errors.push('Discovery port must be between 1000 and 65535');
-    }
-    if (config.checkInterval && (config.checkInterval < 30 || config.checkInterval > 600)) {
-      errors.push('Check interval must be between 30 and 600 seconds');
-    }
-
     if (config.routerPort && (config.routerPort < 1000 || config.routerPort > 65535)) {
       errors.push('Router port must be between 1000 and 65535');
-    }
-
-    if (config.metricsPort && (config.metricsPort < 1000 || config.metricsPort > 65535)) {
-      errors.push('Metrics port must be between 1000 and 65535');
-    }
-
-    if (config.routerPort && config.metricsPort && config.routerPort === config.metricsPort) {
-      errors.push('Router port and metrics port cannot be the same');
     }
 
     if (config.serviceType && !['external', 'clusterip'].includes(config.serviceType)) {
@@ -605,22 +648,13 @@ ${portsSection}`;
       errors.push('Routing policy must be one of: cache_aware, round_robin, random');
     }
 
-    // Cache-Aware policy specific validation
+    // Cache-Aware policy specific validation（范围与 sgl-router 0.1.0 一致：比例须在 [0, 1]）
     if (config.routingPolicy === 'cache_aware') {
-      if (config.cacheThreshold !== undefined && (config.cacheThreshold < 0 || config.cacheThreshold > 1)) {
-        errors.push('Cache threshold must be between 0.0 and 1.0');
+      if (config.cacheMinMatchRatio !== undefined && (config.cacheMinMatchRatio < 0 || config.cacheMinMatchRatio > 1)) {
+        errors.push('Min cache hit ratio must be between 0.0 and 1.0');
       }
-      if (config.balanceAbsThreshold !== undefined && config.balanceAbsThreshold < 1) {
-        errors.push('Balance absolute threshold must be at least 1');
-      }
-      if (config.balanceRelThreshold !== undefined && config.balanceRelThreshold < 1) {
-        errors.push('Balance relative threshold must be at least 1.0');
-      }
-      if (config.evictionIntervalSecs !== undefined && config.evictionIntervalSecs < 10) {
-        errors.push('Eviction interval must be at least 10 seconds');
-      }
-      if (config.maxTreeSize !== undefined && config.maxTreeSize < 1000) {
-        errors.push('Max tree size must be at least 1000');
+      if (config.cacheMinMatchedTokens !== undefined && config.cacheMinMatchedTokens < 0) {
+        errors.push('Min cached tokens must be at least 0');
       }
     }
 
@@ -635,16 +669,10 @@ ${portsSection}`;
       deploymentName: 'sglang-router',
       routingPolicy: 'cache_aware',
       routerPort: 30000,
-      metricsPort: 29000,
       serviceType: 'clusterip', // 默认为clusterip
       targetDeployment: 'qwensgl-2025-10-30-06-39-57', // 默认选择有效的SGLang部署
-      discoveryPort: 8000,
-      checkInterval: 120,
-      cacheThreshold: 0.5,
-      balanceAbsThreshold: 32,
-      balanceRelThreshold: 1.1,
-      evictionIntervalSecs: 30,
-      maxTreeSize: 10000
+      cacheMinMatchedTokens: 1024,
+      cacheMinMatchRatio: 0
     };
   }
 
@@ -659,7 +687,7 @@ ${portsSection}`;
         };
       }
 
-      const yaml = this.generateRouterYaml(config);
+      const yaml = this.generateRouterYaml(config, this.resolveTargetModel(config.targetDeployment));
 
       return {
         success: true,
@@ -697,13 +725,12 @@ ${portsSection}`;
             continue;
           }
 
-          // 3. 提取端口信息
+          // 3. 提取端口信息：sgl-router 在主端口（http）上提供 /metrics
           const ports = service.spec.ports || [];
           const httpPort = ports.find(p => p.name === 'http')?.port;
-          const metricsPort = ports.find(p => p.name === 'metrics')?.port;
 
-          if (!metricsPort) {
-            console.warn(`Service ${service.metadata.name} missing metrics port`);
+          if (!httpPort) {
+            console.warn(`Service ${service.metadata.name} missing http port`);
             continue;
           }
 
@@ -755,7 +782,7 @@ ${portsSection}`;
             namespace: service.metadata.namespace || 'default',
             serviceType: service.spec.type,
             httpPort: httpPort,
-            metricPort: metricsPort,
+            metricPort: httpPort,
             creationTime: service.metadata.creationTimestamp,
             // 判断是否为external类型
             isExternal: service.spec.type === 'LoadBalancer',

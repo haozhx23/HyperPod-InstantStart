@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert, Spin } from 'antd';
 import { CloudOutlined, DeleteOutlined, CheckCircleOutlined, ReloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
 
 const FSxStorageManager = ({ onStorageChange }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [storages, setStorages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -53,7 +55,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
     const region = form.getFieldValue('region');
 
     if (!fileSystemId) {
-      message.warning('Please input File System ID first');
+      message.warning(t('fsxLustreConfig.fileSystemIdRequiredFirst'));
       return;
     }
 
@@ -68,14 +70,14 @@ const FSxStorageManager = ({ onStorageChange }) => {
       const result = await response.json();
       if (result.success) {
         setFsxInfo(result.fsxInfo);
-        message.success('FSx information retrieved successfully');
+        message.success(t('fsxLustreConfig.infoRetrieved'));
       } else {
-        message.error(`Failed to get FSx info: ${result.error}`);
+        message.error(t('fsxLustreConfig.infoFailedWithError', { error: result.error }));
         setFsxInfo(null);
       }
     } catch (error) {
       console.error('Error getting FSx info:', error);
-      message.error('Failed to get FSx information');
+      message.error(t('fsxLustreConfig.infoFailed'));
       setFsxInfo(null);
     } finally {
       setFsxInfoLoading(false);
@@ -94,18 +96,18 @@ const FSxStorageManager = ({ onStorageChange }) => {
 
       const result = await response.json();
       if (result.success) {
-        message.success(`FSx storage ${values.name} created successfully`);
+        message.success(t('fsxLustreConfig.created', { name: values.name }));
         form.resetFields();
         fetchClusterRegion(); // resetFields 会清空 region，而该字段不可编辑
         setFsxInfo(null);
         fetchStorages();
         onStorageChange && onStorageChange();
       } else {
-        message.error(`Failed to create FSx storage: ${result.error}`);
+        message.error(t('fsxLustreConfig.createFailedWithError', { error: result.error }));
       }
     } catch (error) {
       console.error('Error creating FSx storage:', error);
-      message.error('Failed to create FSx storage');
+      message.error(t('fsxLustreConfig.createFailed'));
     } finally {
       setCreateLoading(false);
     }
@@ -114,8 +116,8 @@ const FSxStorageManager = ({ onStorageChange }) => {
   // 删除FSx存储配置
   const handleDeleteStorage = async (name) => {
     Modal.confirm({
-      title: 'Delete FSx Storage',
-      content: `Are you sure you want to delete storage "${name}"? This will remove the PV/PVC configuration.`,
+      title: t('fsxLustreConfig.deleteTitle'),
+      content: t('fsxLustreConfig.deleteConfirm', { name }),
       onOk: async () => {
         try {
           const response = await fetch(`/api/fsx-storages/${name}`, {
@@ -124,15 +126,15 @@ const FSxStorageManager = ({ onStorageChange }) => {
 
           const result = await response.json();
           if (result.success) {
-            message.success(`FSx storage ${name} deleted successfully`);
+            message.success(t('fsxLustreConfig.deleted', { name }));
             fetchStorages();
             onStorageChange && onStorageChange();
           } else {
-            message.error(`Failed to delete FSx storage: ${result.error}`);
+            message.error(t('fsxLustreConfig.deleteFailedWithError', { error: result.error }));
           }
         } catch (error) {
           console.error('Error deleting FSx storage:', error);
-          message.error('Failed to delete FSx storage');
+          message.error(t('fsxLustreConfig.deleteFailed'));
         }
       }
     });
@@ -145,34 +147,34 @@ const FSxStorageManager = ({ onStorageChange }) => {
 
   const columns = [
     {
-      title: 'Name',
+      title: t('common.field.name'),
       dataIndex: 'name',
       key: 'name',
       width: 120,
       render: (text) => <Text strong>{text}</Text>
     },
     {
-      title: 'File System ID',
+      title: t('fsxLustreConfig.column.fileSystemId'),
       dataIndex: 'fileSystemId',
       key: 'fileSystemId',
       width: 180,
       render: (text) => <Text code>{text}</Text>
     },
     {
-      title: 'PVC Name',
+      title: t('fsxLustreConfig.column.pvcName'),
       dataIndex: 'pvcName',
       key: 'pvcName',
       width: 120,
       render: (text) => <Text type="secondary">{text}</Text>
     },
     {
-      title: 'Mount',
+      title: t('fsxLustreConfig.column.mount'),
       dataIndex: 'mountName',
       key: 'mountName',
       width: 100
     },
     {
-      title: 'AZ',
+      title: t('fsxLustreConfig.column.az'),
       key: 'az',
       width: 100,
       render: (_, record) => {
@@ -188,7 +190,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
       }
     },
     {
-      title: 'Subnets',
+      title: t('fsxLustreConfig.column.subnets'),
       key: 'subnets',
       width: 180,
       render: (_, record) => (
@@ -200,7 +202,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
       )
     },
     {
-      title: 'Security Groups',
+      title: t('fsxLustreConfig.column.securityGroups'),
       dataIndex: 'securityGroupIds',
       key: 'securityGroupIds',
       width: 150,
@@ -213,7 +215,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
       )
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       dataIndex: 'status',
       key: 'status',
       width: 100,
@@ -224,7 +226,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
       )
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       width: 100,
       fixed: 'right',
@@ -235,7 +237,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
           icon={<DeleteOutlined />}
           onClick={() => handleDeleteStorage(record.name)}
         >
-          Delete
+          {t('common.action.delete')}
         </Button>
       )
     }
@@ -248,13 +250,13 @@ const FSxStorageManager = ({ onStorageChange }) => {
         title={
           <Space>
             <CloudOutlined />
-            Create FSx Lustre Storage
+            {t('fsxLustreConfig.form.title')}
           </Space>
         }
         size="small"
       >
         <Alert
-          message='Use "fsx-claim" for first time config. Name is required for multiple FSx file systems.'
+          message={t('fsxLustreConfig.form.firstTimeHint')}
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
@@ -269,8 +271,8 @@ const FSxStorageManager = ({ onStorageChange }) => {
             <Col span={8}>
               <Form.Item
                 name="name"
-                label="Storage Name"
-                rules={[{ required: true, message: 'Please input storage name' }]}
+                label={t('fsxLustreConfig.form.storageName')}
+                rules={[{ required: true, message: t('fsxLustreConfig.form.storageNameRequired') }]}
               >
                 <Input placeholder="fsx-claim" />
               </Form.Item>
@@ -278,8 +280,8 @@ const FSxStorageManager = ({ onStorageChange }) => {
             <Col span={10}>
               <Form.Item
                 name="fileSystemId"
-                label="File System ID"
-                rules={[{ required: true, message: 'Please input FSx file system ID' }]}
+                label={t('fsxLustreConfig.form.fileSystemId')}
+                rules={[{ required: true, message: t('fsxLustreConfig.form.fileSystemIdRequired') }]}
               >
                 <Input placeholder="fs-0123456789abcdef" />
               </Form.Item>
@@ -287,9 +289,9 @@ const FSxStorageManager = ({ onStorageChange }) => {
             <Col span={6}>
               <Form.Item
                 name="region"
-                label="AWS Region"
-                tooltip="The active cluster's Region. The FSx file system must be in the same Region and VPC as the cluster."
-                rules={[{ required: true, message: 'Please input AWS region' }]}
+                label={t('fsxLustreConfig.form.region')}
+                tooltip={t('fsxLustreConfig.form.regionTooltip')}
+                rules={[{ required: true, message: t('fsxLustreConfig.form.regionRequired') }]}
               >
                 <Input disabled />
               </Form.Item>
@@ -299,20 +301,20 @@ const FSxStorageManager = ({ onStorageChange }) => {
           {/* FSx 信息预览 */}
           {fsxInfo && (
             <Alert
-              message="FSx File System Information"
+              message={t('fsxLustreConfig.info.title')}
               description={
                 <Space direction="vertical" size="small" style={{ width: '100%' }}>
-                  <Text><strong>DNS Name:</strong> {fsxInfo.dnsName}</Text>
-                  <Text><strong>Mount Name:</strong> {fsxInfo.mountName}</Text>
-                  <Text><strong>Storage Capacity:</strong> {fsxInfo.storageCapacity} GB</Text>
-                  <Text><strong>Lifecycle:</strong> {fsxInfo.lifecycle}</Text>
+                  <Text><strong>{t('fsxLustreConfig.info.dnsName')}</strong> {fsxInfo.dnsName}</Text>
+                  <Text><strong>{t('fsxLustreConfig.info.mountName')}</strong> {fsxInfo.mountName}</Text>
+                  <Text><strong>{t('fsxLustreConfig.info.storageCapacity')}</strong> {fsxInfo.storageCapacity} GB</Text>
+                  <Text><strong>{t('fsxLustreConfig.info.lifecycle')}</strong> {fsxInfo.lifecycle}</Text>
                   <Text>
-                    <strong>Subnets:</strong> {(fsxInfo.subnetIds || []).map(subnet => {
+                    <strong>{t('fsxLustreConfig.info.subnets')}</strong> {(fsxInfo.subnetIds || []).map(subnet => {
                       const az = fsxInfo.subnetAZs?.[subnet];
                       return az ? `${subnet} (${az})` : subnet;
                     }).join(', ')}
                   </Text>
-                  <Text><strong>Security Groups:</strong> {(fsxInfo.securityGroupIds || []).join(', ')}</Text>
+                  <Text><strong>{t('fsxLustreConfig.info.securityGroups')}</strong> {(fsxInfo.securityGroupIds || []).join(', ')}</Text>
                 </Space>
               }
               type="success"
@@ -331,7 +333,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
                 onClick={handleGetFSxInfo}
                 loading={fsxInfoLoading}
               >
-                Get FSx Info
+                {t('fsxLustreConfig.form.getInfo')}
               </Button>
               <Button
                 type="primary"
@@ -339,7 +341,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
                 loading={createLoading}
                 disabled={!fsxInfo}
               >
-                Create FSx Provision
+                {t('fsxLustreConfig.form.submit')}
               </Button>
             </Space>
           </Form.Item>
@@ -348,7 +350,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
 
       {/* FSx存储列表 */}
       <Card
-        title="FSx Storage Configurations"
+        title={t('fsxLustreConfig.listTitle')}
         extra={
           <Button
             type="text"
@@ -356,7 +358,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
             onClick={fetchStorages}
             loading={loading}
           >
-            Refresh
+            {t('common.action.refresh')}
           </Button>
         }
       >

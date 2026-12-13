@@ -1,5 +1,7 @@
 import React, { useEffect, useCallback, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
+import { useTranslation, Trans } from 'react-i18next';
+import { localeTag } from '../i18n';
 import ResourceListToolbar from './common/ResourceListToolbar';
 import useResourceFilter from '../hooks/useResourceFilter';
 import {
@@ -80,6 +82,7 @@ const getInferenceEndpointStatus = (e) => e?.deploymentStatus;
 
 const StatusMonitorRedux = ({ activeTab }) => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
 
   // Redux 状态
   const pods = useSelector(selectAppPods);
@@ -159,12 +162,12 @@ const StatusMonitorRedux = ({ activeTab }) => {
       console.log('[StatusMonitor] Refresh completed - Pods:', pods.length, 'Services:', services.length);
       // 🔄 强制Badge重新渲染，确保与表格数据同步
       setLocalRefreshTrigger(prev => prev + 1);
-      message.success('App status refreshed successfully');
+      message.success(t('monitoring.appStatus.refreshed'));
     } catch (error) {
       console.error('Error refreshing app status:', error);
-      message.error('Failed to refresh app status: ' + (error.message || error));
+      message.error(t('monitoring.appStatus.refreshFailed', { error: error.message || error }));
     }
-  }, [dispatch, pods.length, services.length]);
+  }, [dispatch, pods.length, services.length, t]);
 
   // 处理Service删除
   const handleServiceDelete = async (serviceName) => {
@@ -181,17 +184,17 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Service ${serviceName} deleted successfully`);
+        message.success(t('monitoring.services.deleted', { name: serviceName }));
         // 触发刷新
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Failed to delete service: ${result.error}`);
+        message.error(t('monitoring.services.deleteFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error deleting service:', error);
-      message.error('Failed to delete service');
+      message.error(t('monitoring.services.deleteFailed'));
     } finally {
       setDeletingServices(prev => {
         const newSet = new Set(prev);
@@ -216,7 +219,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
     const modelId = pod.metadata.labels?.['model-id'];
     if (!modelId) {
-      message.error('Pod model-id information not found');
+      message.error(t('monitoring.pods.modelIdMissing'));
       return;
     }
 
@@ -238,17 +241,17 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Pod ${podName} assigned to ${businessTag}`);
+        message.success(t('monitoring.pods.assigned', { pod: podName, business: businessTag }));
         // 🚀 触发统一刷新机制更新所有数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(result.error || 'Assignment failed');
+        message.error(result.error || t('monitoring.pods.assignFailed'));
       }
     } catch (error) {
       console.error('Pod assignment error:', error);
-      message.error('Failed to assign pod');
+      message.error(t('monitoring.pods.assignRequestFailed'));
     } finally {
       setAssigningPods(prev => {
         const newSet = new Set(prev);
@@ -267,18 +270,18 @@ const StatusMonitorRedux = ({ activeTab }) => {
       });
 
       if (response.ok) {
-        message.success(`RayJob ${jobName} deletion initiated`);
+        message.success(t('monitoring.rayJobs.deleteStarted', { name: jobName }));
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
         const error = await response.json();
-        message.error(`Failed to delete RayJob: ${error.error}`);
+        message.error(t('monitoring.rayJobs.deleteFailedDetail', { error: error.error }));
       }
     } catch (error) {
       console.error('Error deleting RayJob:', error);
-      message.error('Failed to delete RayJob');
+      message.error(t('monitoring.rayJobs.deleteFailed'));
     } finally {
       setDeletingRayJob(false);
     }
@@ -316,7 +319,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`${deploymentType} deployment "${deploymentName}" deleted successfully`);
+        message.success(t('monitoring.deployments.deleted', { type: deploymentType, name: deploymentName }));
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
@@ -324,11 +327,11 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
         console.log(`Deployment deletion successful:`, result);
       } else {
-        message.error(`Failed to delete ${deploymentType} deployment: ${result.error || result.message}`);
+        message.error(t('monitoring.deployments.deleteFailedDetail', { type: deploymentType, error: result.error || result.message }));
       }
     } catch (error) {
       console.error('Error deleting deployment:', error);
-      message.error(`Failed to delete ${deploymentType || 'deployment'}: ${error.message}`);
+      message.error(t('monitoring.deployments.deleteRequestFailed', { type: deploymentType || 'deployment', error: error.message }));
     } finally {
       setDeletingDeployments(prev => {
         const newSet = new Set(prev);
@@ -359,17 +362,17 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Deployment ${deploymentName} scaled to ${targetReplicas} replicas`);
+        message.success(t('monitoring.deployments.scaled', { name: deploymentName, replicas: targetReplicas }));
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Scale failed: ${result.error}`);
+        message.error(t('monitoring.deployments.scaleFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Scale error:', error);
-      message.error('Scale operation failed');
+      message.error(t('monitoring.deployments.scaleFailed'));
     } finally {
       setScalingDeployments(prev => {
         const newSet = new Set(prev);
@@ -391,17 +394,17 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Training job ${jobName} deleted successfully`);
+        message.success(t('monitoring.hyperpodJobs.deleted', { name: jobName }));
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Failed to delete training job: ${result.error}`);
+        message.error(t('monitoring.hyperpodJobs.deleteFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error deleting training job:', error);
-      message.error('Failed to delete training job');
+      message.error(t('monitoring.hyperpodJobs.deleteFailed'));
     } finally {
       setDeletingTrainingJobs(prev => {
         const newSet = new Set(prev);
@@ -423,17 +426,17 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Inference endpoint ${endpointName} deleted successfully`);
+        message.success(t('monitoring.managedInference.deleted', { name: endpointName }));
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Failed to delete inference endpoint: ${result.error}`);
+        message.error(t('monitoring.managedInference.deleteFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error deleting inference endpoint:', error);
-      message.error('Failed to delete inference endpoint');
+      message.error(t('monitoring.managedInference.deleteFailed'));
     } finally {
       setDeletingInferenceEndpoints(prev => {
         const newSet = new Set(prev);
@@ -450,15 +453,15 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const response = await fetch(`/api/k8s-jobs/${jobName}`, { method: 'DELETE' });
       const result = await response.json();
       if (result.success) {
-        message.success(`Job ${jobName} deleted successfully`);
+        message.success(t('monitoring.k8sJobs.deleted', { name: jobName }));
         await dispatch(refreshAllAppStatus());
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Failed to delete job: ${result.error}`);
+        message.error(t('monitoring.k8sJobs.deleteFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error deleting k8s job:', error);
-      message.error('Failed to delete job');
+      message.error(t('monitoring.k8sJobs.deleteFailed'));
     } finally {
       setDeletingK8sJobs(prev => { const s = new Set(prev); s.delete(jobName); return s; });
     }
@@ -495,18 +498,18 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`Deployment ${deploymentName} scaled to ${targetReplicas} replicas`);
+        message.success(t('monitoring.deployments.scaled', { name: deploymentName, replicas: targetReplicas }));
         setScaleModalVisible(false);
         // 刷新数据
         await dispatch(refreshAllAppStatus());
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
-        message.error(`Scale failed: ${result.error}`);
+        message.error(t('monitoring.deployments.scaleFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Scale error:', error);
-      message.error('Scale operation failed');
+      message.error(t('monitoring.deployments.scaleFailed'));
     } finally {
       setScalingDeployments(prev => {
         const newSet = new Set(prev);
@@ -519,22 +522,22 @@ const StatusMonitorRedux = ({ activeTab }) => {
   // Delete Confirmation Modal - 继承原部署管理功能
   const showDeleteConfirmation = (record) => {
     Modal.confirm({
-      title: `Delete ${record.deploymentName} deployment`,
+      title: t('monitoring.deployments.deleteConfirmTitle', { name: record.deploymentName }),
       icon: <ExclamationCircleOutlined />,
       content: (
         <div>
-          <p>This will permanently delete both the deployment and service for <strong>{record.deploymentName}</strong> ({record.deploymentType}).</p>
-          <p>All running pods will be terminated and GPU resources will be freed.</p>
-          <div style={{ marginTop: 16, padding: 12, backgroundColor: '#fff2e8', borderRadius: 6, border: '1px solid #ffbb96' }}>
-            <div style={{ fontSize: '12px', color: '#d46b08' }}>
-              <strong>⚠️ This action cannot be undone</strong>
+          <p><Trans i18nKey="monitoring.deployments.deleteConfirmBody" values={{ name: record.deploymentName, type: record.deploymentType }} components={{ strong: <strong /> }} /></p>
+          <p>{t('monitoring.deployments.deleteConfirmPods')}</p>
+          <div style={{ marginTop: 16, padding: 12, backgroundColor: 'var(--theme-error-bg)', borderRadius: 6, border: '1px solid var(--theme-error-border)' }}>
+            <div style={{ fontSize: '12px', color: 'var(--theme-warning-text)' }}>
+              <strong>{t('monitoring.deployments.deleteConfirmIrreversible')}</strong>
             </div>
           </div>
         </div>
       ),
-      okText: 'Delete Everything',
+      okText: t('monitoring.deployments.deleteEverything'),
       okType: 'danger',
-      cancelText: 'Cancel',
+      cancelText: t('common.action.cancel'),
       width: 450,
       onOk() {
         handleDeploymentDelete(record.deploymentName, record.deploymentType, record.isRouter);
@@ -550,34 +553,34 @@ const StatusMonitorRedux = ({ activeTab }) => {
   // jobs / inference / k8sjobs / trainjobs）没可靠 namespace 字段，默认 __all__。
   const podFilter = useResourceFilter(pods, {
     getStatus: getPodStatus,
-    searchPlaceholder: 'Search pods by name',
+    searchPlaceholder: t('monitoring.pods.searchPlaceholder'),
   });
   const serviceFilter = useResourceFilter(services, {
     getStatus: getServiceType,
-    searchPlaceholder: 'Search services by name',
+    searchPlaceholder: t('monitoring.services.searchPlaceholder'),
   });
   const rayJobFilter = useResourceFilter(rayJobs, {
-    searchPlaceholder: 'Search ray jobs by name',
+    searchPlaceholder: t('monitoring.rayJobs.searchPlaceholder'),
   });
   const deploymentFilter = useResourceFilter(deployments, {
     getStatus: getDeploymentStatus,
     defaultNamespace: '__all__',
-    searchPlaceholder: 'Search deployments by name',
+    searchPlaceholder: t('monitoring.deployments.searchPlaceholder'),
   });
   const trainingJobFilter = useResourceFilter(trainingJobs, {
     getStatus: getJobStatusFromCondition,
     defaultNamespace: '__all__',
-    searchPlaceholder: 'Search jobs by name',
+    searchPlaceholder: t('monitoring.hyperpodJobs.searchPlaceholder'),
   });
   const inferenceEndpointFilter = useResourceFilter(inferenceEndpoints, {
     getStatus: getInferenceEndpointStatus,
     defaultNamespace: '__all__',
-    searchPlaceholder: 'Search endpoints by name',
+    searchPlaceholder: t('monitoring.managedInference.searchPlaceholder'),
   });
   const k8sJobFilter = useResourceFilter(k8sJobs, {
     getStatus: getK8sJobSummary,
     defaultNamespace: '__all__',
-    searchPlaceholder: 'Search k8s jobs by name',
+    searchPlaceholder: t('monitoring.k8sJobs.searchPlaceholder'),
   });
 
   // 计算Service关联的Pod数量
@@ -597,6 +600,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
   // Pod表格列定义
   const podColumns = buildPodColumns({
+    t,
     isPoolPod,
     assigningPods,
     handlePodAssign,
@@ -607,50 +611,51 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
   // Service表格列定义
   const serviceColumns = buildServiceColumns({
+    t,
     getServicePodCount,
     handleServiceDelete,
     deletingServices,
   });
 
   // RayJob表格列定义
-  const rayJobColumns = buildRayJobColumns({ handleDeleteRayJob, deletingRayJob });
+  const rayJobColumns = buildRayJobColumns({ t, handleDeleteRayJob, deletingRayJob });
 
   // Deployment表格列定义 - 优化后去掉重复的Model Tag列
-  const deploymentColumns = buildDeploymentColumns({ scalingDeployments, showScaleModal, handleDeploymentDelete, deletingDeployments });
+  const deploymentColumns = buildDeploymentColumns({ t, scalingDeployments, showScaleModal, handleDeploymentDelete, deletingDeployments });
 
   // Training Jobs表格列定义
-  const trainingJobColumns = buildTrainingJobColumns({ handleTrainingJobDelete, deletingTrainingJobs });
+  const trainingJobColumns = buildTrainingJobColumns({ t, handleTrainingJobDelete, deletingTrainingJobs });
 
   // InferenceEndpointConfig 表格列定义
   const inferenceEndpointColumns = [
     {
-      title: 'Endpoint Name',
+      title: t('monitoring.managedInference.colName'),
       dataIndex: 'name',
       key: 'name',
       width: 200,
       render: (name) => (
         <Space>
-          <ThunderboltOutlined style={{ color: '#1890ff' }} />
+          <ThunderboltOutlined style={{ color: 'var(--theme-info-text)' }} />
           <Text strong>{name}</Text>
         </Space>
       ),
     },
-    buildNamespaceColumn(false),
+    buildNamespaceColumn(false, t),
     {
-      title: 'Deployment Tag',
+      title: t('monitoring.managedInference.colDeploymentTag'),
       dataIndex: 'modelName',
       key: 'modelName',
       width: 160,
     },
     {
-      title: 'Instance Type',
+      title: t('common.field.instanceType'),
       dataIndex: 'instanceType',
       key: 'instanceType',
       width: 130,
       render: (type) => <Tag color="green">{type}</Tag>,
     },
     {
-      title: 'Replicas',
+      title: t('common.field.replicas'),
       key: 'replicas',
       width: 90,
       render: (_, record) => (
@@ -658,7 +663,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       ),
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       dataIndex: 'deploymentStatus',
       key: 'deploymentStatus',
       width: 170,
@@ -680,7 +685,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       },
     },
     {
-      title: 'S3 Bucket',
+      title: t('monitoring.managedInference.colS3Bucket'),
       dataIndex: 's3Bucket',
       key: 's3Bucket',
       width: 170,
@@ -693,7 +698,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       ),
     },
     {
-      title: 'Created',
+      title: t('common.field.created'),
       dataIndex: 'creationTimestamp',
       key: 'creationTimestamp',
       width: 200,
@@ -701,25 +706,25 @@ const StatusMonitorRedux = ({ activeTab }) => {
         if (!timestamp) return '-';
         const date = new Date(timestamp);
         return (
-          <Tooltip title={date.toLocaleString()}>
+          <Tooltip title={date.toLocaleString(localeTag())}>
             <Text type="secondary">
-              {date.toLocaleDateString()} {date.toLocaleTimeString()}
+              {date.toLocaleDateString(localeTag())} {date.toLocaleTimeString(localeTag())}
             </Text>
           </Tooltip>
         );
       },
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       width: 100,
       render: (_, record) => (
         <Popconfirm
-          title="Delete Inference Endpoint"
-          description={`Are you sure you want to delete "${record.name}"?`}
+          title={t('monitoring.managedInference.deleteTitle')}
+          description={t('monitoring.appStatus.confirmDelete', { name: record.name })}
           onConfirm={() => handleInferenceEndpointDelete(record.name, record.namespace)}
-          okText="Yes"
-          cancelText="No"
+          okText={t('common.state.yes')}
+          cancelText={t('common.state.no')}
         >
           <Button
             type="primary"
@@ -728,7 +733,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             icon={<DeleteOutlined />}
             loading={deletingInferenceEndpoints.has(record.name)}
           >
-            Delete
+            {t('common.action.delete')}
           </Button>
         </Popconfirm>
       ),
@@ -738,20 +743,20 @@ const StatusMonitorRedux = ({ activeTab }) => {
   // K8s Jobs 表格列定义
   const k8sJobColumns = [
     {
-      title: 'Job Name',
+      title: t('monitoring.columns.jobName'),
       dataIndex: 'name',
       key: 'name',
       width: 220,
       render: (name) => (
         <Space>
-          <ContainerOutlined style={{ color: '#1890ff' }} />
+          <ContainerOutlined style={{ color: 'var(--theme-info-text)' }} />
           <Text strong style={{ fontFamily: 'monospace', fontSize: '12px' }}>{name}</Text>
         </Space>
       ),
     },
-    buildNamespaceColumn(false),
+    buildNamespaceColumn(false, t),
     {
-      title: 'Status',
+      title: t('common.field.status'),
       key: 'status',
       width: 120,
       render: (_, record) => {
@@ -768,7 +773,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       },
     },
     {
-      title: 'Completions',
+      title: t('monitoring.k8sJobs.colCompletions'),
       key: 'completions',
       width: 110,
       render: (_, record) => (
@@ -776,7 +781,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       ),
     },
     {
-      title: 'Created',
+      title: t('common.field.created'),
       dataIndex: 'creationTimestamp',
       key: 'creationTimestamp',
       width: 200,
@@ -784,14 +789,14 @@ const StatusMonitorRedux = ({ activeTab }) => {
         if (!timestamp) return '-';
         const date = new Date(timestamp);
         return (
-          <Tooltip title={date.toLocaleString()}>
-            <Text type="secondary">{date.toLocaleDateString()} {date.toLocaleTimeString()}</Text>
+          <Tooltip title={date.toLocaleString(localeTag())}>
+            <Text type="secondary">{date.toLocaleDateString(localeTag())} {date.toLocaleTimeString(localeTag())}</Text>
           </Tooltip>
         );
       },
     },
     {
-      title: 'Duration',
+      title: t('monitoring.columns.duration'),
       key: 'duration',
       width: 110,
       render: (_, record) => {
@@ -806,16 +811,16 @@ const StatusMonitorRedux = ({ activeTab }) => {
       },
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       width: 100,
       render: (_, record) => (
         <Popconfirm
-          title="Delete Job"
-          description={`Are you sure you want to delete "${record.name}"?`}
+          title={t('monitoring.k8sJobs.deleteTitle')}
+          description={t('monitoring.appStatus.confirmDelete', { name: record.name })}
           onConfirm={() => handleK8sJobDelete(record.name)}
-          okText="Yes"
-          cancelText="No"
+          okText={t('common.state.yes')}
+          cancelText={t('common.state.no')}
         >
           <Button
             type="primary"
@@ -824,7 +829,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             icon={<DeleteOutlined />}
             loading={deletingK8sJobs.has(record.name)}
           >
-            Delete
+            {t('common.action.delete')}
           </Button>
         </Popconfirm>
       ),
@@ -853,34 +858,34 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div style={{
           marginBottom: 16,
           padding: 12,
-          backgroundColor: '#f5f5f5',
+          backgroundColor: 'var(--theme-bg-stat)',
           borderRadius: 6,
           display: 'flex',
           justifyContent: 'space-around'
         }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1890ff' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-info-text)' }}>
               {stats.total}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Total</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.total')}</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#52c41a' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-success-text)' }}>
               {stats.running}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Running</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Running</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#faad14' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-warning-text)' }}>
               {stats.pending}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Pending</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Pending</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#ff4d4f' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-error-text)' }}>
               {stats.failed}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Failed</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Failed</div>
           </div>
         </div>
       );
@@ -891,28 +896,28 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div style={{
           marginBottom: 16,
           padding: 12,
-          backgroundColor: '#f5f5f5',
+          backgroundColor: 'var(--theme-bg-stat)',
           borderRadius: 6,
           display: 'flex',
           justifyContent: 'space-around'
         }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#1890ff' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-info-text)' }}>
               {stats.total}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Total</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.total')}</div>
           </div>
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#722ed1' }}>
               {stats.loadBalancer}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>LoadBalancer</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>LoadBalancer</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#52c41a' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-success-text)' }}>
               {stats.ready}
             </div>
-            <div style={{ fontSize: '12px', color: '#666' }}>Ready</div>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.ready')}</div>
           </div>
         </div>
       );
@@ -928,9 +933,9 @@ const StatusMonitorRedux = ({ activeTab }) => {
       icon={<ReloadOutlined />}
       loading={loading}
       onClick={handleRefresh}
-      title="Refresh App Status Data"
+      title={t('monitoring.appStatus.refreshTooltip')}
     >
-      Refresh
+      {t('common.action.refresh')}
     </Button>
   );
 
@@ -949,7 +954,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
           loading={loading}
           onClick={handleRefresh}
         >
-          Refresh
+          {t('common.action.refresh')}
         </Button>
       </div>
     </div>
@@ -962,14 +967,14 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
               style={{ marginBottom: 16 }}
               action={
                 <Button size="small" type="primary" onClick={handleRefresh}>
-                  Retry
+                  {t('common.action.retry')}
                 </Button>
               }
             />
@@ -987,7 +992,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             pagination={podFilter.paginationProps}
             loading={loading}
             locale={{
-              emptyText: podFilter.isFiltered ? 'No pods match the current filter' : 'No pods found',
+              emptyText: podFilter.isFiltered ? t('monitoring.pods.emptyFiltered') : t('monitoring.pods.empty'),
             }}
           />
           <PodLogModal
@@ -1011,7 +1016,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1031,7 +1036,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             pagination={serviceFilter.paginationProps}
             loading={loading}
             locale={{
-              emptyText: serviceFilter.isFiltered ? 'No services match the current filter' : 'No services found',
+              emptyText: serviceFilter.isFiltered ? t('monitoring.services.emptyFiltered') : t('monitoring.services.empty'),
             }}
           />
         </div>
@@ -1043,7 +1048,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1062,7 +1067,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             pagination={rayJobFilter.paginationProps}
             loading={loading}
             locale={{
-              emptyText: rayJobFilter.isFiltered ? 'No ray jobs match the current filter' : 'No ray jobs found',
+              emptyText: rayJobFilter.isFiltered ? t('monitoring.rayJobs.emptyFiltered') : t('monitoring.rayJobs.empty'),
             }}
           />
         </div>
@@ -1074,7 +1079,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1093,39 +1098,39 @@ const StatusMonitorRedux = ({ activeTab }) => {
             pagination={deploymentFilter.paginationProps}
             loading={loading}
             locale={{
-              emptyText: deploymentFilter.isFiltered ? 'No deployments match the current filter' : 'No deployments found',
+              emptyText: deploymentFilter.isFiltered ? t('monitoring.deployments.emptyFiltered') : t('monitoring.deployments.empty'),
             }}
           />
 
           {/* Scale Modal - 继承原部署管理功能 */}
           <Modal
-            title={`Scale Deployment: ${scaleTarget?.deploymentName}`}
+            title={t('monitoring.deployments.scaleTitle', { name: scaleTarget?.deploymentName })}
             open={scaleModalVisible}
             onOk={handleScale}
             onCancel={() => setScaleModalVisible(false)}
             confirmLoading={scaleTarget && scalingDeployments.has(scaleTarget.deploymentName)}
-            okText="Scale"
+            okText={t('common.action.scale')}
           >
             <div style={{ marginBottom: 16 }}>
               <div style={{ marginBottom: 8 }}>
-                <strong>Current Replicas:</strong> {scaleTarget?.replicas}
+                <strong>{t('monitoring.deployments.currentReplicas')}</strong> {scaleTarget?.replicas}
               </div>
               <div style={{ marginBottom: 8 }}>
-                <strong>Deployment Type:</strong> {scaleTarget?.deploymentType}
+                <strong>{t('monitoring.deployments.deploymentType')}</strong> {scaleTarget?.deploymentType}
               </div>
               {scaleTarget?.deploymentType === 'model-pool' && (
-                <div style={{ marginBottom: 16, padding: 12, backgroundColor: '#f6f8fa', borderRadius: 4 }}>
-                  <div style={{ fontSize: '12px', color: '#666' }}>
-                    <strong>Model Pool Scale Rules:</strong><br/>
-                    • Scale Up: New pods will be <code>unassigned</code><br/>
-                    • Scale Down: Only <code>unassigned</code> pods will be removed
+                <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 4 }}>
+                  <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>
+                    <strong>{t('monitoring.deployments.poolRulesTitle')}</strong><br/>
+                    • <Trans i18nKey="monitoring.deployments.poolRuleScaleUp" components={{ code: <code /> }} /><br/>
+                    • <Trans i18nKey="monitoring.deployments.poolRuleScaleDown" components={{ code: <code /> }} />
                   </div>
                 </div>
               )}
             </div>
             <div>
               <label style={{ display: 'block', marginBottom: 8 }}>
-                <strong>Target Replicas:</strong>
+                <strong>{t('monitoring.deployments.targetReplicas')}</strong>
               </label>
               <Input
                 type="number"
@@ -1147,7 +1152,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1166,7 +1171,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             scroll={{ x: MONITORING_TABLE_SCROLL_X.jobs, y: MONITORING_TABLE_SCROLL_Y }}
             pagination={trainingJobFilter.paginationProps}
             locale={{
-              emptyText: trainingJobFilter.isFiltered ? 'No jobs match the current filter' : 'No HyperPod jobs found',
+              emptyText: trainingJobFilter.isFiltered ? t('monitoring.hyperpodJobs.emptyFiltered') : t('monitoring.hyperpodJobs.empty'),
             }}
           />
         </div>
@@ -1179,7 +1184,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1199,7 +1204,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             scroll={{ x: MONITORING_TABLE_SCROLL_X.inference, y: MONITORING_TABLE_SCROLL_Y }}
             pagination={inferenceEndpointFilter.paginationProps}
             locale={{
-              emptyText: inferenceEndpointFilter.isFiltered ? 'No endpoints match the current filter' : 'No inference endpoints found',
+              emptyText: inferenceEndpointFilter.isFiltered ? t('monitoring.managedInference.emptyFiltered') : t('monitoring.managedInference.empty'),
             }}
           />
         </div>
@@ -1210,7 +1215,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       return (
         <div>
           {error && (
-            <Alert message="App Status Error" description={error} type="error" showIcon style={{ marginBottom: 16 }} />
+            <Alert message={t('monitoring.appStatus.errorTitle')} description={error} type="error" showIcon style={{ marginBottom: 16 }} />
           )}
           <ResourceListToolbar {...k8sJobFilter.toolbarProps} extra={refreshExtra} />
           <Table
@@ -1223,7 +1228,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             scroll={{ x: MONITORING_TABLE_SCROLL_X.k8sjobs, y: MONITORING_TABLE_SCROLL_Y }}
             pagination={k8sJobFilter.paginationProps}
             locale={{
-              emptyText: k8sJobFilter.isFiltered ? 'No jobs match the current filter' : 'No k8s jobs found',
+              emptyText: k8sJobFilter.isFiltered ? t('monitoring.k8sJobs.emptyFiltered') : t('monitoring.k8sJobs.empty'),
             }}
           />
         </div>
@@ -1231,7 +1236,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     }
 
 
-    return <div>Unsupported tab: {activeTab}</div>;
+    return <div>{t('monitoring.appStatus.unsupportedTab', { tab: activeTab })}</div>;
   }
 
   // 完整的Tabs视图（当没有指定activeTab时）
@@ -1256,7 +1261,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
           <div style={{ paddingTop: '16px' }}>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1304,7 +1309,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div style={{ padding: '16px' }}>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon
@@ -1335,7 +1340,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         <div style={{ padding: '16px' }}>
           {error && (
             <Alert
-              message="App Status Error"
+              message={t('monitoring.appStatus.errorTitle')}
               description={error}
               type="error"
               showIcon

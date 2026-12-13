@@ -1,0 +1,55 @@
+/* Deployments 与 Playground 样式。颜色只用主题变量，深浅色主题都可读。 */
+
+.hpi-ep-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 220px;
+  max-height: 520px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--theme-border);
+  background: var(--theme-bg-subtle);
+}
+.hpi-ep-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--theme-text-primary);
+  border: 1px solid var(--theme-border);
+}
+.hpi-ep-msg.user { align-self: flex-end; background: var(--theme-info-bg); border-color: var(--theme-info-border); }
+.hpi-ep-msg.assistant { align-self: flex-start; background: var(--theme-bg-surface); }
+.hpi-ep-msg.error { align-self: flex-start; background: var(--theme-error-bg); border-color: var(--theme-error-border); }
+.hpi-ep-msg .reasoning { color: var(--theme-text-muted); font-style: italic; }
+.hpi-ep-msg .collapsed { color: var(--theme-text-muted); }
+
+.hpi-ep-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--theme-border);
+  font-size: 12px;
+  color: var(--theme-text-secondary);
+}
+.hpi-ep-metrics .hpi-metric-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--theme-text-primary);
+}
+
+
+/* Deployments 列表：一行一张紧凑卡片（半宽卡片里放不下宽表格） */
+.hpi-ep-card { width: 100%; }
+.hpi-ep-card .ant-card-body { display: flex; flex-direction: column; gap: 6px; }
+.hpi-ep-card-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.hpi-ep-card-label { color: var(--theme-text-secondary); font-size: 12px; min-width: 44px; }
+.hpi-ep-card-muted { color: var(--theme-text-secondary); font-size: 12px; }
+.hpi-ep-card-actions { margin-top: 2px; }
+.hpi-ep-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hpi-ep-filters .ant-input-affix-wrapper { max-width: 200px; }

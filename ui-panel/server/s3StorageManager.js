@@ -243,6 +243,20 @@ class S3StorageManager {
     }
   }
 
+  /**
+   * 模型所在的 S3 存储：优先名为 s3-claim 的 PVC（面板默认的模型存储），否则第一个 S3 CSI 存储。
+   * region 取存储自己的（PV 的 region mount option）；读不到（'Unknown'）时用 defaultRegion。
+   * 没有任何 S3 存储时返回 null。/api/cluster/s3-buckets 与 HyperPod Inference 共用这一份选择逻辑。
+   */
+  async getModelStorage(defaultRegion) {
+    const result = await this.getStorages();
+    if (!result.success) throw new Error(result.error);
+    const list = result.storages || [];
+    const s = list.find((x) => x.pvcName === 's3-claim') || list[0];
+    if (!s) return null;
+    return { name: s.bucketName, region: s.region && s.region !== 'Unknown' ? s.region : defaultRegion, pvc: s.pvcName };
+  }
+
   // 检测现有的S3存储
   async detectExistingS3Storages() {
     return new Promise((resolve) => {

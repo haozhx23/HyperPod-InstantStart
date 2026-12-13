@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Button, Space, Tooltip } from 'antd';
 import { SaveOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Top-right action bar for a recipe panel: Save + Reload.
@@ -14,9 +15,10 @@ const RecipeConfigActions = ({
   saving,
   onSave,
   onReload,
-  saveTooltip = 'Save Configuration',
-  reloadTooltip = 'Reload Configuration and Refresh Resources',
+  saveTooltip,
+  reloadTooltip,
 }) => {
+  const { t } = useTranslation();
   const [reloading, setReloading] = useState(false);
 
   const handleReload = async () => {
@@ -41,10 +43,10 @@ const RecipeConfigActions = ({
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
       <Space>
-        <Tooltip title={saveTooltip}>
+        <Tooltip title={saveTooltip ?? t('training.recipe.actions.saveTooltip')}>
           <Button icon={<SaveOutlined />} onClick={handleSave} loading={saving} size="small" />
         </Tooltip>
-        <Tooltip title={reloadTooltip}>
+        <Tooltip title={reloadTooltip ?? t('training.recipe.actions.reloadTooltip')}>
           <Button icon={<ReloadOutlined />} onClick={handleReload} loading={reloading} size="small" />
         </Tooltip>
       </Space>

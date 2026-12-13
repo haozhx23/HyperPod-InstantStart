@@ -13,6 +13,7 @@
 const express = require('express');
 const { collectInvalid, rejectInvalid, assertSafeToken } = require('./utils/validateInput');
 const router = express.Router();
+router.use(require('./routes/ergoRecipe'));
 const fs = require('fs-extra');
 const path = require('path');
 const { execAsync } = require('./utils/exec');
@@ -147,7 +148,7 @@ router.post('/launch-torch-training', async (req, res) => {
 
     const {
       trainingJobName,
-      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
       instanceType = 'ml.g5.12xlarge',
       nprocPerNode = 1,
       replicas = 1,
@@ -317,7 +318,7 @@ router.post('/launch-training', async (req, res) => {
 
     const {
       trainingJobName,
-      dockerImage = 'pytorch/pytorch:latest',
+      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
       instanceType = 'ml.g5.12xlarge',
       nprocPerNode = 1,
       replicas = 1,
@@ -486,7 +487,7 @@ router.post('/launch-msswift-training', async (req, res) => {
 
     const {
       trainingJobName,
-      dockerImage = 'pytorch/pytorch:latest',
+      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
       instanceType = 'ml.g5.12xlarge',
       nprocPerNode = 1,
       replicas = 1,
@@ -630,7 +631,7 @@ router.post('/launch-script-training', async (req, res) => {
 
     const {
       trainingJobName,
-      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
       instanceType = 'ml.g5.12xlarge',
       nprocPerNode = 1,
       replicas = 1,
@@ -714,9 +715,9 @@ router.post('/launch-script-training', async (req, res) => {
     const tempFileName = `script-training-${trainingJobName}-${timestamp}.yaml`;
     const tempFilePath = path.join(__dirname, '../temp', tempFileName);
 
-    // 生成永久保存的文件名（保存到templates/training/目录）
+    // 生成部署文件名（保存到deployments/trainings/目录，与其他 recipe 一致；templates/ 只放模板）
     const permanentFileName = `script_${timestamp}.yaml`;
-    const permanentFilePath = path.join(__dirname, '../templates/training', permanentFileName);
+    const permanentFilePath = path.join(__dirname, '../deployments/trainings', permanentFileName);
 
     // 确保temp目录存在
     const tempDir = path.join(__dirname, '../temp');
@@ -724,17 +725,17 @@ router.post('/launch-script-training', async (req, res) => {
       fs.mkdirSync(tempDir, { recursive: true });
     }
 
-    // 确保templates/training目录存在
-    const trainingTemplateDir = path.join(__dirname, '../templates/training');
-    if (!fs.existsSync(trainingTemplateDir)) {
-      fs.mkdirSync(trainingTemplateDir, { recursive: true });
+    // 确保deployments/trainings目录存在
+    const trainingDeploymentDir = path.join(__dirname, '../deployments/trainings');
+    if (!fs.existsSync(trainingDeploymentDir)) {
+      fs.mkdirSync(trainingDeploymentDir, { recursive: true });
     }
 
     // 写入临时文件（用于kubectl apply）
     await fs.writeFile(tempFilePath, newYamlContent);
     console.log(`Script training YAML written to temp file: ${tempFilePath}`);
 
-    // 写入永久文件（保存到templates/training/目录）
+    // 写入部署文件（保存到deployments/trainings/目录）
     await fs.writeFile(permanentFilePath, newYamlContent);
     console.log(`Script training YAML saved permanently to: ${permanentFilePath}`);
 
@@ -918,6 +919,7 @@ router.post('/launch-hyperpodrun-job', async (req, res) => {
       replicas = 1,
       nprocPerNode = 1,
       efaPerNode = 0,
+      mounts = ['s3'],
       envVars = [],
     } = req.body;
 
@@ -935,7 +937,8 @@ router.post('/launch-hyperpodrun-job', async (req, res) => {
     if (!entryScriptPath) return res.status(400).json({ success: false, error: 'Entry script path is required' });
 
     const templatePath = path.join(__dirname, '../templates/hyperpodrun-job-template.yaml');
-    const envPath = ['spec', 'replicaSpecs', 0, 'template', 'spec', 'containers', 0, 'env'];
+    const podSpec = ['spec', 'replicaSpecs', 0, 'template', 'spec'];
+    const envPath = [...podSpec, 'containers', 0, 'env'];
 
     const newYamlContent = renderTemplate(templatePath, {
       values: {
@@ -947,7 +950,13 @@ router.post('/launch-hyperpodrun-job', async (req, res) => {
         NPROC_PER_NODE: nprocPerNode,
         EFA_PER_NODE: efaPerNode,
       },
-      patches: appendEnvPatches(envVars, [envPath]),
+      patches: [
+        ...appendEnvPatches(envVars, [envPath]),
+        ...storageMountPatches(mounts, {
+          mountPaths: [[...podSpec, 'containers', 0, 'volumeMounts']],
+          volumePaths: [[...podSpec, 'volumes']],
+        }),
+      ],
     });
 
     const deployResult = await deployTrainingYaml('hyperpodrun-job', jobName, newYamlContent);
@@ -975,36 +984,43 @@ router.post('/launch-rayjob', async (req, res) => {
     const {
       jobName,
       dockerImage,
+      rayVersion,
       instanceType,
       entryScriptPath,
       workerReplicas = 1,
       gpuPerNode = 1,
       efaPerNode = 0,
       maxRunHours = 24,
+      mounts = ['s3'],
       envVars = [],
     } = req.body;
 
     // jobName 会进临时 YAML 的文件名并被 `kubectl apply -f ${path}` 使用。
     // deployTrainingYaml() 内部有 assertSafeToken 兜底，但那会抛成 500；
     // 在边界挡住才能给出 400，并且不产生任何中间文件。
+    // 上限 47 是 KubeRay 的 MaxRayJobNameLength：超长时 kubectl apply 照样成功，但 operator 拒绝创建 RayCluster。
     {
-      const problems = collectInvalid([['jobName', jobName, 'token', { maxLength: 63 }]]);
+      const problems = collectInvalid([['jobName', jobName, 'token', { maxLength: 47 }]]);
       if (problems.length > 0) return rejectInvalid(res, problems, req.path);
     }
 
     if (!jobName) return res.status(400).json({ success: false, error: 'Job name is required' });
     if (!dockerImage) return res.status(400).json({ success: false, error: 'Docker image is required' });
+    if (!/^\d+\.\d+\.\d+$/.test(rayVersion || '')) {
+      return res.status(400).json({ success: false, error: `Ray version must be x.y.z and match the Ray in the image, got ${JSON.stringify(rayVersion)}` });
+    }
     if (!instanceType) return res.status(400).json({ success: false, error: 'Instance type is required' });
     if (!entryScriptPath) return res.status(400).json({ success: false, error: 'Entry script path is required' });
 
     const templatePath = path.join(__dirname, '../templates/rayjob-template.yaml');
-    const headEnvPath = ['spec', 'rayClusterSpec', 'headGroupSpec', 'template', 'spec', 'containers', 0, 'env'];
-    const workerEnvPath = ['spec', 'rayClusterSpec', 'workerGroupSpecs', 0, 'template', 'spec', 'containers', 0, 'env'];
+    const headSpec = ['spec', 'rayClusterSpec', 'headGroupSpec', 'template', 'spec'];
+    const workerSpec = ['spec', 'rayClusterSpec', 'workerGroupSpecs', 0, 'template', 'spec'];
 
     const newYamlContent = renderTemplate(templatePath, {
       values: {
         JOB_NAME: jobName,
         DOCKER_IMAGE: dockerImage,
+        RAY_VERSION: rayVersion,
         INSTANCE_TYPE: instanceType,
         ENTRY_SCRIPT_PATH: entryScriptPath,
         WORKER_REPLICAS: workerReplicas,
@@ -1013,7 +1029,13 @@ router.post('/launch-rayjob', async (req, res) => {
         EFA_PER_NODE: efaPerNode,
         DEADLINE_SECONDS: maxRunHours * 3600,
       },
-      patches: appendEnvPatches(envVars, [headEnvPath, workerEnvPath]),
+      patches: [
+        ...appendEnvPatches(envVars, [[...headSpec, 'containers', 0, 'env'], [...workerSpec, 'containers', 0, 'env']]),
+        ...storageMountPatches(mounts, {
+          mountPaths: [[...headSpec, 'containers', 0, 'volumeMounts'], [...workerSpec, 'containers', 0, 'volumeMounts']],
+          volumePaths: [[...headSpec, 'volumes'], [...workerSpec, 'volumes']],
+        }),
+      ],
     });
 
     const deployResult = await deployTrainingYaml('rayjob', jobName, newYamlContent);
@@ -1064,9 +1086,10 @@ function makeConfigRoutes(slug, defaults) {
 
 makeConfigRoutes('hyperpodrun-job-config', {
   jobName: 'hyperpodrun-job-1',
-  dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+  dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
   instanceType: '',
-  entryScriptPath: '/fsx/my-project/run.sh',
+  mounts: ['s3'],
+  entryScriptPath: '/s3/my-project/run.sh',
   replicas: 1,
   nprocPerNode: 1,
   efaPerNode: 0,
@@ -1076,9 +1099,11 @@ makeConfigRoutes('hyperpodrun-job-config', {
 
 makeConfigRoutes('rayjob-config', {
   jobName: 'rayjob-1',
-  dockerImage: '',
+  dockerImage: 'rayproject/ray:2.61.0-py312-gpu',
+  rayVersion: '2.61.0',
   instanceType: '',
-  entryScriptPath: '/fsx/my-project/run.sh',
+  mounts: ['s3'],
+  entryScriptPath: '/s3/my-project/run.sh',
   workerReplicas: 1,
   gpuPerNode: 1,
   efaPerNode: 0,
@@ -1131,13 +1156,13 @@ router.get('/llamafactory-config/load', async (req, res) => {
     if (!fs.existsSync(configPath)) {
       const defaultConfig = {
         trainingJobName: 'lmf-v1',
-        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
         instanceType: 'ml.g6.12xlarge',
         nprocPerNode: 4,
         replicas: 1,
         efaCount: 1,
         lmfRecipeRunPath: '/s3/train-recipes/llama-factory-project/',
-        lmfRecipeYamlFile: 'qwen_full_dist_template.yaml',
+        lmfRecipeYamlFile: 'qwen25_vl.yaml',
         mlflowTrackingUri: '',
         logMonitoringConfig: ''
       };
@@ -1209,13 +1234,14 @@ router.get('/msswift-config/load', async (req, res) => {
     if (!fs.existsSync(configPath)) {
       const defaultConfig = {
         trainingJobName: 'msswift-1',
-        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
         instanceType: 'ml.g6.12xlarge',
         nprocPerNode: 4,
         replicas: 1,
         efaCount: 1,
         msswiftRecipeRunPath: '/s3/train-recipes/ms-swift-project/',
-        msswiftRecipeYamlFile: 'yaml_template.yaml',
+        msswiftCommandType: 'swift sft',
+        msswiftRecipeYamlFile: 'sample1-sft.json',
         mlflowTrackingUri: '',
         logMonitoringConfig: ''
       };
@@ -1321,13 +1347,13 @@ router.get('/script-config/load', async (req, res) => {
     if (!fs.existsSync(configPath)) {
       const defaultConfig = {
         trainingJobName: 'hypd-recipe-script-1',
-        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
         instanceType: 'ml.g5.12xlarge',
         nprocPerNode: 1,
         replicas: 1,
         efaCount: 16,
         projectPath: '/s3/training_code/my-training-project/',
-        entryPath: 'train.py',
+        entryPath: 'train.sh',
         mlflowTrackingUri: '',
         logMonitoringConfig: ''
       };
@@ -1398,14 +1424,14 @@ router.get('/torch-config/load', async (req, res) => {
 
     if (!fs.existsSync(configPath)) {
       const defaultConfig = {
-        trainingJobName: 'hypd-recipe-torch-1',
-        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
-        instanceType: 'ml.g5.12xlarge',
-        nprocPerNode: 1,
+        trainingJobName: 'torchrecipe-1',
+        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
+        instanceType: 'ml.g6.12xlarge',
+        nprocPerNode: 4,
         replicas: 1,
-        efaCount: 16,
-        entryPythonScriptPath: '/s3/training_code/model-training-with-hyperpod-training-operator/torch-training.py',
-        pythonScriptParameters: '--learning_rate 1e-5 \\\n--batch_size 1',
+        efaCount: 1,
+        entryPythonScriptPath: '/s3/train-recipes/torch-project-gpt-ddp/trainer_gpt_ddp.py',
+        pythonScriptParameters: '    --model_name_or_path /s3/openai-community-gpt2-medium/ \\\n    --dataset_name Salesforce/wikitext \\\n    --dataset_config_name wikitext-2-raw-v1 \\\n    --output_dir /nvme/ckpt-path \\\n    --num_train_epochs 1 \\\n    --per_device_train_batch_size 4 \\\n    --gradient_accumulation_steps 1 \\\n    --max_steps 10000 \\\n    --max_context_width 2048 \\\n    --learning_rate 5e-5 \\\n    --save_steps 100',
         mlflowTrackingUri: '',
         logMonitoringConfig: ''
       };
@@ -1479,7 +1505,7 @@ router.get('/verl-config/load', async (req, res) => {
       const defaultConfig = {
         jobName: 'verl-training-a1',
         instanceType: 'ml.g5.12xlarge',
-        entryPointPath: 'verl-project/src/qwen-3b-grpo-kuberay.sh',
+        entryPointPath: '/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh',
         dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-verl-torch210-pub:v1118',
         workerReplicas: 1,
         gpuPerNode: 4,

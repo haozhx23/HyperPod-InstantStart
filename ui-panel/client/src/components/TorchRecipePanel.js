@@ -4,6 +4,7 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import {
   Form,
   Input,
@@ -33,6 +34,7 @@ const { Text } = Typography;
 
 const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'nprocPerNode', efa: 'efaCount' });
@@ -83,7 +85,7 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           await loadConfig().catch(() => {});
           await refreshInstanceTypes?.();
         }}
-        reloadTooltip="Reload Configuration and Refresh Instance Types"
+        reloadTooltip={t('training.recipe.actions.reloadWithInstanceTypes')}
       />
       {getStatusAlert()}
 
@@ -93,7 +95,7 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
         onFinish={handleSubmit}
         initialValues={{
           trainingJobName: 'hypd-recipe-torch-1',
-          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
           instanceType: '',
           nprocPerNode: 1,
           replicas: 1,
@@ -111,16 +113,16 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <FireOutlined />
-                  <Text strong>Job Name</Text>
+                  <Text strong>{t('training.recipe.field.jobName')}</Text>
                 </Space>
               }
               name="trainingJobName"
               rules={[
-                { required: true, message: 'Please input training job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.trainingJobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
-              <Input placeholder="hypd-recipe-torch-1" />
+              <Input placeholder="torchrecipe-1" />
             </Form.Item>
           </Col>
           <Col span={12}>
@@ -128,14 +130,14 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <CloudServerOutlined />
-                  <Text strong>Instance Type</Text>
+                  <Text strong>{t('common.field.instanceType')}</Text>
                 </Space>
               }
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -158,13 +160,13 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           label={
             <Space>
               <DatabaseOutlined />
-              <Text strong>Docker Image</Text>
+              <Text strong>{t('training.recipe.field.dockerImage')}</Text>
             </Space>
           }
           name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
-          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118" />
+          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211" />
         </Form.Item>
 
         {/* 资源配置 */}
@@ -174,11 +176,11 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of EFAs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestEfasPerNode')}</Text>
                 </Space>
               }
               name="efaCount"
-              rules={[{ required: true, message: 'Please input EFA count!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.efaCountRequired') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
@@ -188,11 +190,11 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of GPUs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestGpusPerNode')}</Text>
                 </Space>
               }
               name="nprocPerNode"
-              rules={[{ required: true, message: 'Please input number of processes/gpus per node!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.gpusPerNodeRequired') }]}
             >
               <InputNumber min={1} max={64} style={{ width: '100%' }} />
             </Form.Item>
@@ -202,11 +204,11 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Request Num of Nodes</Text>
+                  <Text strong>{t('training.recipe.field.requestNodes')}</Text>
                 </Space>
               }
               name="replicas"
-              rules={[{ required: true, message: 'Please input replicas/the amount nodes!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.replicasRequired') }]}
             >
               <InputNumber min={1} max={100} style={{ width: '100%' }} />
             </Form.Item>
@@ -218,15 +220,15 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           label={
             <Space>
               <CodeOutlined />
-              <Text strong>Entry Python Script Path</Text>
+              <Text strong>{t('training.recipe.field.entryPythonScriptPath')}</Text>
             </Space>
           }
           name="entryPythonScriptPath"
           rules={[
-            { required: true, message: 'Please input entry Python script path!' }
+            { required: true, message: t('training.recipe.validation.entryPythonScriptPathRequired') }
           ]}
         >
-          <Input placeholder="/s3/training_code/model-training-with-hyperpod-training-operator/torch-training.py" />
+          <Input placeholder="/s3/train-recipes/torch-project-gpt-ddp/trainer_gpt_ddp.py" />
         </Form.Item>
 
         {/* Python脚本参数 */}
@@ -234,12 +236,12 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           label={
             <Space>
               <CodeOutlined />
-              <Text strong>Python Script Parameters</Text>
+              <Text strong>{t('training.recipe.field.pythonScriptParameters')}</Text>
             </Space>
           }
           name="pythonScriptParameters"
-          rules={[{ required: true, message: 'Please input Python script parameters!' }]}
-          extra="Command line arguments for the Python script"
+          rules={[{ required: true, message: t('training.recipe.validation.pythonScriptParametersRequired') }]}
+          extra={t('training.recipe.field.pythonScriptParametersExtra')}
         >
           <TextArea
             rows={3}
@@ -253,17 +255,17 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           label={
             <Space>
               <DatabaseOutlined />
-              <Text strong>SageMaker MLFlow ARN (Optional)</Text>
+              <Text strong>{t('training.recipe.field.mlflowArn')}</Text>
             </Space>
           }
           name="mlflowTrackingUri"
           rules={[
             { 
               pattern: /^(arn:aws:sagemaker:|$)/, 
-              message: 'Must be a valid SageMaker ARN or leave empty to disable MLFlow' 
+              message: t('training.recipe.validation.mlflowArnInvalid') 
             }
           ]}
-          extra="Leave empty to disable MLFlow tracking for this training job"
+          extra={t('training.recipe.field.mlflowArnExtra')}
         >
           <Input placeholder="" />
         </Form.Item>
@@ -274,7 +276,7 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
             header={
               <Space>
                 <SettingOutlined />
-                <Text strong>Advanced Settings</Text>
+                <Text strong>{t('training.recipe.field.advancedSettings')}</Text>
               </Space>
             } 
             key="logMonitoring"
@@ -283,11 +285,11 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
               label={
                 <Space>
                   <DatabaseOutlined />
-                  <Text strong>Log Monitoring Configuration (Optional)</Text>
+                  <Text strong>{t('training.recipe.field.logMonitoringConfig')}</Text>
                 </Space>
               }
               name="logMonitoringConfig"
-              extra="YAML format configuration for log monitoring"
+              extra={t('training.recipe.field.logMonitoringConfigExtra')}
             >
               <TextArea
                 rows={6}
@@ -317,7 +319,7 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
             className="training-btn"
             block
           >
-            Launch HyperPod Training
+            {t('training.recipe.launch.hyperpodTraining')}
           </Button>
         </Form.Item>
       </Form>

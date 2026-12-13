@@ -20,13 +20,13 @@ import React from 'react';
 import { Space, Tag } from 'antd';
 import { renderStatus, renderScaling, renderCount } from './nodeGroupRenderHelpers';
 
-export const buildEksColumns = ({ renderEKSActions }) => [
-  { title: 'Node Group Name', dataIndex: 'name', key: 'name', width: '22%' },
-  { title: 'Status', dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
-  { title: 'Instance Types', dataIndex: 'instanceTypes', key: 'instanceTypes', width: '14%', render: types => types?.join(', ') },
-  { title: 'AZ', dataIndex: 'availabilityZones', key: 'availabilityZones', width: '14%', render: azs => azs?.join(', ') || '-' },
+export const buildEksColumns = ({ t, renderEKSActions }) => [
+  { title: t('nodeGroups.columns.nodeGroupName'), dataIndex: 'name', key: 'name', width: '22%' },
+  { title: t('common.field.status'), dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
+  { title: t('nodeGroups.columns.instanceTypes'), dataIndex: 'instanceTypes', key: 'instanceTypes', width: '14%', render: types => types?.join(', ') },
+  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZones', key: 'availabilityZones', width: '14%', render: azs => azs?.join(', ') || '-' },
   {
-    title: 'Capacity Type',
+    title: t('nodeGroups.columns.capacityType'),
     dataIndex: 'capacityType',
     key: 'capacityType',
     width: '16%',
@@ -40,20 +40,21 @@ export const buildEksColumns = ({ renderEKSActions }) => [
       );
     }
   },
-  { title: 'Min/Max/Desired', key: 'scaling', width: '12%', render: renderScaling },
-  { title: 'Actions', key: 'actions', width: '12%', render: renderEKSActions }
+  { title: t('nodeGroups.columns.minMaxDesired'), key: 'scaling', width: '12%', render: renderScaling },
+  { title: t('common.field.actions'), key: 'actions', width: '12%', render: renderEKSActions }
 ];
 
 export const buildHyperPodColumns = ({
+  t,
   renderHyperPodActions,
   hyperpodKarpenterResources,
 }) => [
-  { title: 'Instance Group Name', dataIndex: 'name', key: 'name', width: '22%' },
-  { title: 'Status', dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
-  { title: 'Instance Type', dataIndex: 'instanceType', key: 'instanceType', width: '14%' },
-  { title: 'AZ', dataIndex: 'availabilityZone', key: 'availabilityZone', width: '14%' },
+  { title: t('nodeGroups.columns.instanceGroupName'), dataIndex: 'name', key: 'name', width: '22%' },
+  { title: t('common.field.status'), dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
+  { title: t('common.field.instanceType'), dataIndex: 'instanceType', key: 'instanceType', width: '14%' },
+  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZone', key: 'availabilityZone', width: '14%' },
   {
-    title: 'Capacity Type',
+    title: t('nodeGroups.columns.capacityType'),
     dataIndex: 'capacityType',
     key: 'capacityType',
     width: '16%',
@@ -82,6 +83,6 @@ export const buildHyperPodColumns = ({
       );
     }
   },
-  { title: 'Current/Target', key: 'count', width: '12%', render: renderCount },
-  { title: 'Actions', key: 'actions', width: '12%', render: renderHyperPodActions }
+  { title: t('nodeGroups.columns.currentTarget'), key: 'count', width: '12%', render: renderCount },
+  { title: t('common.field.actions'), key: 'actions', width: '12%', render: renderHyperPodActions }
 ];

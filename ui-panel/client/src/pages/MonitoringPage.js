@@ -1,6 +1,7 @@
 import React from 'react';
 import { Row, Col, Card, Tabs, Space, Badge } from 'antd';
 import { useSelector } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import {
   ContainerOutlined,
   ApiOutlined,
@@ -26,6 +27,7 @@ export default function MonitoringPage() {
   const services = useSelector(selectAppServices);
   const tabConfig = useSelector(selectAppTabConfig);
   const isTabVisible = (k) => tabConfig[k] !== 'off';
+  const { t } = useTranslation();
 
   // B 方案：Card 撑满视口剩余空间；左 Card 内部 body 自滚；
   // 右 Card body padding:0，把滚动让给 Tabs 的 TabPane 里的 Table。
@@ -35,12 +37,12 @@ export default function MonitoringPage() {
 
   return (
     <>
-      <PageHeader title="Monitoring" breadcrumb={['Home', 'Monitoring']} />
+      <PageHeader title={t('monitoring.page.title')} breadcrumb={[t('shell.nav.home'), t('monitoring.page.title')]} />
       <div style={{ padding: 16 }}>
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card
-              title="Cluster Status"
+              title={t('monitoring.page.clusterStatusCard')}
               className="theme-card analytics"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: { height: cardBodyHeight, overflow: 'auto' } }}
@@ -50,7 +52,7 @@ export default function MonitoringPage() {
           </Col>
           <Col xs={24} lg={12}>
             <Card
-              title="App Status"
+              title={t('monitoring.page.appStatusCard')}
               className="theme-card database"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: { height: cardBodyHeight, padding: 0 } }}

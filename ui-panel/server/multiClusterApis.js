@@ -7,6 +7,15 @@ const ClusterManager = require('./clusterManager');
 const { getCurrentIdentity, extractRoleArn } = require('./utils/awsHelpers');
 const { collectInvalid, rejectInvalid } = require('./utils/validateInput');
 
+// 切换是全局 kubeconfig 操作，不能并发交错。进程内串行化，失败时也不会
+// 让另一个切换把回滚上下文覆盖掉。
+let clusterSwitchChain = Promise.resolve();
+function serializeClusterSwitch(fn) {
+  const next = clusterSwitchChain.then(fn, fn);
+  clusterSwitchChain = next.catch(() => {});
+  return next;
+}
+
 // 多集群管理API
 class MultiClusterAPIs {
   constructor() {
@@ -35,6 +44,10 @@ class MultiClusterAPIs {
 
   // 切换活跃集群
   async handleSwitchCluster(req, res) {
+    return serializeClusterSwitch(() => this._handleSwitchCluster(req, res));
+  }
+
+  async _handleSwitchCluster(req, res) {
     try {
       const { clusterTag } = req.body;
 
@@ -62,33 +75,74 @@ class MultiClusterAPIs {
 
       console.log(`Switching to cluster: ${clusterTag}`);
 
-      // 设置为活跃集群
-      this.clusterManager.setActiveCluster(clusterTag);
-      
-      // 恢复该集群的配置到 CLI 目录
-      this.clusterManager.restoreClusterConfig(clusterTag);
-      
+      const previousCluster = this.clusterManager.getActiveCluster();
+      const previousContext = await this.getKubectlCurrentContext().catch(() => null);
+
+      // 先切换 kubeconfig，再提交 active_cluster.json。metadata 是面板的
+      // 事实来源；kubeconfig 失败时绝不能先把 active cluster 改掉。
+      let target;
       try {
-        // 切换kubectl配置到新集群
-        await this.switchKubectlConfig(clusterTag);
-        console.log(`Successfully switched kubectl config to cluster: ${clusterTag}`);
-        
-        res.json({
-          success: true,
-          activeCluster: clusterTag,
-          message: `Successfully switched to cluster: ${clusterTag}`
-        });
+        target = await this.switchKubectlConfig(clusterTag);
       } catch (kubectlError) {
         console.error(`Failed to switch kubectl config for ${clusterTag}:`, kubectlError.message);
-        
-        // 即使kubectl切换失败，也返回成功，但包含警告信息
-        res.json({
-          success: true,
-          activeCluster: clusterTag,
-          message: `Switched to cluster: ${clusterTag}. Warning: kubectl config switch failed - ${kubectlError.message}`,
-          kubectlWarning: kubectlError.message
+        const status = kubectlError.code === 'CLUSTER_METADATA_INVALID' ? 400 : 502;
+        return res.status(status).json({
+          success: false,
+          stage: 'kubeconfig',
+          activeCluster: previousCluster,
+          targetCluster: clusterTag,
+          error: kubectlError.message
         });
       }
+
+      try {
+        this.clusterManager.setActiveCluster(clusterTag);
+      } catch (metadataError) {
+        console.error(`Failed to persist active cluster ${clusterTag}:`, metadataError.message);
+
+        // kubeconfig 已切到目标集群，但 metadata 没写成功。尽力恢复到原
+        // context，避免“面板显示旧集群、CLI 指向新集群”的分裂状态。
+        let rollback = { attempted: false, success: false, error: null };
+        if (previousContext) {
+          rollback.attempted = true;
+          try {
+            await this.useKubectlContext(previousContext);
+            rollback.success = true;
+          } catch (rollbackError) {
+            rollback.error = rollbackError.message;
+          }
+        } else {
+          rollback.error = 'Previous kubectl context is unavailable';
+        }
+
+        return res.status(500).json({
+          success: false,
+          stage: 'metadata',
+          activeCluster: previousCluster,
+          targetCluster: clusterTag,
+          error: metadataError.message,
+          kubeconfigRollback: rollback
+        });
+      }
+
+      // 恢复该集群的配置到 CLI 目录。这里只复制本地文件，且 active cluster 已经
+      // 提交成功；恢复失败不应再返回 500 让前端误以为切换没完成。
+      let configRestoreWarning = null;
+      try {
+        this.clusterManager.restoreClusterConfig(clusterTag);
+      } catch (restoreError) {
+        console.warn(`Failed to restore CLI config for ${clusterTag}:`, restoreError.message);
+        configRestoreWarning = restoreError.message;
+      }
+
+      console.log(`Successfully switched to cluster: ${clusterTag}`);
+      return res.json({
+        success: true,
+        activeCluster: clusterTag,
+        context: target.context,
+        configRestoreWarning,
+        message: `Successfully switched to cluster: ${clusterTag}`
+      });
       
     } catch (error) {
       console.error('Error switching cluster:', error);
@@ -104,30 +158,45 @@ class MultiClusterAPIs {
     try {
       // 从 cluster_info.json 获取集群信息
       const clusterInfo = await this.clusterManager.getClusterInfo(clusterTag);
-      
+
       if (!clusterInfo) {
-        console.warn(`No cluster info found for cluster ${clusterTag}, skipping kubectl config switch`);
-        return;
+        const error = new Error(`Cluster metadata not found for: ${clusterTag}`);
+        error.code = 'CLUSTER_METADATA_INVALID';
+        throw error;
       }
 
       const awsRegion = clusterInfo.region;
       const eksClusterName = clusterInfo.eksCluster?.name;
-      
+
       if (!awsRegion || !eksClusterName) {
-        console.warn(`Missing region or EKS cluster name in ${clusterTag} config`);
-        return;
+        const error = new Error(
+          `Cluster metadata for ${clusterTag} is missing region or EKS cluster name`
+        );
+        error.code = 'CLUSTER_METADATA_INVALID';
+        throw error;
+      }
+
+      let context;
+      try {
+        context = kubectlContext.resolveClusterTarget(clusterTag).context;
+      } catch (metadataError) {
+        const error = new Error(
+          `Cluster metadata for ${clusterTag} has no usable EKS ARN: ${metadataError.message}`
+        );
+        error.code = 'CLUSTER_METADATA_INVALID';
+        throw error;
       }
 
       console.log(`Updating kubectl config for cluster: ${eksClusterName} in region: ${awsRegion}`);
 
       // 执行aws eks update-kubeconfig命令
       const command = `aws eks update-kubeconfig --region ${awsRegion} --name ${eksClusterName}`;
-      
-      return new Promise((resolve, reject) => {
-        exec(command, { 
+
+      await new Promise((resolve, reject) => {
+        exec(command, {
           timeout: 30000,
-          env: { 
-            ...process.env, 
+          env: {
+            ...process.env,
             HOME: process.env.HOME || '/home/node',
             KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
           }
@@ -145,10 +214,57 @@ class MultiClusterAPIs {
         });
       });
 
+      return { context };
     } catch (error) {
       console.error(`Error in switchKubectlConfig: ${error.message}`);
       throw error;
     }
+  }
+
+  async getKubectlCurrentContext() {
+    return new Promise((resolve, reject) => {
+      exec('kubectl config current-context', {
+        timeout: 10000,
+        env: {
+          ...process.env,
+          HOME: process.env.HOME || '/home/node',
+          KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+        }
+      }, (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(stderr || error.message));
+          return;
+        }
+        const context = String(stdout || '').trim();
+        if (!context) {
+          reject(new Error('kubectl current-context is empty'));
+          return;
+        }
+        resolve(context);
+      });
+    });
+  }
+
+  async useKubectlContext(context) {
+    if (!kubectlContext.isValidContextName(context)) {
+      throw new Error('Invalid kubectl context');
+    }
+    return new Promise((resolve, reject) => {
+      exec(`kubectl config use-context ${context}`, {
+        timeout: 10000,
+        env: {
+          ...process.env,
+          HOME: process.env.HOME || '/home/node',
+          KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+        }
+      }, (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(stderr || error.message));
+          return;
+        }
+        resolve(stdout);
+      });
+    });
   }
 
   // DEPRECATED: handleSaveConfig - depends on cli/ directory
@@ -306,24 +422,10 @@ class MultiClusterAPIs {
       // 6. 更新kubectl配置
       await this.switchKubectlConfig(eksClusterName);
 
-      // 6.5. 下载 sagemaker-hyperpod-cli 仓库
-      try {
-        const ClusterDependencyManager = require('./utils/clusterDependencyManager');
-        const clusterConfigDir = path.join(__dirname, '../managed_clusters_info', eksClusterName, 'config');
-        await ClusterDependencyManager.cloneHyperPodCLI(clusterConfigDir);
-        console.log(`Successfully cloned sagemaker-hyperpod-cli for imported cluster: ${eksClusterName}`);
-      } catch (error) {
-        console.warn(`Failed to clone sagemaker-hyperpod-cli: ${error.message}`);
-        // 不阻断导入流程
-      }
-
       // 7. 检测集群实际状态（传递用户指定的HyperPod集群）
       const detectedState = await this.detectClusterState(eksClusterName, awsRegion, hyperPodClusters, clusterExists.context);
       
-      // 8. 更新配置文件包含检测状态
-      await this.clusterManager.updateImportConfigWithDetectedState(eksClusterName, detectedState);
-      
-      // 9. 获取并保存集群资源信息（与创建集群格式对齐）
+      // 8. 获取并保存集群资源信息（与创建集群格式对齐）
       try {
         const MetadataUtils = require('./utils/metadataUtils');
         await MetadataUtils.saveImportedClusterResources(
@@ -433,7 +535,6 @@ class MultiClusterAPIs {
     console.log(`Detecting state for cluster: ${eksClusterName}`);
     
     const state = {
-      dependencies: await this.detectDependencies(context),
       hyperPodClusters: await this.detectHyperPodClusters(eksClusterName, awsRegion, userSpecifiedHyperPodClusters),
       nodeGroups: await this.detectNodeGroups(context),
       detectedAt: new Date().toISOString()
@@ -441,45 +542,6 @@ class MultiClusterAPIs {
     
     console.log('Detected cluster state:', JSON.stringify(state, null, 2));
     return state;
-  }
-
-  // 检测依赖组件状态
-  async detectDependencies(context) {
-    const components = {
-      helmDependencies: false,
-      nlbController: false,
-      s3CsiDriver: false,
-      certManager: false
-    };
-
-    try {
-      // 检测 AWS Load Balancer Controller
-      const nlbResult = await this.execCommand('kubectl get deployment -n kube-system aws-load-balancer-controller --no-headers 2>/dev/null', context);
-      components.nlbController = nlbResult.success && nlbResult.output.includes('aws-load-balancer-controller');
-
-      // 检测 S3 CSI Driver
-      const s3Result = await this.execCommand('kubectl get daemonset -n kube-system s3-csi-node --no-headers 2>/dev/null', context);
-      components.s3CsiDriver = s3Result.success && s3Result.output.includes('s3-csi-node');
-
-      // 检测 Cert Manager
-      const certResult = await this.execCommand('kubectl get pods -n cert-manager --no-headers 2>/dev/null', context);
-      components.certManager = certResult.success && certResult.output.includes('cert-manager');
-
-      // 检测 Helm 相关组件 (简化检测)
-      components.helmDependencies = components.nlbController && components.s3CsiDriver;
-
-    } catch (error) {
-      console.warn('Error detecting dependencies:', error.message);
-    }
-
-    const configured = Object.values(components).filter(Boolean).length >= 3; // 至少3个组件正常
-    
-    return {
-      configured,
-      status: configured ? 'success' : 'pending',
-      components,
-      lastDetected: new Date().toISOString()
-    };
   }
 
   // 检测 HyperPod 集群 - 使用用户指定的集群名称

@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { selectDeploymentStatus } from '../store/selectors';
 import { clearDeploymentStatus } from '../store/slices/webSocketSlice';
 import resourceEventBus from '../utils/resourceEventBus';
+import { useTranslation, Trans } from 'react-i18next';
 import {
   Form,
   Input,
@@ -47,6 +48,7 @@ const { Panel } = Collapse;
 const { Text, Paragraph } = Typography;
 
 const ManagedInferencePanel = ({ engine = 'vllm' }) => {
+  const { t } = useTranslation();
   const deploymentStatus = useSelector(selectDeploymentStatus);
   const dispatch = useDispatch();
   const [deploymentForm] = Form.useForm();
@@ -84,29 +86,29 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
   const routingStrategyOptions = useMemo(() => [
     {
       value: 'prefixaware',
-      label: 'Prefix-aware',
-      description: 'Best for workloads with common prompt prefixes. Maintains tree structure to track cached prefixes.',
+      label: t('managedInference.panel.routing.prefixAware.label'),
+      description: t('managedInference.panel.routing.prefixAware.description'),
       recommended: true
     },
     {
       value: 'roundrobin',
-      label: 'Round-robin',
-      description: 'Simple load balancing. Distributes requests evenly across workers without cache optimization.'
+      label: t('managedInference.panel.routing.roundRobin.label'),
+      description: t('managedInference.panel.routing.roundRobin.description')
     },
     {
       value: 'session',
-      label: 'Session-based',
-      description: 'Routes same session to same worker. Ideal for chatbots maintaining conversation context.',
+      label: t('managedInference.panel.routing.session.label'),
+      description: t('managedInference.panel.routing.session.description'),
       requiresSessionKey: true
     },
     {
       value: 'kvaware',
-      label: 'KV-aware',
-      description: 'Advanced cache management with centralized controller. Requires HuggingFace models and tokenization.',
+      label: t('managedInference.panel.routing.kvAware.label'),
+      description: t('managedInference.panel.routing.kvAware.description'),
       requiresSessionKey: true,
       advanced: true
     }
-  ], []);
+  ], [t]);
 
   // Docker镜像预设选项
   const dockerImageOptions = useMemo(() => [
@@ -247,7 +249,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
         <Select.OptGroup key="hyperpod" label="HyperPod (ml.*)">
           {instanceTypes.hyperpod.map(type => (
             <Option key={`hp-${type.type}`} value={type.type}>
-              {type.type} ({type.group}) [{type.count} nodes]
+              {t('common.instanceTypeOption', { type: type.type, group: type.group, count: type.count })}
             </Option>
           ))}
         </Select.OptGroup>
@@ -268,7 +270,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
     }
 
     return options;
-  }, [instanceTypes]);
+  }, [instanceTypes, t]);
 
   const handleSubmit = async (values) => {
     console.log('ManagedInferencePanel handleSubmit called with values:', values);
@@ -308,18 +310,18 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
       console.log('API response:', result);
 
       if (result.success) {
-        message.success(`Managed inference deployment successful: ${result.deploymentTag}`);
+        message.success(t('managedInference.panel.deploy.succeeded', { tag: result.deploymentTag }));
         // 触发刷新事件
         resourceEventBus.emit('model-deploy', {
           deploymentTag: result.deploymentTag,
           deploymentType: 'managed-inference'
         });
       } else {
-        message.error(`Deployment failed: ${result.error}`);
+        message.error(t('managedInference.panel.deploy.failedWithError', { error: result.error }));
       }
     } catch (error) {
       console.error('Error in handleSubmit:', error);
-      message.error('Failed to submit deployment');
+      message.error(t('managedInference.panel.deploy.submitFailed'));
     } finally {
       setLoading(false);
     }
@@ -334,7 +336,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
     if (status === 'success') {
       return (
         <Alert
-          message="Deployment Successful"
+          message={t('managedInference.panel.deploy.statusSucceeded')}
           description={msg}
           type="success"
           icon={<CheckCircleOutlined />}
@@ -347,7 +349,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
     } else if (status === 'error') {
       return (
         <Alert
-          message="Deployment Failed"
+          message={t('managedInference.panel.deploy.statusFailed')}
           description={msg}
           type="error"
           icon={<ExclamationCircleOutlined />}
@@ -388,20 +390,20 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <TagOutlined />
-                  Deployment Name
-                  <Tooltip title="Kubernetes resource identifier (will be used as model name)">
+                  {t('managedInference.panel.form.deploymentName')}
+                  <Tooltip title={t('managedInference.panel.form.deploymentNameTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="deploymentName"
               rules={[
-                { required: true, message: 'Please input deployment name!' },
-                { pattern: /^[a-z0-9-]+$/, message: 'Only lowercase letters, numbers and hyphens allowed' }
+                { required: true, message: t('managedInference.panel.form.deploymentNameRequired') },
+                { pattern: /^[a-z0-9-]+$/, message: t('managedInference.panel.form.deploymentNamePattern') }
               ]}
             >
               <Input
-                placeholder="e.g., qwen3-06b, llama2-7b"
+                placeholder={t('managedInference.panel.form.deploymentNamePlaceholder')}
                 style={{ fontFamily: 'monospace' }}
                 onChange={handleDeploymentNameChange}
               />
@@ -412,23 +414,23 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  Replicas
-                  <Tooltip title="Number of pod replicas">
+                  {t('common.field.replicas')}
+                  <Tooltip title={t('managedInference.panel.form.replicasTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="replicas"
               rules={[
-                { required: true, message: 'Please input replica count!' },
-                { type: 'number', min: 1, max: 10, message: 'Replicas must be between 1 and 10' }
+                { required: true, message: t('managedInference.panel.form.replicasRequired') },
+                { type: 'number', min: 1, max: 10, message: t('managedInference.panel.form.replicasRange') }
               ]}
             >
               <InputNumber
                 min={1}
                 max={10}
                 style={{ width: '100%' }}
-                placeholder="Replicas"
+                placeholder={t('common.field.replicas')}
               />
             </Form.Item>
           </Col>
@@ -439,23 +441,23 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             <Form.Item
               label={
                 <Space>
-                  GPU Count
-                  <Tooltip title="Number of GPUs per replica">
+                  {t('managedInference.panel.form.gpuCount')}
+                  <Tooltip title={t('managedInference.panel.form.gpuCountTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="gpuCount"
               rules={[
-                { required: true, message: 'Please input GPU count!' },
-                { type: 'number', min: 1, max: 8, message: 'GPU count must be between 1 and 8' }
+                { required: true, message: t('managedInference.panel.form.gpuCountRequired') },
+                { type: 'number', min: 1, max: 8, message: t('managedInference.panel.form.gpuCountRange') }
               ]}
             >
               <InputNumber
                 min={1}
                 max={8}
                 style={{ width: '100%' }}
-                placeholder="GPUs"
+                placeholder={t('managedInference.panel.form.gpuCountPlaceholder')}
               />
             </Form.Item>
           </Col>
@@ -463,23 +465,23 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             <Form.Item
               label={
                 <Space>
-                  GPU Memory (HAMi)
-                  <Tooltip title="GPU memory in MB. -1 to use full GPU without HAMi">
+                  {t('managedInference.panel.form.gpuMemory')}
+                  <Tooltip title={t('managedInference.panel.form.gpuMemoryTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="gpuMemory"
               rules={[
-                { required: true, message: 'Please input GPU memory!' },
-                { type: 'number', min: -1, message: 'GPU memory must be -1 or positive' }
+                { required: true, message: t('managedInference.panel.form.gpuMemoryRequired') },
+                { type: 'number', min: -1, message: t('managedInference.panel.form.gpuMemoryMin') }
               ]}
             >
               <InputNumber
                 min={-1}
                 addonAfter="MB"
                 style={{ width: '100%' }}
-                placeholder="-1 (ignore HAMi)"
+                placeholder={t('managedInference.panel.form.gpuMemoryPlaceholder')}
               />
             </Form.Item>
           </Col>
@@ -488,20 +490,20 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   CPU
-                  <Tooltip title="-1 = no limit, or specify cores">
+                  <Tooltip title={t('managedInference.panel.form.cpuTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="cpuRequest"
               rules={[
-                { required: true, message: 'Required' },
-                { type: 'number', min: -1, message: 'Must be -1 or positive' }
+                { required: true, message: t('managedInference.panel.validation.required') },
+                { type: 'number', min: -1, message: t('managedInference.panel.validation.minusOneOrPositive') }
               ]}
             >
               <InputNumber
                 min={-1}
-                addonAfter="cores"
+                addonAfter={t('managedInference.panel.form.cpuUnit')}
                 placeholder="-1"
                 style={{ width: '100%' }}
               />
@@ -511,16 +513,16 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             <Form.Item
               label={
                 <Space>
-                  Memory
-                  <Tooltip title="-1 = no limit, or specify Gi">
+                  {t('managedInference.panel.form.memory')}
+                  <Tooltip title={t('managedInference.panel.form.memoryTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="memoryRequest"
               rules={[
-                { required: true, message: 'Required' },
-                { type: 'number', min: -1, message: 'Must be -1 or positive' }
+                { required: true, message: t('managedInference.panel.validation.required') },
+                { type: 'number', min: -1, message: t('managedInference.panel.validation.minusOneOrPositive') }
               ]}
             >
               <InputNumber
@@ -539,8 +541,8 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <CloudServerOutlined />
-                  Instance Type
-                  <Tooltip title="Select HyperPod instance type (ml.*)">
+                  {t('common.field.instanceType')}
+                  <Tooltip title={t('managedInference.panel.form.instanceTypeTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
@@ -552,15 +554,15 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                   name="instanceType"
                   noStyle
                   rules={[
-                    { required: true, message: 'Please select an instance type!' }
+                    { required: true, message: t('managedInference.panel.form.instanceTypeRequired') }
                   ]}
                 >
                   <Select
-                    placeholder="Select instance type"
+                    placeholder={t('managedInference.panel.form.instanceTypePlaceholder')}
                     loading={instanceTypesLoading}
                     style={{ fontFamily: 'monospace', flex: 1 }}
                     allowClear
-                    notFoundContent={instanceTypesLoading ? 'Loading...' : 'No HyperPod instance types available'}
+                    notFoundContent={instanceTypesLoading ? t('common.state.loading') : t('managedInference.panel.form.instanceTypeNone')}
                   >
                     {instanceTypeOptions}
                   </Select>
@@ -569,7 +571,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                   icon={<ReloadOutlined />}
                   loading={instanceTypesLoading}
                   onClick={fetchInstanceTypes}
-                  title="Refresh instance types"
+                  title={t('managedInference.panel.form.instanceTypeRefresh')}
                 />
               </Space.Compact>
             </Form.Item>
@@ -582,18 +584,18 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <DockerOutlined />
-                  Docker Image
-                  <Tooltip title="Select preset image or input custom image">
+                  {t('managedInference.panel.form.dockerImage')}
+                  <Tooltip title={t('managedInference.panel.form.dockerImageTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="dockerImage"
-              rules={[{ required: true, message: 'Please select or input docker image!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.form.dockerImageRequired') }]}
             >
               <AutoComplete
                 options={dockerImageOptions}
-                placeholder="Select Docker image"
+                placeholder={t('managedInference.panel.form.dockerImagePlaceholder')}
                 style={{ fontFamily: 'monospace' }}
                 onChange={handleDockerImageChange}
                 filterOption={false}
@@ -606,14 +608,14 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <GlobalOutlined />
-                  Port
-                  <Tooltip title="Container port for inference">
+                  {t('common.field.port')}
+                  <Tooltip title={t('managedInference.panel.form.portTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="port"
-              rules={[{ required: true, message: 'Please input port!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.form.portRequired') }]}
             >
               <InputNumber min={1} max={65535} style={{ width: '100%' }} />
             </Form.Item>
@@ -622,27 +624,27 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             <Form.Item
               label={
                 <Space>
-                  Service Type
-                  <Tooltip title="External: Internet-facing NLB, Internal: ClusterIP only">
+                  {t('managedInference.panel.form.serviceType')}
+                  <Tooltip title={t('managedInference.panel.form.serviceTypeTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="serviceType"
               initialValue="internal"
-              rules={[{ required: true, message: 'Please select service type!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.form.serviceTypeRequired') }]}
             >
               <Radio.Group>
                 <Radio value="external">
                   <Space>
                     <GlobalOutlined />
-                    External
+                    {t('managedInference.panel.form.serviceTypeExternal')}
                   </Space>
                 </Radio>
                 <Radio value="internal">
                   <Space>
                     <LinkOutlined />
-                    Internal
+                    {t('managedInference.panel.form.serviceTypeInternal')}
                   </Space>
                 </Radio>
               </Radio.Group>
@@ -653,15 +655,15 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
         <Alert
           message={
             <Space>
-              <span>S3 Model Source: Configure the S3 location where your model is stored.</span>
+              <span>{t('managedInference.panel.s3Source.intro')}</span>
               <Divider type="vertical" />
               <Switch
                 checked={prefetchEnabled}
                 onChange={setPrefetchEnabled}
                 size="small"
               />
-              <Text strong>Prefetch model to local storage</Text>
-              <Tooltip title="When ON, an init container pre-downloads the model from S3 to /opt/ml/model before the inference container starts. Avoids cold-start network stall. Default: ON.">
+              <Text strong>{t('managedInference.panel.s3Source.prefetch')}</Text>
+              <Tooltip title={t('managedInference.panel.s3Source.prefetchTooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
@@ -677,17 +679,17 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <GlobalOutlined />
-                  S3 Region
-                  <Tooltip title="AWS Region of the S3 bucket (auto-filled from the bucket's storage config, otherwise the cluster's Region)">
+                  {t('managedInference.panel.s3Source.region')}
+                  <Tooltip title={t('managedInference.panel.s3Source.regionTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="s3Region"
-              rules={[{ required: true, message: 'Please input S3 region!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.s3Source.regionRequired') }]}
             >
               <Input
-                placeholder="e.g., us-west-2"
+                placeholder={t('managedInference.panel.s3Source.regionPlaceholder')}
                 style={{ fontFamily: 'monospace' }}
               />
             </Form.Item>
@@ -697,17 +699,17 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <DatabaseOutlined />
-                  S3 Bucket
-                  <Tooltip title="S3 bucket containing the model">
+                  {t('managedInference.panel.s3Source.bucket')}
+                  <Tooltip title={t('managedInference.panel.s3Source.bucketTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="s3BucketName"
-              rules={[{ required: true, message: 'Please input S3 bucket!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.s3Source.bucketRequired') }]}
             >
               <Input
-                placeholder="e.g., my-model-bucket"
+                placeholder={t('managedInference.panel.s3Source.bucketPlaceholder')}
                 style={{ fontFamily: 'monospace' }}
               />
             </Form.Item>
@@ -717,17 +719,17 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               label={
                 <Space>
                   <DatabaseOutlined />
-                  Model Path
-                  <Tooltip title="Path to model within S3 bucket">
+                  {t('managedInference.panel.s3Source.modelPath')}
+                  <Tooltip title={t('managedInference.panel.s3Source.modelPathTooltip')}>
                     <InfoCircleOutlined />
                   </Tooltip>
                 </Space>
               }
               name="modelLocation"
-              rules={[{ required: true, message: 'Please input model path!' }]}
+              rules={[{ required: true, message: t('managedInference.panel.s3Source.modelPathRequired') }]}
             >
               <Input
-                placeholder="e.g., Qwen-Qwen3-0.6B"
+                placeholder={t('managedInference.panel.s3Source.modelPathPlaceholder')}
                 style={{ fontFamily: 'monospace' }}
               />
             </Form.Item>
@@ -738,19 +740,19 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
           label={
             <Space>
               <CodeOutlined />
-              Worker Command
-              <Tooltip title="Container entrypoint command. Keep /opt/ml/model unchanged - it's the mounted model path.">
+              {t('managedInference.panel.command.label')}
+              <Tooltip title={t('managedInference.panel.command.tooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
           }
           name="workerCommand"
-          rules={[{ required: true, message: 'Please input worker command!' }]}
-          extra="/opt/ml/model (DO NOT change) automatically mapped to above S3 model path"
+          rules={[{ required: true, message: t('managedInference.panel.command.required') }]}
+          extra={t('managedInference.panel.command.extra')}
         >
           <TextArea
             rows={8}
-            placeholder="Select Docker image first, default command will be auto-generated"
+            placeholder={t('managedInference.panel.command.placeholder')}
             style={{ fontFamily: 'monospace', fontSize: '12px' }}
           />
         </Form.Item>
@@ -761,7 +763,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               message={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Advanced Features (Optional, vLLM support only)</Text>
+                  <Text strong>{t('managedInference.panel.advanced.title')}</Text>
                 </Space>
               }
               type="info"
@@ -778,7 +780,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             header={
               <Space>
                 <DatabaseOutlined />
-                <Text strong>KV Cache Configuration</Text>
+                <Text strong>{t('managedInference.panel.kvCache.title')}</Text>
                 <Switch
                   checked={enableKvCache}
                   onChange={(checked) => {
@@ -792,19 +794,19 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                 />
                 {enableKvCache && (
                   <Text type="secondary" style={{ fontSize: '12px' }}>
-                    (L1: {enableL1Cache ? 'ON' : 'OFF'}, L2: {enableL2Cache ? 'ON' : 'OFF'})
+                    (L1: {enableL1Cache ? t('common.state.on') : t('common.state.off')}, L2: {enableL2Cache ? t('common.state.on') : t('common.state.off')})
                   </Text>
                 )}
               </Space>
             }
             key="kv-cache"
           >
-            <Card size="small" style={{ marginBottom: 16, backgroundColor: '#e6f7ff' }}>
+            <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-info-bg)' }}>
               <Paragraph style={{ marginBottom: 0, fontSize: '13px' }}>
-                <strong>KV Cache</strong> stores computed key-value pairs to accelerate inference:
+                <Trans i18nKey="managedInference.panel.kvCache.intro" components={{ b: <strong /> }} />
                 <ul style={{ marginTop: 8, marginBottom: 0 }}>
-                  <li><strong>L1 Cache:</strong> Local CPU memory on each node (fastest access)</li>
-                  <li><strong>L2 Cache:</strong> Shared Redis storage across nodes (enables cache sharing)</li>
+                  <li><Trans i18nKey="managedInference.panel.kvCache.introL1" components={{ b: <strong /> }} /></li>
+                  <li><Trans i18nKey="managedInference.panel.kvCache.introL2" components={{ b: <strong /> }} /></li>
                 </ul>
               </Paragraph>
             </Card>
@@ -819,16 +821,16 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                       onChange={setEnableL1Cache}
                       disabled={!enableKvCache}
                     />
-                    <Text>L1 Cache (Local CPU Memory)</Text>
+                    <Text>{t('managedInference.panel.kvCache.l1Title')}</Text>
                   </Space>
                 }
                 style={{ 
-                  borderColor: enableL1Cache ? '#52c41a' : '#d9d9d9',
+                  borderColor: enableL1Cache ? 'var(--theme-success-text)' : 'var(--theme-border-secondary)',
                   opacity: enableKvCache ? 1 : 0.5
                 }}
               >
                 <Text type="secondary" style={{ fontSize: '12px' }}>
-                  Fastest access to recently computed key-value pairs. Recommended for all deployments.
+                  {t('managedInference.panel.kvCache.l1Description')}
                 </Text>
               </Card>
 
@@ -841,22 +843,22 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                       onChange={setEnableL2Cache}
                       disabled={!enableKvCache}
                     />
-                    <Text>L2 Cache (Shared Storage)</Text>
+                    <Text>{t('managedInference.panel.kvCache.l2Title')}</Text>
                   </Space>
                 }
                 style={{
-                  borderColor: enableL2Cache ? '#52c41a' : '#d9d9d9',
+                  borderColor: enableL2Cache ? 'var(--theme-success-text)' : 'var(--theme-border-secondary)',
                   opacity: enableKvCache ? 1 : 0.5
                 }}
               >
                 <Text type="secondary" style={{ fontSize: '12px', display: 'block', marginBottom: 12 }}>
-                  Enables cache sharing across multiple nodes via Tiered Storage or Redis.
+                  {t('managedInference.panel.kvCache.l2Description')}
                 </Text>
 
                 {enableL2Cache && (
                   <>
                     <Form.Item
-                      label="L2 Cache Backend"
+                      label={t('managedInference.panel.kvCache.l2Backend')}
                       style={{ marginBottom: 12 }}
                     >
                       <Select
@@ -868,7 +870,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                         <Option value="tieredstorage">
                           <Space>
                             <Text>Tiered Storage</Text>
-                            <Text type="success" style={{ fontSize: '11px' }}>(Recommended)</Text>
+                            <Text type="success" style={{ fontSize: '11px' }}>{t('managedInference.panel.advanced.recommended')}</Text>
                           </Space>
                         </Option>
                         <Option value="redis">Redis</Option>
@@ -881,8 +883,8 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                           label="Redis URL"
                           name="l2CacheUrl"
                           rules={[
-                            { required: l2CacheBackend === 'redis', message: 'Redis URL is required when using Redis backend' },
-                            { pattern: /^redis:\/\/.+/, message: 'Must start with redis://' }
+                            { required: l2CacheBackend === 'redis', message: t('managedInference.panel.kvCache.redisUrlRequired') },
+                            { pattern: /^redis:\/\/.+/, message: t('managedInference.panel.kvCache.redisUrlPattern') }
                           ]}
                           style={{ marginBottom: 8 }}
                         >
@@ -893,7 +895,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                           />
                         </Form.Item>
                         <Alert
-                          message="Redis URL Format"
+                          message={t('managedInference.panel.kvCache.redisUrlFormat')}
                           description={
                             <Text code style={{ fontSize: '11px' }}>
                               redis://{'<service-name>.<namespace>.svc.cluster.local:6379'}
@@ -916,7 +918,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             header={
               <Space>
                 <ApiOutlined />
-                <Text strong>Intelligent Routing</Text>
+                <Text strong>{t('managedInference.panel.routing.title')}</Text>
                 <Switch
                   checked={enableIntelligentRouting}
                   onChange={setEnableIntelligentRouting}
@@ -931,17 +933,17 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             }
             key="intelligent-routing"
           >
-            <Card size="small" style={{ marginBottom: 16, backgroundColor: '#e6f7ff' }}>
+            <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-info-bg)' }}>
               <Paragraph style={{ marginBottom: 0, fontSize: '13px' }}>
-                <strong>Intelligent Routing</strong> optimizes request distribution across workers to maximize cache reuse and performance.
+                <Trans i18nKey="managedInference.panel.routing.intro" components={{ b: <strong /> }} />
               </Paragraph>
             </Card>
 
             <Form.Item
-              label="Routing Strategy"
+              label={t('managedInference.panel.routing.strategy')}
               name="routingStrategy"
               initialValue="prefixaware"
-              rules={[{ required: enableIntelligentRouting, message: 'Please select a routing strategy' }]}
+              rules={[{ required: enableIntelligentRouting, message: t('managedInference.panel.routing.strategyRequired') }]}
             >
               <Select
                 disabled={!enableIntelligentRouting}
@@ -957,10 +959,10 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                       <Space>
                         <Text strong>{option.label}</Text>
                         {option.recommended && (
-                          <Text type="success" style={{ fontSize: '11px' }}>(Recommended)</Text>
+                          <Text type="success" style={{ fontSize: '11px' }}>{t('managedInference.panel.advanced.recommended')}</Text>
                         )}
                         {option.advanced && (
-                          <Text type="warning" style={{ fontSize: '11px' }}>(Advanced)</Text>
+                          <Text type="warning" style={{ fontSize: '11px' }}>{t('managedInference.panel.advanced.advancedTag')}</Text>
                         )}
                       </Space>
                     }
@@ -969,10 +971,10 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                       <Space>
                         <Text strong>{option.label}</Text>
                         {option.recommended && (
-                          <Text type="success" style={{ fontSize: '11px' }}>(Recommended)</Text>
+                          <Text type="success" style={{ fontSize: '11px' }}>{t('managedInference.panel.advanced.recommended')}</Text>
                         )}
                         {option.advanced && (
-                          <Text type="warning" style={{ fontSize: '11px' }}>(Advanced)</Text>
+                          <Text type="warning" style={{ fontSize: '11px' }}>{t('managedInference.panel.advanced.advancedTag')}</Text>
                         )}
                       </Space>
                       <Text type="secondary" style={{ fontSize: '12px' }}>
@@ -989,8 +991,8 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               <Form.Item
                 label={
                   <Space>
-                    Session Key
-                    <Tooltip title="Request field used to identify sessions (e.g., user_id, session_id)">
+                    {t('managedInference.panel.routing.sessionKey')}
+                    <Tooltip title={t('managedInference.panel.routing.sessionKeyTooltip')}>
                       <InfoCircleOutlined />
                     </Tooltip>
                   </Space>
@@ -999,13 +1001,13 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
                 rules={[
                   { 
                     required: true, 
-                    message: 'Session key is required for session-based and kv-aware routing' 
+                    message: t('managedInference.panel.routing.sessionKeyRequired') 
                   }
                 ]}
                 initialValue="user_id"
               >
                 <Input
-                  placeholder="e.g., user_id, session_id"
+                  placeholder={t('managedInference.panel.routing.sessionKeyPlaceholder')}
                   style={{ fontFamily: 'monospace' }}
                 />
               </Form.Item>
@@ -1013,15 +1015,15 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
 
             {/* 策略说明卡片 */}
             {enableIntelligentRouting && (
-              <Card size="small" style={{ marginTop: 16, backgroundColor: '#fffbe6' }}>
+              <Card size="small" style={{ marginTop: 16, backgroundColor: 'var(--theme-warning-bg)' }}>
                 <Text strong style={{ fontSize: '12px', display: 'block', marginBottom: 8 }}>
-                  Strategy Comparison:
+                  {t('managedInference.panel.routing.comparisonTitle')}
                 </Text>
                 <ul style={{ fontSize: '11px', marginBottom: 0, paddingLeft: 20 }}>
-                  <li><strong>Prefix-aware:</strong> Best general-purpose choice, good cache reuse</li>
-                  <li><strong>Round-robin:</strong> Simplest, no cache optimization</li>
-                  <li><strong>Session-based:</strong> Best for chatbots, maintains conversation context</li>
-                  <li><strong>KV-aware:</strong> Most advanced, requires HuggingFace models</li>
+                  <li><Trans i18nKey="managedInference.panel.routing.prefixAware.comparison" components={{ b: <strong /> }} /></li>
+                  <li><Trans i18nKey="managedInference.panel.routing.roundRobin.comparison" components={{ b: <strong /> }} /></li>
+                  <li><Trans i18nKey="managedInference.panel.routing.session.comparison" components={{ b: <strong /> }} /></li>
+                  <li><Trans i18nKey="managedInference.panel.routing.kvAware.comparison" components={{ b: <strong /> }} /></li>
                 </ul>
               </Card>
             )}
@@ -1039,7 +1041,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             block
             size="large"
           >
-            Deploy with HyperPod Inference Operator
+            {t('managedInference.panel.deploy.submit')}
           </Button>
         </Form.Item>
       </Form>

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { Input, Button, Card, Layout, message } from 'antd';
 import { CloudServerOutlined, LockOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import LanguageToggle from './LanguageToggle';
 
 const { Header, Content } = Layout;
 const AUTH_TOKEN_KEY = 'hyperpod_auth_token';
@@ -14,17 +16,18 @@ export default function AuthGate({ children }) {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [token, setToken] = useState('');
+  const { t } = useTranslation();
 
-  const verify = async (t) => {
+  const verify = async (accessKey) => {
     try {
       const res = await fetch('/api/auth/verify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: t }),
+        body: JSON.stringify({ token: accessKey }),
       });
       const data = await res.json();
       if (data.valid) {
-        if (!data.authDisabled) localStorage.setItem(AUTH_TOKEN_KEY, t);
+        if (!data.authDisabled) localStorage.setItem(AUTH_TOKEN_KEY, accessKey);
         setAuthed(true);
       }
       return data.valid;
@@ -42,7 +45,7 @@ export default function AuthGate({ children }) {
     setSubmitting(true);
     const ok = await verify(token.trim());
     setSubmitting(false);
-    if (!ok) message.error('Invalid access key');
+    if (!ok) message.error(t('shell.auth.invalid'));
   };
 
   if (loading) return null;
@@ -62,8 +65,9 @@ export default function AuthGate({ children }) {
         <h1 className="theme-header-title">
           <CloudServerOutlined style={{ marginRight: '8px' }} />
           HyperPod InstantStart
-          <span className="theme-header-subtitle">Unified Platform</span>
+          <span className="theme-header-subtitle">{t('shell.header.subtitle')}</span>
         </h1>
+        <LanguageToggle size="small" />
       </Header>
       <Content
         style={{
@@ -94,7 +98,7 @@ export default function AuthGate({ children }) {
               fontWeight: 600,
             }}
           >
-            Sign In
+            {t('shell.auth.title')}
           </h2>
           <div
             style={{
@@ -103,11 +107,11 @@ export default function AuthGate({ children }) {
               fontSize: 13,
             }}
           >
-            Enter your access key to continue
+            {t('shell.auth.prompt')}
           </div>
           <Input.Password
             size="large"
-            placeholder="Access key"
+            placeholder={t('shell.auth.placeholder')}
             value={token}
             onChange={(e) => setToken(e.target.value)}
             onPressEnter={handleSubmit}
@@ -121,7 +125,7 @@ export default function AuthGate({ children }) {
             loading={submitting}
             onClick={handleSubmit}
           >
-            Sign In
+            {t('shell.auth.submit')}
           </Button>
         </Card>
       </Content>

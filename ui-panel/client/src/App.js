@@ -17,6 +17,8 @@ import './styles/dynamic-theme.css';
 // 和原来的静态 import 一样留在 sentinel 块里——check-imports 现在也会检查 import()。
 const InferencePage = lazy(() => import('./pages/InferencePage'));
 const ManagedInferencePage = lazy(() => import('./pages/ManagedInferencePage'));
+// HyperPod Inference：一个页面，左边 Deploy / Deployments / Gateways 三个 tab，右边 Model Testing
+const HyperPodInferencePage = lazy(() => import('./pages/hpi/HyperPodInferencePage'));
 const TrainingPage = lazy(() => import('./pages/TrainingPage'));
 const TrainingJobsPage = lazy(() => import('./pages/TrainingJobsPage'));
 const TrainingHistoryPage = lazy(() => import('./pages/TrainingHistoryPage'));
@@ -51,6 +53,7 @@ function App() {
                 <Route path="/" element={<Navigate to="/cluster-management" replace />} />
                 <Route path="/inference" element={<InferencePage />} />
                 <Route path="/managed-inference" element={<ManagedInferencePage />} />
+                <Route path="/hyperpod-inference/:tab?" element={<HyperPodInferencePage />} />
                 <Route path="/training" element={<TrainingJobsPage />} />
                 <Route path="/training-recipes" element={<TrainingPage />} />
                 <Route path="/training-history" element={<TrainingHistoryPage />} />

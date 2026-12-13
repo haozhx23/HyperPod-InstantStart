@@ -1,0 +1,62 @@
+/* Gateways tab 样式。颜色只用主题变量，深浅色都可读。 */
+
+.hpi-t-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.hpi-t-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.hpi-t-section { margin-bottom: 16px; }
+.hpi-t-muted { color: var(--theme-text-secondary); font-size: 12px; }
+
+/* 可点选卡片：选中时用主色边框 + info 底色，未选中保持表面色 */
+.hpi-t-select {
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--theme-bg-surface, var(--theme-surface));
+  color: var(--theme-text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  width: 100%;
+}
+.hpi-t-select:hover { border-color: var(--theme-primary); }
+.hpi-t-select.selected { border-color: var(--theme-primary); background: var(--theme-info-bg); box-shadow: 0 0 0 1px var(--theme-primary) inset; }
+.hpi-t-select.disabled { cursor: not-allowed; opacity: 0.55; }
+.hpi-t-select:focus-visible { outline: 2px solid var(--theme-primary); outline-offset: 2px; }
+
+.hpi-t-placeholder {
+  border: 1px dashed var(--theme-border);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--theme-text-secondary);
+  background: transparent;
+}
+
+/* 关键数字 */
+.hpi-t-stat { min-width: 96px; }
+.hpi-t-stat-label { color: var(--theme-text-secondary); font-size: 12px; }
+.hpi-t-stat-num { font-size: 22px; font-weight: 600; line-height: 1.25; color: var(--theme-text-primary); font-variant-numeric: tabular-nums; }
+.hpi-t-stat-unit { font-size: 12px; font-weight: 400; color: var(--theme-text-secondary); margin-left: 4px; }
+
+.hpi-t-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+
+
+/* 网关后面的路由：模型名 → 部署（GatewayRoutes） */
+.hpi-t-routes { display: flex; flex-direction: column; border: 1px solid var(--theme-border); border-radius: 6px; }
+.hpi-t-route { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; }
+.hpi-t-route + .hpi-t-route { border-top: 1px solid var(--theme-border); }
+.hpi-t-route-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Attach / Switch 对话框里的候选部署 */
+.hpi-t-candidate { display: flex; flex-direction: column; gap: 2px; }
+.hpi-t-warn { color: var(--theme-warning-text); font-size: 12px; }
+
+/* 从 Deployments 的入口链接过来时标出目标网关 */
+.hpi-t-focus { box-shadow: 0 0 0 2px var(--theme-primary); }
+
+/* 层级：全局网关 → 成员（本集群的成员嵌入完整网关卡片） */
+.hpi-t-gig > .ant-card-head { background: var(--theme-bg-subtle); }
+.hpi-t-tree { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--theme-border); }
+.hpi-t-tree-item { display: flex; flex-direction: column; gap: 6px; }
+.hpi-t-tree-item > .hpi-t-section { margin-bottom: 0; }
+.hpi-t-member { display: flex; flex-direction: column; gap: 2px; }
+.hpi-t-blocked { color: var(--theme-text-secondary); font-size: 12px; line-height: 1.5; }
+.hpi-t-blocked .anticon { color: var(--theme-error-text, var(--theme-error)); }

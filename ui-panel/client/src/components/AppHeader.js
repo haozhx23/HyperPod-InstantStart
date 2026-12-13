@@ -10,13 +10,17 @@
 import React from 'react';
 import { Layout } from 'antd';
 import { CloudServerOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import { getActiveTheme } from '../config/themeConfig';
 import GlobalRefreshButtonRedux from './GlobalRefreshButtonRedux';
+import ThemeModeToggle from './ThemeModeToggle';
+import LanguageToggle from './LanguageToggle';
 
 const { Header } = Layout;
 
 function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
   const theme = getActiveTheme();
+  const { t } = useTranslation();
 
   return (
     <Header
@@ -32,7 +36,7 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
         <CloudServerOutlined style={{ marginRight: '8px' }} />
         HyperPod InstantStart
         <span className="theme-header-subtitle">
-          Unified Platform
+          {t('shell.header.subtitle')}
         </span>
         <span style={{
           fontSize: '11px',
@@ -40,7 +44,7 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
           marginLeft: '12px',
           fontWeight: 'normal'
         }}>
-          Version: {process.env.REACT_APP_VERSION || 'dev'}
+          {t('shell.header.version', { version: process.env.REACT_APP_VERSION || 'dev' })}
         </span>
       </h1>
 
@@ -53,12 +57,16 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
           gap: '6px'
         }}>
           <span style={{ color: '#d9d9d9' }}>
-            {connectionStatus === 'connected' ? 'Connected' :
-             connectionStatus === 'connecting' ? 'Connecting' :
-             connectionStatus === 'disconnected' ? 'Disconnected' : 'Error'}
+            {connectionStatus === 'connected' ? t('shell.connection.connected') :
+             connectionStatus === 'connecting' ? t('shell.connection.connecting') :
+             connectionStatus === 'disconnected' ? t('shell.connection.disconnected') : t('shell.connection.error')}
           </span>
           {getConnectionStatusIndicator()}
         </div>
+
+        <LanguageToggle size="small" />
+
+        <ThemeModeToggle size="small" />
 
         {/* 全局刷新按钮：按钮样式是按深色标题栏配的（透明底 + 白字白边）。
             Neuron 项目通过 overlay 覆盖本文件定制品牌时，注意保留这一项。 */}

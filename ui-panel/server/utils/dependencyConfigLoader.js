@@ -16,9 +16,7 @@ const DEFAULTS = {
     kubernetesVersion: '1.35',
   },
   hyperpodHelmChart: {
-    enabled: true,
-    cliVersion: '',
-    efaDevicePluginImageTag: ''
+    cliCommit: ''
   },
   kuberayOperatorChartVersion: '',
 };
@@ -35,9 +33,7 @@ function load() {
         kubernetesVersion: raw.eks?.kubernetesVersion || DEFAULTS.eks.kubernetesVersion,
       },
       hyperpodHelmChart: {
-        enabled: raw.hyperpodHelmChart?.enabled ?? DEFAULTS.hyperpodHelmChart.enabled,
-        cliVersion: raw.hyperpodHelmChart?.cliVersion || '',
-        efaDevicePluginImageTag: raw.hyperpodHelmChart?.efaDevicePluginImageTag || ''
+        cliCommit: raw.hyperpodHelmChart?.cliCommit || ''
       },
       kuberayOperatorChartVersion: raw.kuberayOperatorChartVersion || DEFAULTS.kuberayOperatorChartVersion,
     };

@@ -978,7 +978,7 @@ router.post('/deploy/container', async (req, res) => {
       instanceTypes = [],
       serviceType = 'clusterip',
       deploymentName,
-      dockerImage = 'vllm/vllm-openai:latest',
+      dockerImage = 'vllm/vllm-openai:v0.35.0',
       port = 8000,
       cpuRequest = -1,
       memoryRequest = -1

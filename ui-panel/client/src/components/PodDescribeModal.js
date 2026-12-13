@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Space, Tag, Alert, Spin, Button } from 'antd';
 import { ReloadOutlined, CopyOutlined } from '@ant-design/icons';
 import { message } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 // One-shot `kubectl describe pod` viewer. 不同于 PodLogModal（WS 流式），
 // 这里是一次性 HTTP 拉取，适合看 Pending/Failed pod 的 Events 和资源状态。
 export default function PodDescribeModal({ podName, namespace, visible, onClose }) {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [output, setOutput] = useState('');
   const [error, setError] = useState('');
@@ -24,7 +26,7 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
       .then((data) => {
         if (cancelled) return;
         if (data.success) setOutput(data.output || '');
-        else setError(data.error || 'Unknown error');
+        else setError(data.error || t('common.error.unknown'));
       })
       .catch((err) => {
         if (!cancelled) setError(err?.message || String(err));
@@ -41,9 +43,9 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
     if (!output) return;
     try {
       navigator.clipboard.writeText(output);
-      message.success('Copied to clipboard');
+      message.success(t('monitoring.podDescribe.copied'));
     } catch (_) {
-      message.error('Clipboard unavailable');
+      message.error(t('monitoring.podDescribe.clipboardUnavailable'));
     }
   };
 
@@ -70,7 +72,7 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
             onClick={() => setReloadTick((t) => t + 1)}
             loading={loading}
           >
-            Reload
+            {t('monitoring.podDescribe.reload')}
           </Button>
           <Button
             size="small"
@@ -78,12 +80,12 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
             onClick={copyToClipboard}
             disabled={!output}
           >
-            Copy
+            {t('common.action.copy')}
           </Button>
         </Space>
         {output && (
-          <span style={{ fontSize: 12, color: '#999' }}>
-            {output.split('\n').length} lines
+          <span style={{ fontSize: 12, color: 'var(--theme-text-muted)' }}>
+            {t('monitoring.logs.lineCount', { n: output.split('\n').length })}
           </span>
         )}
       </div>
@@ -92,24 +94,24 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
         style={{
           height: '60vh',
           overflow: 'auto',
-          background: '#fafafa',
-          color: '#333',
+          background: 'var(--theme-bg-code)',
+          color: 'var(--theme-code-text)',
           padding: 12,
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
           fontSize: 12,
           lineHeight: 1.5,
           borderRadius: 4,
-          border: '1px solid #e8e8e8',
+          border: '1px solid var(--theme-border)',
           whiteSpace: 'pre',
         }}
       >
         {loading && (
-          <div style={{ color: '#999', textAlign: 'center', padding: 40 }}>
-            <Spin /> <div style={{ marginTop: 12 }}>Loading...</div>
+          <div style={{ color: 'var(--theme-text-muted)', textAlign: 'center', padding: 40 }}>
+            <Spin /> <div style={{ marginTop: 12 }}>{t('common.state.loading')}</div>
           </div>
         )}
         {!loading && error && (
-          <Alert type="error" message="Describe failed" description={error} showIcon />
+          <Alert type="error" message={t('monitoring.podDescribe.failed')} description={error} showIcon />
         )}
         {!loading && !error && output}
       </div>

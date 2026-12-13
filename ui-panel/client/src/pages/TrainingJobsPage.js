@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Row, Col, Card, Tabs, Space } from 'antd';
 import { useSelector, useDispatch } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import {
   RocketOutlined,
   ClusterOutlined,
@@ -16,6 +17,7 @@ import { launchTraining } from '../utils/actions/deployActions';
 
 export default function TrainingJobsPage() {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const tabs = useSelector(selectPageTabs('training'));
   const isTabVisible = (k) => tabs[k] !== 'off';
   const {
@@ -31,12 +33,12 @@ export default function TrainingJobsPage() {
   const items = [
     isTabVisible('hyperpodrunJob') && {
       key: 'hyperpodrun-job',
-      label: <Space><RocketOutlined />HyperPod Job</Space>,
+      label: <Space><RocketOutlined />{t('training.page.tabHyperpodJob')}</Space>,
       children: <HyperPodJobPanel {...recipeCommon} />,
     },
     isTabVisible('rayJob') && {
       key: 'rayjob',
-      label: <Space><ApartmentOutlined />Ray Job</Space>,
+      label: <Space><ApartmentOutlined />{t('training.page.tabRayJob')}</Space>,
       children: <RayJobPanel {...recipeCommon} />,
     },
   ].filter(Boolean);
@@ -46,12 +48,12 @@ export default function TrainingJobsPage() {
 
   return (
     <>
-      <PageHeader title="Training" breadcrumb={['Home', 'Training']} />
+      <PageHeader title={t('training.page.jobsTitle')} breadcrumb={[t('shell.nav.home'), t('training.page.jobsTitle')]} />
       <div style={{ padding: 16 }}>
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card
-              title="Training Jobs"
+              title={t('training.page.jobsCard')}
               className="theme-card compute"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
@@ -61,7 +63,7 @@ export default function TrainingJobsPage() {
           </Col>
           <Col xs={24} lg={12}>
             <Card
-              title="Training Job Monitor"
+              title={t('training.page.monitorCard')}
               className="theme-card analytics"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}

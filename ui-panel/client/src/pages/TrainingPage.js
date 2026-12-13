@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Row, Col, Card, Tabs, Space } from 'antd';
 import { useSelector, useDispatch } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import {
+  AmazonOutlined,
   ExperimentOutlined,
   ThunderboltOutlined,
   RocketOutlined,
@@ -9,6 +11,7 @@ import {
   CodeOutlined,
 } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader';
+import ErgoRecipePanel from '../components/ErgoRecipePanel';
 import ScriptRecipePanel from '../components/ScriptRecipePanel';
 import TorchRecipePanel from '../components/TorchRecipePanel';
 import TrainingConfigPanel from '../components/TrainingConfigPanel';
@@ -21,6 +24,7 @@ import { launchTraining } from '../utils/actions/deployActions';
 
 export default function TrainingPage() {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const tabs = useSelector(selectPageTabs('training-recipes'));
   const isTabVisible = (k) => tabs[k] !== 'off';
   const {
@@ -34,9 +38,14 @@ export default function TrainingPage() {
   const recipeCommon = { onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes };
 
   const items = [
+    isTabVisible('ergo') && {
+      key: 'ergo',
+      label: <Space><AmazonOutlined />Amazon Ergo</Space>,
+      children: <ErgoRecipePanel onLaunch={onLaunch} />,
+    },
     isTabVisible('script') && {
       key: 'script',
-      label: <Space><CodeOutlined />Script Recipe</Space>,
+      label: <Space><CodeOutlined />{t('training.page.tabScriptRecipe')}</Space>,
       children: <ScriptRecipePanel {...recipeCommon} />,
     },
     isTabVisible('torch') && {
@@ -67,12 +76,12 @@ export default function TrainingPage() {
 
   return (
     <>
-      <PageHeader title="Training Recipes" breadcrumb={['Home', 'Training Recipes']} />
+      <PageHeader title={t('training.page.recipesTitle')} breadcrumb={[t('shell.nav.home'), t('training.page.recipesTitle')]} />
       <div style={{ padding: 16 }}>
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card
-              title="Training Recipes"
+              title={t('training.page.recipesCard')}
               className="theme-card compute"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
@@ -82,7 +91,7 @@ export default function TrainingPage() {
           </Col>
           <Col xs={24} lg={12}>
             <Card
-              title="Training Job Monitor"
+              title={t('training.page.monitorCard')}
               className="theme-card analytics"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}

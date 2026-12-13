@@ -119,13 +119,6 @@ class KedaManager {
             scrape_interval: scrapeInterval,
             metrics_path: '/metrics',
           },
-          {
-            job_name: 'kube-state-metrics',
-            static_configs: [{
-              targets: ['prometheus-kube-state-metrics.monitoring.svc.cluster.local:8080'],
-            }],
-            scrape_interval: scrapeInterval,
-          },
         ],
       };
 
@@ -139,15 +132,20 @@ class KedaManager {
       const PROM_SERVER = 'http://prometheus-server.monitoring.svc.cluster.local:80';
       const triggers = [];
 
-      // Trigger 1：每 pod QPS（总 QPS 除以当前副本数）
+      // 指标名按 sgl-router 0.1.0（SGLang 1.0 的 router）。两个指标都按 route / worker 分成多条序列，
+      // KEDA 只接受单值结果，所以都要 sum()。
+      // 两个查询都返回总量：trigger 的 metricType 默认是 AverageValue，HPA 用“总量 ÷ threshold”
+      // 算目标副本数，threshold 因此就是“每个副本承担多少”。查询里再除以副本数会被除两次。
+      //
+      // Trigger 1：每 Worker QPS。只数 POST：推理接口都是 POST，
+      // GET 的 /metrics 抓取和健康检查也会计入 sgl_router_requests_total
       if (config.enabledTriggers?.includes('qps')) {
         const window = config.qpsWindow || '1m';
         triggers.push({
           type: 'prometheus',
           metadata: {
             serverAddress: PROM_SERVER,
-            query: `(\n  rate(sgl_router_requests_total{job="${serviceName}-prom-job"}[${window}]) /\n`
-              + `  scalar(kube_deployment_status_replicas{deployment="${deploymentName}"})\n)\n`,
+            query: `sum(rate(sgl_router_requests_total{job="${serviceName}-prom-job",method="POST"}[${window}]))`,
             // KEDA 的 threshold 是字符串字段，旧模板用单引号保证这一点
             threshold: String(config.kedaTrig1ValueThreshold),
             activationThreshold: String(config.kedaTrig1ActThreshold),
@@ -155,13 +153,14 @@ class KedaManager {
         });
       }
 
-      // Trigger 2：队列深度
+      // Trigger 2：队列深度。sgl-router 没有请求队列，也没有旧查询用的 sgl_router_job_queue_depth；
+      // 这里用 router 已转发、尚未完成的请求总数
       if (config.enabledTriggers?.includes('queue')) {
         triggers.push({
           type: 'prometheus',
           metadata: {
             serverAddress: PROM_SERVER,
-            query: `sgl_router_job_queue_depth{job="${serviceName}-prom-job"}`,
+            query: `sum(sgl_router_worker_inflight_requests{job="${serviceName}-prom-job"})`,
             threshold: String(config.kedaTrig2ValueThreshold),
             activationThreshold: String(config.kedaTrig2ActThreshold),
           },

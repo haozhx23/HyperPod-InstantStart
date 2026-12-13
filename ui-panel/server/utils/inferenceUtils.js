@@ -51,9 +51,10 @@ function generateNLBAnnotations(isExternal) {
  * 解析推理服务启动命令 (vLLM/SGLang/Custom)
  *
  * 支持的命令格式:
- * - vLLM (python module): python3 -m vllm.entrypoints.openai.api_server --model xxx
+ * - vLLM (python module): python3 -m vllm.entrypoints.openai.api_server --model xxx（vLLM 0.35 起已弃用，0.37 移除）
  * - vLLM (serve): vllm serve model-name --tensor-parallel-size 4
- * - SGLang: python3 -m sglang.launch_server --model xxx
+ * - SGLang (serve): sglang serve --model-path xxx（SGLang 1.0 推荐入口）
+ * - SGLang (python module): python3 -m sglang.launch_server --model-path xxx
  * - Custom: 任意命令
  *
  * @param {string} commandString - 启动命令字符串
@@ -65,6 +66,7 @@ function generateNLBAnnotations(isExternal) {
  * 拆分规则（"全局唯一一种写法"，无向后兼容）：
  *   - vllm serve <args>                                       → command=['vllm','serve'],                                      args=<args>
  *   - python3 -m vllm.entrypoints.openai.api_server <args>    → command=['python3','-m','vllm.entrypoints.openai.api_server'], args=<args>
+ *   - sglang serve <args>                                     → command=['sglang','serve'],                                    args=<args>
  *   - python3 -m sglang.launch_server <args>                  → command=['python3','-m','sglang.launch_server'],               args=<args>
  *   - 其它（custom）                                           → command=<整条命令>,                                            args=[]
  *
@@ -118,13 +120,17 @@ function parseInferenceCommand(commandString) {
   }
 
   // 框架识别：检测已知的 entrypoint 模式
+  // `sglang serve` 按位置判断并最先检查：参数里出现 `vllm` 这个 token 时，下面 vllm serve 的 includes 判断也会命中
+  const isSglangServeCommand = parts[0] === 'sglang' && parts[1] === 'serve';
   const isVllmPyCommand = parts.includes('python3') && parts.includes('-m') && parts.includes('vllm.entrypoints.openai.api_server');
-  const isVllmServeCommand = parts.includes('vllm') && parts.includes('serve');
-  const isSglangCommand = parts.includes('python3') && parts.includes('-m') && parts.includes('sglang.launch_server');
+  const isVllmServeCommand = !isSglangServeCommand && parts.includes('vllm') && parts.includes('serve');
+  const isSglangCommand = isSglangServeCommand || (parts.includes('python3') && parts.includes('-m') && parts.includes('sglang.launch_server'));
 
   let entrypointEnd = -1;  // 包含 entrypoint 最后一个 token 的索引
 
-  if (isVllmPyCommand) {
+  if (isSglangServeCommand) {
+    entrypointEnd = 1;
+  } else if (isVllmPyCommand) {
     entrypointEnd = parts.findIndex(p => p === 'vllm.entrypoints.openai.api_server');
   } else if (isVllmServeCommand) {
     entrypointEnd = parts.findIndex(p => p === 'serve');

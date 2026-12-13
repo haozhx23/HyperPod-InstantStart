@@ -4,6 +4,7 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import {
   Form,
   Input,
@@ -33,6 +34,7 @@ const { Text } = Typography;
 
 const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'nprocPerNode', efa: 'efaCount' });
@@ -83,7 +85,7 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
           await loadConfig().catch(() => {});
           await refreshInstanceTypes?.();
         }}
-        reloadTooltip="Reload Configuration and Refresh Instance Types"
+        reloadTooltip={t('training.recipe.actions.reloadWithInstanceTypes')}
       />
       {getStatusAlert()}
 
@@ -93,13 +95,13 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
         onFinish={handleSubmit}
         initialValues={{
           trainingJobName: 'hypd-recipe-script-1',
-          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
           instanceType: '',
           nprocPerNode: 1,
           replicas: 1,
           efaCount: 16,
           projectPath: '/s3/training_code/my-training-project/',
-          entryPath: 'train.py',
+          entryPath: 'train.sh',
           mlflowTrackingUri: '',
           logMonitoringConfig: ''
         }}
@@ -111,13 +113,13 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <CodeOutlined />
-                  <Text strong>Training Job Name</Text>
+                  <Text strong>{t('training.recipe.field.trainingJobName')}</Text>
                 </Space>
               }
               name="trainingJobName"
               rules={[
-                { required: true, message: 'Please input training job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.trainingJobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
               <Input placeholder="hypd-recipe-script-1" />
@@ -128,14 +130,14 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <CloudServerOutlined />
-                  <Text strong>Instance Type</Text>
+                  <Text strong>{t('common.field.instanceType')}</Text>
                 </Space>
               }
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -158,13 +160,13 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
           label={
             <Space>
               <CloudServerOutlined />
-              <Text strong>Docker Image</Text>
+              <Text strong>{t('training.recipe.field.dockerImage')}</Text>
             </Space>
           }
           name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
-          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118" />
+          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211" />
         </Form.Item>
 
         {/* 资源配置 */}
@@ -174,11 +176,11 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Num Proc Per Node</Text>
+                  <Text strong>{t('training.script.numProcPerNode')}</Text>
                 </Space>
               }
               name="nprocPerNode"
-              rules={[{ required: true, message: 'Please input number of processes/gpus per node!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.gpusPerNodeRequired') }]}
             >
               <InputNumber min={1} max={64} style={{ width: '100%' }} />
             </Form.Item>
@@ -188,11 +190,11 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Num Replicas</Text>
+                  <Text strong>{t('training.recipe.field.numReplicas')}</Text>
                 </Space>
               }
               name="replicas"
-              rules={[{ required: true, message: 'Please input replicas/the amount nodes!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.replicasRequired') }]}
             >
               <InputNumber min={1} max={100} style={{ width: '100%' }} />
             </Form.Item>
@@ -202,11 +204,11 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>EFA Count</Text>
+                  <Text strong>{t('training.script.efaCount')}</Text>
                 </Space>
               }
               name="efaCount"
-              rules={[{ required: true, message: 'Please input EFA count!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.efaCountRequired') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
@@ -220,15 +222,15 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <FolderOutlined />
-                  <Text strong>Project Path</Text>
+                  <Text strong>{t('training.script.projectPath')}</Text>
                 </Space>
               }
               name="projectPath"
               rules={[
-                { required: true, message: 'Please input project path!' },
-                { pattern: /^\//, message: 'Project path must start with /' }
+                { required: true, message: t('training.script.projectPathRequired') },
+                { pattern: /^\//, message: t('training.script.projectPathInvalid') }
               ]}
-              extra="The root directory of your training project (e.g., /s3/training_code/my-project/)"
+              extra={t('training.script.projectPathExtra')}
             >
               <Input placeholder="/s3/training_code/my-training-project/" />
             </Form.Item>
@@ -238,16 +240,16 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <FileOutlined />
-                  <Text strong>Entry Script</Text>
+                  <Text strong>{t('training.script.entryScript')}</Text>
                 </Space>
               }
               name="entryPath"
               rules={[
-                { required: true, message: 'Please input entry script path!' }
+                { required: true, message: t('training.recipe.validation.entryScriptPathRequired') }
               ]}
-              extra="Relative to project path"
+              extra={t('training.script.entryScriptExtra')}
             >
-              <Input placeholder="train.py" />
+              <Input placeholder="train.sh" />
             </Form.Item>
           </Col>
         </Row>
@@ -257,17 +259,17 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
           label={
             <Space>
               <CloudServerOutlined />
-              <Text strong>SageMaker MLFlow ARN (Optional)</Text>
+              <Text strong>{t('training.recipe.field.mlflowArn')}</Text>
             </Space>
           }
           name="mlflowTrackingUri"
           rules={[
             { 
               pattern: /^(arn:aws:sagemaker:|$)/, 
-              message: 'Must be a valid SageMaker ARN or leave empty to disable MLFlow' 
+              message: t('training.recipe.validation.mlflowArnInvalid') 
             }
           ]}
-          extra="Leave empty to disable MLFlow tracking for this training job"
+          extra={t('training.recipe.field.mlflowArnExtra')}
         >
           <Input placeholder="" />
         </Form.Item>
@@ -278,7 +280,7 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
             header={
               <Space>
                 <SettingOutlined />
-                <Text strong>Advanced Settings</Text>
+                <Text strong>{t('training.recipe.field.advancedSettings')}</Text>
               </Space>
             } 
             key="logMonitoring"
@@ -287,11 +289,11 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Log Monitoring Configuration (Optional)</Text>
+                  <Text strong>{t('training.recipe.field.logMonitoringConfig')}</Text>
                 </Space>
               }
               name="logMonitoringConfig"
-              extra="YAML format configuration for log monitoring"
+              extra={t('training.recipe.field.logMonitoringConfigExtra')}
             >
               <TextArea
                 rows={6}
@@ -321,7 +323,7 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
             className="training-btn"
             block
           >
-            Launch Script Training Job
+            {t('training.script.launch')}
           </Button>
         </Form.Item>
       </Form>

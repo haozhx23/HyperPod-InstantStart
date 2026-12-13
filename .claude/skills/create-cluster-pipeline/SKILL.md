@@ -1,11 +1,13 @@
 ---
 name: create-cluster-pipeline
-description: Create a full HyperPod cluster from scratch, including EKS creation, dependency configuration, and HyperPod provisioning. Use when creating a new cluster, setting up HyperPod infrastructure, bootstrapping environment.
+description: Create a full HyperPod cluster from scratch, including EKS creation and HyperPod provisioning. Use when creating a new cluster, setting up HyperPod infrastructure, bootstrapping environment.
 ---
 
 ## Overview
 
-Full pipeline: EKS Cluster → Switch → Install Dependencies → Create HyperPod
+Full pipeline: EKS Cluster → Switch → Create HyperPod
+
+There is no separate dependency step. The panel installs base add-ons (OIDC, Pod Identity Agent, S3 CSI) in the background once the EKS cluster is created, and `hyperpod_create` installs anything still missing plus the HyperPod Helm chart before it submits the HyperPod stack.
 
 Each step is async and requires polling until completion before proceeding. Users can start from any step if prior steps are already done.
 
@@ -15,8 +17,7 @@ If user says "continue" or "resume cluster creation", detect current progress be
 
 1. Call `cluster_get_eks_creation_status` — if a cluster is still creating, resume polling from Step 1
 2. Call `cluster_list_all` and `cluster_get_status` — check which cluster is active
-3. Call `cluster_get_dependency_status` — if not configured, resume from Step 3
-4. Call `hyperpod_get_creation_status` — if HyperPod is creating, resume polling from Step 4
+3. Call `hyperpod_get_creation_status` — if HyperPod is creating, resume polling from Step 3
 
 Report the detected state to the user and confirm before continuing.
 
@@ -39,14 +40,7 @@ Report the detected state to the user and confirm before continuing.
 3. Call `cluster_get_status` to verify node connectivity and Ready state; this endpoint does not return a cluster tag
 4. If verification fails, report error and stop
 
-## Step 3: Install Dependencies
-
-1. Call `cluster_configure_dependencies`
-2. Inform user: estimated wait 3-5 minutes
-3. Poll `cluster_get_dependency_status` every **60 seconds** until `configured: true`. Between each poll, call `wait_seconds(60)` to wait.
-4. If status is `failed`, report error and stop
-
-## Step 4: Create HyperPod Cluster
+## Step 3: Create HyperPod Cluster
 
 1. Call `cluster_get_availability_zones` and `cluster_get_available_instances` in parallel to get options
 2. Ask user to provide the following (show available options from above):
@@ -54,20 +48,20 @@ Report the detected state to the user and confirm before continuing.
    - **AcceleratedInstanceCount**: number of instances
    - **availabilityZone**: which AZ to use
    - **Capacity type**: ask whether to use **on-demand** or **Training Plan (reserved capacity)**. If user chooses Training Plan, ask for the **AcceleratedTrainingPlanArn**.
-3. Call `hyperpod_create` with user's choices (auto-generate hyperPodTag if user doesn't specify)
+3. Call `hyperpod_create` with user's choices (auto-generate hyperPodTag if user doesn't specify). The call returns only after missing add-ons and the HyperPod Helm chart are installed, so the first call on a cluster can take several minutes.
 4. Inform user: estimated wait 5-15 minutes
 5. **MUST poll** `hyperpod_get_creation_status` every **60 seconds** for initial CloudFormation creation. Once `status.cfStatus` is `CREATE_COMPLETE`, or the creation record has been cleared, poll `hyperpod_get_instance_group_status` until `ready: true` or `failed: true`. The first tool reports CloudFormation creation; the second reports actual cluster and instance-group capacity. Stop and report any creation or runtime failure. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling or leave it to the user to check manually.
 
-## Step 5: Configure S3 Storage
+## Step 4: Configure S3 Storage
 
 1. Call `s3_storage_create` with no parameters (uses all defaults: s3-claim, auto-detected bucket and that bucket's region). The default bucket is the panel host's workspace bucket; if the cluster is in a different region, tell the user that pods will read it across regions.
 2. If successful, inform user that S3 storage is mounted
 3. If failed, report error but do NOT block — this is non-critical and can be configured later
 
-## Step 6: Verify
+## Step 5: Verify
 
 1. Call `cluster_get_status` to show final state (nodes, GPUs)
-2. Summarize what was created (EKS cluster, dependencies, HyperPod, S3 storage)
+2. Summarize what was created (EKS cluster, HyperPod, S3 storage)
 
 ## Rules
 
@@ -78,4 +72,4 @@ Report the detected state to the user and confirm before continuing.
 - Report current status during polling, do not poll silently.
 - User can say "start from step N" to skip completed steps.
 - Always ask user whether to use on-demand or Training Plan (reserved capacity). Default selection is on-demand, but user must be given the choice.
-- After ANY long-running operation starts (EKS creation, dependency install, HyperPod creation), you MUST automatically poll for status. Always call `wait_seconds()` between polls. Never poll without waiting first.
+- After ANY long-running operation starts (EKS creation, HyperPod creation), you MUST automatically poll for status. Always call `wait_seconds()` between polls. Never poll without waiting first.

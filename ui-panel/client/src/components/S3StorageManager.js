@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert } from 'antd';
 import { CloudOutlined, DeleteOutlined, CheckCircleOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 
 const { Text } = Typography;
 
 const S3StorageManager = ({ onStorageChange }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [storages, setStorages] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -58,17 +60,17 @@ const S3StorageManager = ({ onStorageChange }) => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`S3 storage ${values.name} created successfully`);
+        message.success(t('storage.s3.created', { name: values.name }));
         form.resetFields();
         fetchDefaults(); // resetFields 会清空默认值，重新填回
         fetchStorages();
         onStorageChange && onStorageChange(); // 触发父组件刷新
       } else {
-        message.error(`Failed to create S3 storage: ${result.error}`);
+        message.error(t('storage.s3.createFailedWithError', { error: result.error }));
       }
     } catch (error) {
       console.error('Error creating S3 storage:', error);
-      message.error('Failed to create S3 storage');
+      message.error(t('storage.s3.createFailed'));
     } finally {
       setCreateLoading(false);
     }
@@ -77,8 +79,8 @@ const S3StorageManager = ({ onStorageChange }) => {
   // 删除S3存储配置
   const handleDeleteStorage = async (name) => {
     Modal.confirm({
-      title: 'Delete S3 Storage',
-      content: `Are you sure you want to delete storage "${name}"? This will remove the PV/PVC configuration.`,
+      title: t('storage.s3.deleteTitle'),
+      content: t('storage.s3.deleteConfirm', { name }),
       onOk: async () => {
         try {
           const response = await fetch(`/api/s3-storages/${name}`, {
@@ -87,15 +89,15 @@ const S3StorageManager = ({ onStorageChange }) => {
           
           const result = await response.json();
           if (result.success) {
-            message.success(`S3 storage ${name} deleted successfully`);
+            message.success(t('storage.s3.deleted', { name }));
             fetchStorages();
             onStorageChange && onStorageChange(); // 触发父组件刷新
           } else {
-            message.error(`Failed to delete S3 storage: ${result.error}`);
+            message.error(t('storage.s3.deleteFailedWithError', { error: result.error }));
           }
         } catch (error) {
           console.error('Error deleting S3 storage:', error);
-          message.error('Failed to delete S3 storage');
+          message.error(t('storage.s3.deleteFailed'));
         }
       }
     });
@@ -119,24 +121,24 @@ const S3StorageManager = ({ onStorageChange }) => {
 
   const columns = [
     {
-      title: 'Name',
+      title: t('common.field.name'),
       dataIndex: 'name',
       key: 'name',
       render: (text) => <Text strong>{text}</Text>
     },
     {
-      title: 'Bucket',
+      title: t('storage.s3.column.bucket'),
       dataIndex: 'bucketName',
       key: 'bucketName',
       render: (text) => <Text code>{text}</Text>
     },
     {
-      title: 'Region',
+      title: t('common.field.region'),
       dataIndex: 'region',
       key: 'region'
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       dataIndex: 'status',
       key: 'status',
       render: (status) => (
@@ -146,13 +148,13 @@ const S3StorageManager = ({ onStorageChange }) => {
       )
     },
     {
-      title: 'PVC Name',
+      title: t('storage.s3.column.pvcName'),
       dataIndex: 'pvcName',
       key: 'pvcName',
       render: (text) => <Text type="secondary">{text}</Text>
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       render: (_, record) => (
         <Button
@@ -161,7 +163,7 @@ const S3StorageManager = ({ onStorageChange }) => {
           icon={<DeleteOutlined />}
           onClick={() => handleDeleteStorage(record.name)}
         >
-          Delete
+          {t('common.action.delete')}
         </Button>
       )
     }
@@ -174,13 +176,13 @@ const S3StorageManager = ({ onStorageChange }) => {
           title={
             <Space>
               <CloudOutlined />
-              Create S3 Storage
+              {t('storage.s3.form.title')}
             </Space>
           }
           size="small"
         >
           <Alert
-            message='Use "s3-claim" and filled bucket name for first time config.'
+            message={t('storage.s3.form.firstTimeHint')}
             type="info"
             showIcon
             style={{ marginBottom: 16 }}
@@ -194,29 +196,29 @@ const S3StorageManager = ({ onStorageChange }) => {
               <Col span={8}>
                 <Form.Item
                   name="name"
-                  label="Storage Name"
-                  rules={[{ required: true, message: 'Please input storage name' }]}
+                  label={t('storage.s3.form.storageName')}
+                  rules={[{ required: true, message: t('storage.s3.form.storageNameRequired') }]}
                 >
-                  <Input placeholder="Default: s3-claim" />
+                  <Input placeholder={t('storage.s3.form.storageNamePlaceholder')} />
                 </Form.Item>
               </Col>
               <Col span={8}>
                 <Form.Item
                   name="bucketName"
-                  label="S3 Bucket Name"
-                  rules={[{ required: true, message: 'Please input S3 bucket name' }]}
+                  label={t('storage.s3.form.bucketName')}
+                  rules={[{ required: true, message: t('storage.s3.form.bucketNameRequired') }]}
                 >
-                  <Input placeholder="Auto-detected from container" />
+                  <Input placeholder={t('storage.s3.form.bucketNamePlaceholder')} />
                 </Form.Item>
               </Col>
               <Col span={8}>
                 <Form.Item
                   name="region"
-                  label="Bucket Region"
-                  tooltip="The AWS Region of the S3 bucket. It can differ from the cluster's Region."
+                  label={t('storage.s3.form.bucketRegion')}
+                  tooltip={t('storage.s3.form.bucketRegionTooltip')}
                   rules={[
-                    { required: true, message: 'Please input the bucket region' },
-                    { pattern: /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/, message: 'Not a valid AWS Region (e.g. us-east-1)' }
+                    { required: true, message: t('storage.s3.form.bucketRegionRequired') },
+                    { pattern: /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/, message: t('storage.s3.form.bucketRegionInvalid') }
                   ]}
                 >
                   <Input placeholder="us-east-1" />
@@ -233,8 +235,8 @@ const S3StorageManager = ({ onStorageChange }) => {
                     type="warning"
                     showIcon
                     style={{ marginBottom: 16 }}
-                    message={`The bucket is in ${bucketRegion}, but the cluster is in ${clusterRegion}.`}
-                    description="Pods will reach the bucket across Regions: this needs a NAT gateway (an S3 gateway endpoint only covers buckets in the cluster's Region) and incurs inter-Region data transfer charges."
+                    message={t('storage.s3.form.crossRegionWarning', { bucketRegion, clusterRegion })}
+                    description={t('storage.s3.form.crossRegionDetail')}
                   />
                 );
               }}
@@ -246,7 +248,7 @@ const S3StorageManager = ({ onStorageChange }) => {
                 htmlType="submit" 
                 loading={createLoading}
               >
-                Create S3 Provision
+                {t('storage.s3.form.submit')}
               </Button>
             </Form.Item>
           </Form>
@@ -254,7 +256,7 @@ const S3StorageManager = ({ onStorageChange }) => {
 
         {/* S3存储列表 */}
         <Card 
-          title="S3 Storage Configurations"
+          title={t('storage.s3.listTitle')}
           extra={
             <Button 
               type="text" 
@@ -262,7 +264,7 @@ const S3StorageManager = ({ onStorageChange }) => {
               onClick={fetchStorages}
               loading={loading}
             >
-              Refresh
+              {t('common.action.refresh')}
             </Button>
           }
         >

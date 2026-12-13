@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 /**
  * Unified recipe/training config save+load hook.
@@ -24,6 +25,7 @@ import { message } from 'antd';
  * }}
  */
 export const useRecipeConfig = ({ endpoint, form, onLoaded, autoLoad = true }) => {
+  const { t } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const hasLoadedRef = useRef(false);
@@ -37,23 +39,23 @@ export const useRecipeConfig = ({ endpoint, form, onLoaded, autoLoad = true }) =
       const response = await fetch(`${endpoint}/load`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = await response.json();
-      if (!result.success) throw new Error(result.error || 'Load failed');
+      if (!result.success) throw new Error(result.error || t('training.recipe.config.loadFailedFallback'));
 
       form.setFieldsValue(result.config);
       onLoadedRef.current?.(result.config, { isDefault: !!result.isDefault });
 
       if (!silent && !result.isDefault) {
-        message.success('Previous configuration loaded');
+        message.success(t('training.recipe.config.loaded'));
       }
       return result.config;
     } catch (err) {
       console.error(`[${endpoint}] load error:`, err);
-      if (!silent) message.error(`Failed to load configuration: ${err.message || err}`);
+      if (!silent) message.error(t('training.recipe.config.loadFailed', { error: err.message || err }));
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [endpoint, form]);
+  }, [endpoint, form, t]);
 
   const saveConfig = useCallback(async ({ silent = false, values } = {}) => {
     setSaving(true);
@@ -66,18 +68,18 @@ export const useRecipeConfig = ({ endpoint, form, onLoaded, autoLoad = true }) =
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const result = await response.json();
-      if (!result.success) throw new Error(result.error || 'Save failed');
+      if (!result.success) throw new Error(result.error || t('training.recipe.config.saveFailedFallback'));
 
-      if (!silent) message.success('Configuration saved successfully');
+      if (!silent) message.success(t('training.recipe.config.saved'));
       return payload;
     } catch (err) {
       console.error(`[${endpoint}] save error:`, err);
-      if (!silent) message.error(`Failed to save configuration: ${err.message || err}`);
+      if (!silent) message.error(t('training.recipe.config.saveFailed', { error: err.message || err }));
       throw err;
     } finally {
       setSaving(false);
     }
-  }, [endpoint, form]);
+  }, [endpoint, form, t]);
 
   useEffect(() => {
     if (!autoLoad) return;

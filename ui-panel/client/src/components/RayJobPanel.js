@@ -4,19 +4,21 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import EnvVarListField from './EnvVarListField';
 import {
-  Form, Input, InputNumber, Button, Space, Row, Col, Alert, Typography, Select, Tooltip
+  Form, Input, InputNumber, Button, Space, Row, Col, Alert, Typography, Select, Tooltip, Checkbox
 } from 'antd';
 import {
   ApartmentOutlined, PlayCircleOutlined, SettingOutlined, ThunderboltOutlined,
-  CodeOutlined, DatabaseOutlined, CloudServerOutlined
+  CodeOutlined, DatabaseOutlined, CloudServerOutlined, HddOutlined, TagOutlined
 } from '@ant-design/icons';
 
 const { Text } = Typography;
 
 const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'gpuPerNode', efa: 'efaPerNode' });
@@ -54,7 +56,7 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
           await loadConfig().catch(() => {});
           await refreshInstanceTypes?.();
         }}
-        reloadTooltip="Reload Configuration and Refresh Instance Types"
+        reloadTooltip={t('training.recipe.actions.reloadWithInstanceTypes')}
       />
       {getStatusAlert()}
 
@@ -64,9 +66,11 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
         onFinish={handleSubmit}
         initialValues={{
           jobName: 'rayjob-1',
-          dockerImage: '',
+          dockerImage: 'rayproject/ray:2.61.0-py312-gpu',
+          rayVersion: '2.61.0',
           instanceType: '',
-          entryScriptPath: '/fsx/my-project/run.sh',
+          mounts: ['s3'],
+          entryScriptPath: '/s3/my-project/run.sh',
           workerReplicas: 1,
           gpuPerNode: 1,
           efaPerNode: 0,
@@ -77,11 +81,11 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
         <Row gutter={16}>
           <Col span={12}>
             <Form.Item
-              label={<Space><ApartmentOutlined /><Text strong>Job Name</Text></Space>}
+              label={<Space><ApartmentOutlined /><Text strong>{t('training.recipe.field.jobName')}</Text></Space>}
               name="jobName"
               rules={[
-                { required: true, message: 'Please input job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.jobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
               <Input placeholder="rayjob-1" />
@@ -89,12 +93,12 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
           </Col>
           <Col span={12}>
             <Form.Item
-              label={<Space><CloudServerOutlined /><Text strong>Instance Type</Text></Space>}
+              label={<Space><CloudServerOutlined /><Text strong>{t('common.field.instanceType')}</Text></Space>}
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -110,59 +114,88 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
           </Col>
         </Row>
 
+        <Row gutter={16}>
+          <Col span={16}>
+            <Form.Item
+              label={<Space><DatabaseOutlined /><Text strong>{t('training.recipe.field.dockerImage')}</Text></Space>}
+              name="dockerImage"
+              rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
+            >
+              <Input placeholder={t('common.example', { value: 'rayproject/ray:2.61.0-py312-gpu' })} />
+            </Form.Item>
+          </Col>
+          <Col span={8}>
+            <Form.Item
+              label={<Tooltip title={t('training.rayJob.rayVersionTooltip')}><Space><TagOutlined /><Text strong>{t('training.rayJob.rayVersion')}</Text></Space></Tooltip>}
+              name="rayVersion"
+              rules={[
+                { required: true, message: t('training.recipe.validation.required') },
+                { pattern: /^\d+\.\d+\.\d+$/, message: t('training.rayJob.rayVersionInvalid') }
+              ]}
+            >
+              <Input placeholder="2.61.0" />
+            </Form.Item>
+          </Col>
+        </Row>
+
         <Form.Item
-          label={<Space><DatabaseOutlined /><Text strong>Docker Image</Text></Space>}
-          name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          label={<Space><HddOutlined /><Text strong>{t('training.recipe.field.storageMounts')}</Text></Space>}
+          name="mounts"
+          extra={t('training.recipe.field.storageMountsExtra')}
         >
-          <Input placeholder="e.g. rayproject/ray:2.9.0-py310-gpu" />
+          <Checkbox.Group
+            options={[
+              { label: 'S3 (/s3, s3-claim)', value: 's3' },
+              { label: 'FSx (/fsx, fsx-claim)', value: 'fsx' },
+            ]}
+          />
         </Form.Item>
 
         <Form.Item
           label={
-            <Tooltip title="Absolute path inside container. /s3 and /fsx are pre-mounted.">
-              <Space><CodeOutlined /><Text strong>Entry Script Path (.sh)</Text></Space>
+            <Tooltip title={t('training.recipe.field.entryScriptPathTooltip')}>
+              <Space><CodeOutlined /><Text strong>{t('training.recipe.field.entryScriptPath')}</Text></Space>
             </Tooltip>
           }
           name="entryScriptPath"
-          rules={[{ required: true, message: 'Please input entry script path!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.entryScriptPathRequired') }]}
         >
-          <Input placeholder="/fsx/my-project/run.sh" />
+          <Input placeholder="/s3/my-project/run.sh" />
         </Form.Item>
 
         <Row gutter={16}>
           <Col span={6}>
             <Form.Item
-              label={<Tooltip title="1 head is always created. Worker count is extra nodes."><Space><ThunderboltOutlined /><Text strong>Worker Replicas</Text></Space></Tooltip>}
+              label={<Tooltip title={t('training.rayJob.workerReplicasTooltip')}><Space><ThunderboltOutlined /><Text strong>{t('training.rayJob.workerReplicas')}</Text></Space></Tooltip>}
               name="workerReplicas"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={0} max={64} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col span={6}>
             <Form.Item
-              label={<Space><SettingOutlined /><Text strong>GPUs per Node</Text></Space>}
+              label={<Space><SettingOutlined /><Text strong>{t('training.recipe.field.gpusPerNode')}</Text></Space>}
               name="gpuPerNode"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={1} max={8} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col span={6}>
             <Form.Item
-              label={<Space><SettingOutlined /><Text strong>EFAs per Node</Text></Space>}
+              label={<Space><SettingOutlined /><Text strong>{t('training.recipe.field.efasPerNode')}</Text></Space>}
               name="efaPerNode"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col span={6}>
             <Form.Item
-              label={<Space><SettingOutlined /><Text strong>Max Runtime (h)</Text></Space>}
+              label={<Space><SettingOutlined /><Text strong>{t('training.recipe.field.maxRuntimeHours')}</Text></Space>}
               name="maxRunHours"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={1} max={168} style={{ width: '100%' }} />
             </Form.Item>
@@ -173,7 +206,7 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
 
         <Form.Item style={{ marginTop: 24 }}>
           <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={loading} disabled={infoLoading} size="large" block>
-            Launch Ray Job
+            {t('training.rayJob.launch')}
           </Button>
         </Form.Item>
       </Form>

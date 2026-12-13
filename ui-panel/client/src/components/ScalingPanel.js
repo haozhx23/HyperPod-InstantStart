@@ -27,12 +27,14 @@ import {
   SaveOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { Option } = Select;
 const { Text, Title } = Typography;
 const { TextArea } = Input;
 
 const ScalingPanel = ({ onDeploy }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [previewVisible, setPreviewVisible] = useState(false);
@@ -225,8 +227,8 @@ const ScalingPanel = ({ onDeploy }) => {
     <div className="scaling-panel">
       <Alert
         type="info"
-        message="KEDA Auto Scaling Configuration"
-        description="Configure KEDA auto-scaling based on Prometheus metrics from SGLang Router. ScaledObject associated with Router will be built or overwrite previous configuration."
+        message={t('inference.scaling.introTitle')}
+        description={t('inference.scaling.introDescription')}
         showIcon
         style={{ marginBottom: 24 }}
       />
@@ -264,7 +266,7 @@ const ScalingPanel = ({ onDeploy }) => {
           title={
             <Space>
               <DatabaseOutlined />
-              <span>Router Service Configuration</span>
+              <span>{t('inference.scaling.routerServiceConfig')}</span>
             </Space>
           }
           style={{ marginBottom: 16 }}
@@ -273,7 +275,7 @@ const ScalingPanel = ({ onDeploy }) => {
             label={
               <Space>
                 Router Service
-                <Tooltip title="Select the SGLang Router service for auto-scaling">
+                <Tooltip title={t('inference.scaling.routerServiceTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
@@ -284,11 +286,11 @@ const ScalingPanel = ({ onDeploy }) => {
               <Form.Item
                 name="serviceName"
                 noStyle
-                rules={[{ required: true, message: 'Please select router service!' }]}
+                rules={[{ required: true, message: t('inference.scaling.routerServiceRequired') }]}
               >
                 <Select
                   showSearch
-                  placeholder="Select router service"
+                  placeholder={t('inference.scaling.selectRouterService')}
                   loading={routerServicesLoading}
                   onChange={handleRouterServiceSelect}
                   onFocus={fetchRouterServices}
@@ -296,7 +298,7 @@ const ScalingPanel = ({ onDeploy }) => {
                 >
                   {routerServices.map(service => (
                     <Option key={service.name} value={service.name}>
-                      {service.name} (Metrics Port: {service.metricPort})
+                      {t('inference.scaling.routerServiceOption', { name: service.name, port: service.metricPort })}
                     </Option>
                   ))}
                 </Select>
@@ -305,7 +307,7 @@ const ScalingPanel = ({ onDeploy }) => {
                 icon={<ReloadOutlined />}
                 loading={routerServicesLoading}
                 onClick={fetchRouterServices}
-                title="Refresh router services"
+                title={t('inference.scaling.refreshRouterServices')}
               />
             </Space.Compact>
           </Form.Item>
@@ -316,7 +318,7 @@ const ScalingPanel = ({ onDeploy }) => {
               showIcon
               message={
                 <div>
-                  <p><strong>Router:</strong> {selectedService.deploymentName} | <strong>Model (Scaling Target):</strong> {selectedService.modelDeploymentName} | <strong>Metric Port:</strong> {selectedService.metricPort}</p>
+                  <p><strong>{t('inference.scaling.selectedRouter')}</strong> {selectedService.deploymentName} | <strong>{t('inference.scaling.selectedTarget')}</strong> {selectedService.modelDeploymentName} | <strong>{t('inference.scaling.selectedMetricPort')}</strong> {selectedService.metricPort}</p>
                 </div>
               }
               style={{ marginTop: 12 }}
@@ -329,7 +331,7 @@ const ScalingPanel = ({ onDeploy }) => {
           title={
             <Space>
               <LineChartOutlined />
-              <span>Scaling Configuration</span>
+              <span>{t('inference.scaling.scalingConfig')}</span>
             </Space>
           }
           style={{ marginBottom: 16 }}
@@ -337,11 +339,11 @@ const ScalingPanel = ({ onDeploy }) => {
           <Row gutter={16}>
             <Col span={6}>
               <Form.Item
-                label="Prometheus Scrape Interval (s)"
+                label={t('inference.scaling.scrapeInterval')}
                 name="scrapeInterval"
                 rules={[
-                  { required: true, message: 'Please input scrape interval!' },
-                  { type: 'number', min: 5, max: 300, message: 'Must be between 5 and 300 seconds' }
+                  { required: true, message: t('inference.scaling.scrapeIntervalRequired') },
+                  { type: 'number', min: 5, max: 300, message: t('inference.scaling.range5to300Seconds') }
                 ]}
               >
                 <InputNumber
@@ -353,11 +355,11 @@ const ScalingPanel = ({ onDeploy }) => {
             </Col>
             <Col span={6}>
               <Form.Item
-                label="KEDA Poll Interval (s)"
+                label={t('inference.scaling.pollInterval')}
                 name="kedaPollInterval"
                 rules={[
-                  { required: true, message: 'Please input polling interval!' },
-                  { type: 'number', min: 5, max: 300, message: 'Must be between 5 and 300 seconds' }
+                  { required: true, message: t('inference.scaling.pollIntervalRequired') },
+                  { type: 'number', min: 5, max: 300, message: t('inference.scaling.range5to300Seconds') }
                 ]}
               >
                 <InputNumber
@@ -369,11 +371,11 @@ const ScalingPanel = ({ onDeploy }) => {
             </Col>
             <Col span={6}>
               <Form.Item
-                label="Cooldown Period (s)"
+                label={t('inference.scaling.cooldownPeriod')}
                 name="kedaCoolDownPeriod"
                 rules={[
-                  { required: true, message: 'Please input cooldown period!' },
-                  { type: 'number', min: 30, max: 3600, message: 'Must be between 30 and 3600 seconds' }
+                  { required: true, message: t('inference.scaling.cooldownPeriodRequired') },
+                  { type: 'number', min: 30, max: 3600, message: t('inference.scaling.range30to3600Seconds') }
                 ]}
               >
                 <InputNumber
@@ -385,11 +387,11 @@ const ScalingPanel = ({ onDeploy }) => {
             </Col>
             <Col span={6}>
               <Form.Item
-                label="Min Replicas"
+                label={t('inference.scaling.minReplicas')}
                 name="minReplica"
                 rules={[
-                  { required: true, message: 'Please input min replicas!' },
-                  { type: 'number', min: 0, max: 100, message: 'Must be between 0 and 100' }
+                  { required: true, message: t('inference.scaling.minReplicasRequired') },
+                  { type: 'number', min: 0, max: 100, message: t('inference.scaling.range0to100') }
                 ]}
               >
                 <InputNumber
@@ -401,11 +403,11 @@ const ScalingPanel = ({ onDeploy }) => {
             </Col>
           </Row>
           <Form.Item
-            label="Max Replicas"
+            label={t('inference.scaling.maxReplicas')}
             name="maxReplica"
             rules={[
-              { required: true, message: 'Please input max replicas!' },
-              { type: 'number', min: 1, max: 100, message: 'Must be between 1 and 100' }
+              { required: true, message: t('inference.scaling.maxReplicasRequired') },
+              { type: 'number', min: 1, max: 100, message: t('inference.scaling.range1to100') }
             ]}
           >
             <InputNumber
@@ -421,8 +423,8 @@ const ScalingPanel = ({ onDeploy }) => {
           title={
             <Space>
               <LineChartOutlined />
-              <span>Scaling Triggers</span>
-              <Tooltip title="Select one or both triggers for auto-scaling">
+              <span>{t('inference.scaling.triggers')}</span>
+              <Tooltip title={t('inference.scaling.triggersTooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
@@ -431,14 +433,14 @@ const ScalingPanel = ({ onDeploy }) => {
         >
           {/* Trigger Selection Checkboxes */}
           <Form.Item
-            label="Enable Triggers"
+            label={t('inference.scaling.enableTriggers')}
             name="enabledTriggers"
-            rules={[{ required: true, message: 'Please select at least one trigger!' }]}
+            rules={[{ required: true, message: t('inference.scaling.triggersRequired') }]}
           >
             <Checkbox.Group>
               <Space direction="vertical" size="large">
-                <Checkbox value="qps">QPS per Worker (Trigger 1)</Checkbox>
-                <Checkbox value="queue">Queue Depth (Trigger 2)</Checkbox>
+                <Checkbox value="qps">{t('inference.scaling.qpsTrigger')}</Checkbox>
+                <Checkbox value="queue">{t('inference.scaling.queueTrigger')}</Checkbox>
               </Space>
             </Checkbox.Group>
           </Form.Item>
@@ -457,15 +459,15 @@ const ScalingPanel = ({ onDeploy }) => {
               return enabledTriggers.includes('qps') ? (
                 <Card
                   size="small"
-                  title="QPS per Worker (Trigger 1)"
-                  style={{ marginBottom: 16, backgroundColor: '#f9f9f9' }}
+                  title={t('inference.scaling.qpsTrigger')}
+                  style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}
                 >
                   <Row gutter={16}>
                     <Col span={8}>
                       <Form.Item
-                        label="Value Threshold"
+                        label={t('inference.scaling.valueThreshold')}
                         name="kedaTrig1ValueThreshold"
-                        rules={[{ required: true, message: 'Required for QPS trigger!' }]}
+                        rules={[{ required: true, message: t('inference.scaling.qpsRequired') }]}
                       >
                         <InputNumber
                           min={0}
@@ -478,9 +480,9 @@ const ScalingPanel = ({ onDeploy }) => {
                     </Col>
                     <Col span={8}>
                       <Form.Item
-                        label="Activation Threshold"
+                        label={t('inference.scaling.activationThreshold')}
                         name="kedaTrig1ActThreshold"
-                        rules={[{ required: true, message: 'Required for QPS trigger!' }]}
+                        rules={[{ required: true, message: t('inference.scaling.qpsRequired') }]}
                       >
                         <InputNumber
                           min={0}
@@ -493,23 +495,23 @@ const ScalingPanel = ({ onDeploy }) => {
                     </Col>
                     <Col span={8}>
                       <Form.Item
-                        label="Window Length"
+                        label={t('inference.scaling.windowLength')}
                         name="qpsWindow"
-                        rules={[{ required: true, message: 'Required for QPS trigger!' }]}
+                        rules={[{ required: true, message: t('inference.scaling.qpsRequired') }]}
                       >
                         <Select>
-                          <Option value="10s">10 seconds</Option>
-                          <Option value="20s">20 seconds</Option>
-                          <Option value="30s">30 seconds</Option>
-                          <Option value="1m">1 minute</Option>
-                          <Option value="2m">2 minutes</Option>
+                          <Option value="10s">{t('inference.scaling.window10s')}</Option>
+                          <Option value="20s">{t('inference.scaling.window20s')}</Option>
+                          <Option value="30s">{t('inference.scaling.window30s')}</Option>
+                          <Option value="1m">{t('inference.scaling.window1m')}</Option>
+                          <Option value="2m">{t('inference.scaling.window2m')}</Option>
                         </Select>
                       </Form.Item>
                     </Col>
                   </Row>
                   <Alert
                     type="info"
-                    message="QPS per Worker divides total requests by current replica count"
+                    message={t('inference.scaling.qpsNote')}
                     showIcon
                     style={{ marginTop: 8 }}
                   />
@@ -530,34 +532,34 @@ const ScalingPanel = ({ onDeploy }) => {
               return enabledTriggers.includes('queue') ? (
                 <Card
                   size="small"
-                  title="Queue Depth (Trigger 2)"
-                  style={{ backgroundColor: '#f9f9f9' }}
+                  title={t('inference.scaling.queueTrigger')}
+                  style={{ backgroundColor: 'var(--theme-bg-subtle)' }}
                 >
                   <Row gutter={16}>
                     <Col span={12}>
                       <Form.Item
-                        label="Value Threshold"
+                        label={t('inference.scaling.valueThreshold')}
                         name="kedaTrig2ValueThreshold"
-                        rules={[{ required: true, message: 'Required for Queue trigger!' }]}
+                        rules={[{ required: true, message: t('inference.scaling.queueRequired') }]}
                       >
                         <InputNumber
                           min={0}
                           placeholder={10}
-                          addonAfter="jobs"
+                          addonAfter={t('inference.scaling.requestsUnit')}
                           style={{ width: '100%' }}
                         />
                       </Form.Item>
                     </Col>
                     <Col span={12}>
                       <Form.Item
-                        label="Activation Threshold"
+                        label={t('inference.scaling.activationThreshold')}
                         name="kedaTrig2ActThreshold"
-                        rules={[{ required: true, message: 'Required for Queue trigger!' }]}
+                        rules={[{ required: true, message: t('inference.scaling.queueRequired') }]}
                       >
                         <InputNumber
                           min={0}
                           placeholder={5}
-                          addonAfter="jobs"
+                          addonAfter={t('inference.scaling.requestsUnit')}
                           style={{ width: '100%' }}
                         />
                       </Form.Item>
@@ -565,7 +567,7 @@ const ScalingPanel = ({ onDeploy }) => {
                   </Row>
                   <Alert
                     type="info"
-                    message="Queue Depth monitors the number of pending jobs in the router queue"
+                    message={t('inference.scaling.queueNote')}
                     showIcon
                     style={{ marginTop: 8 }}
                   />
@@ -586,7 +588,7 @@ const ScalingPanel = ({ onDeploy }) => {
               return enabledTriggers.length === 0 ? (
                 <Alert
                   type="warning"
-                  message="Please select at least one trigger type for auto-scaling"
+                  message={t('inference.scaling.selectTriggerWarning')}
                   showIcon
                 />
               ) : null;
@@ -609,14 +611,14 @@ const ScalingPanel = ({ onDeploy }) => {
               icon={<EyeOutlined />}
               onClick={handlePreview}
               style={{
-                color: '#666',
+                color: 'var(--theme-text-secondary)',
                 fontSize: '12px',
                 height: '28px',
                 padding: '0 8px'
               }}
-              title="Preview YAML Configuration"
+              title={t('inference.scaling.previewTooltip')}
             >
-              Preview YAML
+              {t('inference.scaling.preview')}
             </Button>
           </div>
 
@@ -629,7 +631,7 @@ const ScalingPanel = ({ onDeploy }) => {
             icon={<RocketOutlined />}
             block
           >
-            {loading ? 'Deploying KEDA Scaling...' : 'Deploy KEDA Scaling'}
+            {loading ? t('inference.scaling.deploying') : t('inference.scaling.deploy')}
           </Button>
         </div>
       </Form>
@@ -639,7 +641,7 @@ const ScalingPanel = ({ onDeploy }) => {
         title={
           <Space>
             <EyeOutlined />
-            KEDA Configuration Preview
+            {t('inference.scaling.previewTitle')}
           </Space>
         }
         open={previewVisible}
@@ -647,7 +649,7 @@ const ScalingPanel = ({ onDeploy }) => {
         width={800}
         footer={[
           <Button key="close" onClick={() => setPreviewVisible(false)}>
-            Close
+            {t('common.action.close')}
           </Button>,
           <Button
             key="copy"
@@ -666,7 +668,7 @@ const ScalingPanel = ({ onDeploy }) => {
               }
             }}
           >
-            Copy to Clipboard
+            {t('inference.scaling.copyToClipboard')}
           </Button>
         ]}
       >

@@ -24,6 +24,7 @@ import {
   ExperimentOutlined, SyncOutlined, CloseCircleOutlined,
   GlobalOutlined, LockOutlined, ThunderboltOutlined, CodeOutlined
 } from '@ant-design/icons';
+import i18n, { localeTag } from '../i18n';
 import { getPodStatus, getPodStatusColor, getPodStatusIcon } from './podStatusHelpers';
 
 const { Text } = Typography;
@@ -39,9 +40,12 @@ const { Option } = Select;
  * Rendered as a small blue Tag matching the other resource columns, and
  * given a fixed width so it plays well with the table-layout:fixed mode enabled by
  * each table's scroll.x.
+ *
+ * t is optional because components/hpi/endpoints/EndpointsTable.js calls this
+ * without it; the default resolves in the current language at call time.
  */
-export const buildNamespaceColumn = (raw = false) => ({
-  title: 'Namespace',
+export const buildNamespaceColumn = (raw = false, t = (...args) => i18n.t(...args)) => ({
+  title: t('common.field.namespace'),
   dataIndex: raw ? ['metadata', 'namespace'] : 'namespace',
   key: 'namespace',
   width: 130,
@@ -49,6 +53,7 @@ export const buildNamespaceColumn = (raw = false) => ({
 });
 
 export const buildPodColumns = ({
+  t,
   isPoolPod,
   assigningPods,
   handlePodAssign,
@@ -57,7 +62,7 @@ export const buildPodColumns = ({
   setDescribeModalPod,
 }) => [
   {
-    title: 'Pod Name',
+    title: t('monitoring.pods.colName'),
     dataIndex: ['metadata', 'name'],
     key: 'name',
     render: (text) => (
@@ -68,9 +73,9 @@ export const buildPodColumns = ({
     ),
     width: 300, // 设置固定宽度替代ellipsis
   },
-  buildNamespaceColumn(true),
+  buildNamespaceColumn(true, t),
   {
-    title: 'Status',
+    title: t('common.field.status'),
     key: 'status',
     width: 120,
     render: (_, pod) => {
@@ -86,12 +91,12 @@ export const buildPodColumns = ({
     },
   },
   {
-    title: 'Business',
+    title: t('monitoring.pods.colBusiness'),
     key: 'business',
     width: 170,
     render: (_, pod) => {
       if (!isPoolPod(pod)) {
-        return <Text type="secondary">N/A</Text>;
+        return <Text type="secondary">{t('common.state.notAvailable')}</Text>;
       }
 
       const currentBusiness = pod.metadata.labels?.business || 'unassigned';
@@ -108,7 +113,7 @@ export const buildPodColumns = ({
           disabled={isAssigning}
         >
           <Option value="unassigned">
-            <Text type="secondary">Unassigned</Text>
+            <Text type="secondary">{t('monitoring.pods.unassigned')}</Text>
           </Option>
           {businessServices.map(service => (
             <Option key={service.businessTag} value={service.businessTag}>
@@ -120,7 +125,7 @@ export const buildPodColumns = ({
     },
   },
   {
-    title: 'Ready',
+    title: t('monitoring.pods.colReady'),
     key: 'ready',
     width: 80,
     render: (_, pod) => {
@@ -139,7 +144,7 @@ export const buildPodColumns = ({
     },
   },
   {
-    title: 'Restarts',
+    title: t('monitoring.pods.colRestarts'),
     key: 'restarts',
     width: 80,
     render: (_, pod) => {
@@ -158,7 +163,7 @@ export const buildPodColumns = ({
     },
   },
   {
-    title: 'Age',
+    title: t('common.field.age'),
     key: 'age',
     width: 80,
     render: (_, pod) => {
@@ -177,7 +182,7 @@ export const buildPodColumns = ({
     },
   },
   {
-    title: 'Actions',
+    title: t('common.field.actions'),
     key: 'actions',
     width: 220,
     render: (_, pod) => {
@@ -186,7 +191,7 @@ export const buildPodColumns = ({
       const phase = pod.status?.phase;
       return (
         <Space size={0}>
-          <Tooltip title="View pod logs">
+          <Tooltip title={t('monitoring.pods.logsTooltip')}>
             <Button
               size="small"
               type="link"
@@ -194,17 +199,17 @@ export const buildPodColumns = ({
               disabled={!phase || phase === 'Pending'}
               onClick={() => setLogModalPod({ name: podName, namespace })}
             >
-              Logs
+              {t('common.action.logs')}
             </Button>
           </Tooltip>
-          <Tooltip title="Run kubectl describe (useful for Pending/Failed pods)">
+          <Tooltip title={t('monitoring.pods.describeTooltip')}>
             <Button
               size="small"
               type="link"
               icon={<InfoCircleOutlined />}
               onClick={() => setDescribeModalPod({ name: podName, namespace })}
             >
-              Describe
+              {t('common.action.describe')}
             </Button>
           </Tooltip>
         </Space>
@@ -214,12 +219,13 @@ export const buildPodColumns = ({
 ];
 
 export const buildServiceColumns = ({
+  t,
   getServicePodCount,
   handleServiceDelete,
   deletingServices,
 }) => [
   {
-    title: 'Service Name',
+    title: t('monitoring.services.colName'),
     dataIndex: ['metadata', 'name'],
     key: 'name',
     render: (text) => (
@@ -230,9 +236,9 @@ export const buildServiceColumns = ({
     ),
     width: 300, // 设置固定宽度替代ellipsis
   },
-  buildNamespaceColumn(true),
+  buildNamespaceColumn(true, t),
   {
-    title: 'Type',
+    title: t('common.field.type'),
     dataIndex: ['spec', 'type'],
     key: 'type',
     width: 130,
@@ -260,14 +266,14 @@ export const buildServiceColumns = ({
     },
   },
   {
-    title: 'Cluster IP',
+    title: t('monitoring.services.colClusterIp'),
     dataIndex: ['spec', 'clusterIP'],
     key: 'clusterIP',
     width: 140,
     render: (ip) => <Text code>{ip}</Text>,
   },
   {
-    title: 'External IP',
+    title: t('monitoring.services.colExternalIp'),
     key: 'externalIP',
     width: 160,
     render: (_, service) => {
@@ -278,14 +284,14 @@ export const buildServiceColumns = ({
       }
 
       if (service.spec.type === 'LoadBalancer') {
-        return <Text type="secondary">Pending...</Text>;
+        return <Text type="secondary">{t('monitoring.services.externalIpPending')}</Text>;
       }
 
       return <Text type="secondary">-</Text>;
     },
   },
   {
-    title: 'Ports',
+    title: t('monitoring.services.colPorts'),
     key: 'ports',
     width: 180,
     render: (_, service) => {
@@ -302,7 +308,7 @@ export const buildServiceColumns = ({
     },
   },
   {
-    title: 'Actions',
+    title: t('common.field.actions'),
     key: 'actions',
     width: 80,
     render: (_, service) => {
@@ -312,16 +318,16 @@ export const buildServiceColumns = ({
         service.metadata.labels?.['kubernetes.io/managed-by'];
 
       if (isSystemService) {
-        return <Text type="secondary">System Service</Text>;
+        return <Text type="secondary">{t('monitoring.services.systemService')}</Text>;
       }
 
       return (
         <Popconfirm
-          title="Delete Service"
-          description={`Are you sure you want to delete service ${service.metadata.name}?`}
+          title={t('monitoring.services.deleteTitle')}
+          description={t('monitoring.services.deleteConfirm', { name: service.metadata.name })}
           onConfirm={() => handleServiceDelete(service.metadata.name)}
-          okText="Yes"
-          cancelText="No"
+          okText={t('common.state.yes')}
+          cancelText={t('common.state.no')}
           placement="left"
         >
           <Button
@@ -331,7 +337,7 @@ export const buildServiceColumns = ({
             icon={<DeleteOutlined />}
             loading={deletingServices.has(service.metadata.name)}
           >
-            Delete
+            {t('common.action.delete')}
           </Button>
         </Popconfirm>
       );
@@ -340,19 +346,20 @@ export const buildServiceColumns = ({
 ];
 
 export const buildRayJobColumns = ({
+  t,
   handleDeleteRayJob,
   deletingRayJob,
 }) => [
   {
-    title: 'Job Name',
+    title: t('monitoring.columns.jobName'),
     dataIndex: ['metadata', 'name'],
     key: 'name',
     width: 200,
     render: (name) => <Text strong>{name}</Text>
   },
-  buildNamespaceColumn(true),
+  buildNamespaceColumn(true, t),
   {
-    title: 'Job Status',
+    title: t('monitoring.rayJobs.colJobStatus'),
     dataIndex: ['status', 'jobStatus'],
     key: 'jobStatus',
     width: 140,
@@ -364,30 +371,30 @@ export const buildRayJobColumns = ({
         'PENDING': { color: 'warning', icon: <ClockCircleOutlined /> }
       };
       const config = statusConfig[status] || { color: 'default', icon: null };
-      return <Tag color={config.color} icon={config.icon}>{status || 'Unknown'}</Tag>;
+      return <Tag color={config.color} icon={config.icon}>{status || t('common.state.unknown')}</Tag>;
     }
   },
   {
-    title: 'Ray Cluster',
+    title: t('monitoring.rayJobs.colRayCluster'),
     dataIndex: ['status', 'rayClusterName'],
     key: 'rayClusterName',
     width: 160,
     render: (name) => <Text code>{name}</Text>
   },
   {
-    title: 'Start Time',
+    title: t('monitoring.columns.startTime'),
     dataIndex: ['status', 'startTime'],
     key: 'startTime',
     width: 180,
-    render: (time) => time ? new Date(time).toLocaleString() : 'N/A'
+    render: (time) => time ? new Date(time).toLocaleString(localeTag()) : t('common.state.notAvailable')
   },
   {
-    title: 'Age',
+    title: t('common.field.age'),
     dataIndex: ['metadata', 'creationTimestamp'],
     key: 'age',
     width: 90,
     render: (timestamp) => {
-      if (!timestamp) return 'N/A';
+      if (!timestamp) return t('common.state.notAvailable');
       const age = Date.now() - new Date(timestamp).getTime();
       const minutes = Math.floor(age / 60000);
       const hours = Math.floor(minutes / 60);
@@ -396,16 +403,16 @@ export const buildRayJobColumns = ({
     }
   },
   {
-    title: 'Actions',
+    title: t('common.field.actions'),
     key: 'actions',
     width: 100,
     render: (_, record) => (
       <Popconfirm
-        title="Delete RayJob"
-        description={`Are you sure you want to delete "${record.metadata.name}"?`}
+        title={t('monitoring.rayJobs.deleteTitle')}
+        description={t('monitoring.appStatus.confirmDelete', { name: record.metadata.name })}
         onConfirm={() => handleDeleteRayJob(record.metadata.name)}
-        okText="Yes"
-        cancelText="No"
+        okText={t('common.state.yes')}
+        cancelText={t('common.state.no')}
       >
         <Button
           type="primary"
@@ -414,7 +421,7 @@ export const buildRayJobColumns = ({
           icon={<DeleteOutlined />}
           loading={deletingRayJob}
         >
-          Delete
+          {t('common.action.delete')}
         </Button>
       </Popconfirm>
     )
@@ -422,11 +429,12 @@ export const buildRayJobColumns = ({
 ];
 
 export const buildTrainingJobColumns = ({
+  t,
   handleTrainingJobDelete,
   deletingTrainingJobs,
 }) => [
   {
-    title: 'Job Name',
+    title: t('monitoring.columns.jobName'),
     dataIndex: 'name',
     key: 'name',
     width: 220,
@@ -437,9 +445,9 @@ export const buildTrainingJobColumns = ({
       </Space>
     ),
   },
-  buildNamespaceColumn(false),
+  buildNamespaceColumn(false, t),
   {
-    title: 'Status',
+    title: t('common.field.status'),
     dataIndex: 'status',
     key: 'status',
     width: 140,
@@ -484,7 +492,7 @@ export const buildTrainingJobColumns = ({
     },
   },
   {
-    title: 'Created',
+    title: t('common.field.created'),
     dataIndex: 'creationTimestamp',
     key: 'creationTimestamp',
     width: 200,
@@ -492,16 +500,16 @@ export const buildTrainingJobColumns = ({
       if (!timestamp) return '-';
       const date = new Date(timestamp);
       return (
-        <Tooltip title={date.toLocaleString()}>
+        <Tooltip title={date.toLocaleString(localeTag())}>
           <Text type="secondary">
-            {date.toLocaleDateString()} {date.toLocaleTimeString()}
+            {date.toLocaleDateString(localeTag())} {date.toLocaleTimeString(localeTag())}
           </Text>
         </Tooltip>
       );
     },
   },
   {
-    title: 'Duration',
+    title: t('monitoring.columns.duration'),
     key: 'duration',
     width: 110,
     render: (_, record) => {
@@ -524,16 +532,16 @@ export const buildTrainingJobColumns = ({
     },
   },
   {
-    title: 'Actions',
+    title: t('common.field.actions'),
     key: 'actions',
     width: 100,
     render: (_, record) => (
       <Popconfirm
-        title="Delete Training Job"
-        description={`Are you sure you want to delete "${record.name}"?`}
+        title={t('monitoring.hyperpodJobs.deleteTitle')}
+        description={t('monitoring.appStatus.confirmDelete', { name: record.name })}
         onConfirm={() => handleTrainingJobDelete(record.name)}
-        okText="Yes"
-        cancelText="No"
+        okText={t('common.state.yes')}
+        cancelText={t('common.state.no')}
       >
         <Button
           type="primary"
@@ -542,7 +550,7 @@ export const buildTrainingJobColumns = ({
           icon={<DeleteOutlined />}
           loading={deletingTrainingJobs.has(record.name)}
         >
-          Delete
+          {t('common.action.delete')}
         </Button>
       </Popconfirm>
     ),
@@ -550,13 +558,14 @@ export const buildTrainingJobColumns = ({
 ];
 
 export const buildDeploymentColumns = ({
+  t,
   scalingDeployments,
   showScaleModal,
   handleDeploymentDelete,
   deletingDeployments,
 }) => [
     {
-      title: 'Deployment Name',
+      title: t('monitoring.deployments.colName'),
       dataIndex: 'deploymentName',
       key: 'deploymentName',
       width: 250,
@@ -566,9 +575,9 @@ export const buildDeploymentColumns = ({
         </strong>
       ),
     },
-    buildNamespaceColumn(false),
+    buildNamespaceColumn(false, t),
     {
-      title: 'Type',
+      title: t('common.field.type'),
       dataIndex: 'deploymentType',
       key: 'deploymentType',
       width: 120,
@@ -607,7 +616,7 @@ export const buildDeploymentColumns = ({
       }
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       dataIndex: 'status',
       key: 'status',
       width: 160,
@@ -645,7 +654,7 @@ export const buildDeploymentColumns = ({
       ),
     },
     {
-      title: 'Container Port',
+      title: t('monitoring.deployments.colContainerPort'),
       key: 'containerPorts',
       width: 120,
       render: (_, record) => (
@@ -658,13 +667,13 @@ export const buildDeploymentColumns = ({
               </Tag>
             ))
           ) : (
-            <Tag size="small" color="default">N/A</Tag>
+            <Tag size="small" color="default">{t('common.state.notAvailable')}</Tag>
           )}
         </div>
       ),
     },
     {
-      title: 'Access & URL',
+      title: t('monitoring.deployments.colAccess'),
       dataIndex: 'externalIP',
       key: 'externalIP',
       width: 160,
@@ -685,7 +694,7 @@ export const buildDeploymentColumns = ({
               color={getAccessColor(false)}
               icon={getAccessIcon(false)}
             >
-              Internal Only
+              {t('monitoring.deployments.internalOnly')}
             </Tag>
           );
         }
@@ -698,7 +707,7 @@ export const buildDeploymentColumns = ({
                 color={getAccessColor(true)}
                 icon={getAccessIcon(true)}
               >
-                External
+                {t('monitoring.deployments.external')}
               </Tag>
               <Tag color="orange">Pending</Tag>
             </Space>
@@ -713,9 +722,9 @@ export const buildDeploymentColumns = ({
                 color={getAccessColor(true)}
                 icon={getAccessIcon(true)}
               >
-                External
+                {t('monitoring.deployments.external')}
               </Tag>
-              <Tag color="default">No Service</Tag>
+              <Tag color="default">{t('monitoring.deployments.noService')}</Tag>
             </Space>
           );
         }
@@ -732,7 +741,7 @@ export const buildDeploymentColumns = ({
                 icon={getAccessIcon(true)}
                 size="small"
               >
-                External
+                {t('monitoring.deployments.external')}
               </Tag>
               <Tooltip title={fullUrl}>
                 <Text
@@ -762,7 +771,7 @@ export const buildDeploymentColumns = ({
           return <Text type="secondary">-</Text>;
         }
         return (
-          <Tooltip title={`Min: ${scaledObject.minReplicas}, Max: ${scaledObject.maxReplicas}`}>
+          <Tooltip title={t('monitoring.deployments.scaledObjectRange', { min: scaledObject.minReplicas, max: scaledObject.maxReplicas })}>
             <Text style={{ fontFamily: 'monospace', fontSize: '12px' }}>
               {scaledObject.name}
             </Text>
@@ -771,7 +780,7 @@ export const buildDeploymentColumns = ({
       },
     },
     {
-      title: 'Created',
+      title: t('common.field.created'),
       dataIndex: 'createdAt',
       key: 'createdAt',
       width: 120,
@@ -785,15 +794,15 @@ export const buildDeploymentColumns = ({
 
         let ageText;
         if (diffDays > 0) {
-          ageText = `${diffDays}d ago`;
+          ageText = t('monitoring.columns.agoDays', { n: diffDays });
         } else if (diffHours > 0) {
-          ageText = `${diffHours}h ago`;
+          ageText = t('monitoring.columns.agoHours', { n: diffHours });
         } else {
-          ageText = `${diffMins}m ago`;
+          ageText = t('monitoring.columns.agoMinutes', { n: diffMins });
         }
 
         return (
-          <Tooltip title={date.toLocaleString()}>
+          <Tooltip title={date.toLocaleString(localeTag())}>
             <span style={{ fontSize: '12px', color: '#666' }}>
               {ageText}
             </span>
@@ -802,7 +811,7 @@ export const buildDeploymentColumns = ({
       },
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       width: 100,
       render: (_, record) => (
@@ -815,14 +824,14 @@ export const buildDeploymentColumns = ({
             onClick={() => showScaleModal(record)}
             style={{ width: '90px' }}
           >
-            Scale
+            {t('common.action.scale')}
           </Button>
           <Popconfirm
-            title="Delete Deployment"
-            description={`Are you sure you want to delete "${record.deploymentName}"?`}
+            title={t('monitoring.deployments.deleteTitle')}
+            description={t('monitoring.appStatus.confirmDelete', { name: record.deploymentName })}
             onConfirm={() => handleDeploymentDelete(record.deploymentName, record.deploymentType, record.isRouter)}
-            okText="Delete"
-            cancelText="Cancel"
+            okText={t('common.action.delete')}
+            cancelText={t('common.action.cancel')}
             okButtonProps={{ danger: true }}
           >
             <Button
@@ -833,7 +842,7 @@ export const buildDeploymentColumns = ({
               loading={deletingDeployments.has(record.deploymentName)}
               style={{ width: '90px' }}
             >
-              Delete
+              {t('common.action.delete')}
             </Button>
           </Popconfirm>
         </Space>

@@ -7,29 +7,38 @@ import {
   InfoCircleOutlined,
   WarningOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import i18n, { localeTag } from '../i18n';
 import useAutoRefresh from '../hooks/useAutoRefresh';
 
 const { Text } = Typography;
+
+// Default for the exported helpers below when no t is passed; resolves in the current language.
+const currentT = (...args) => i18n.t(...args);
 
 // Goodput 由 HyperPod Observability add-on 计算；本组件只展示 GET /api/training-jobs/:jobName/goodput
 // 的结果。显示口径（阈值、分段、文案）集中在下面几个常量里，客户定制时只改这里。
 
 // 状态阈值（Goodput %，从高到低匹配）
 export const GOODPUT_LEVELS = [
-  { min: 90, label: 'Good', color: 'success', icon: <CheckCircleFilled /> },
-  { min: 70, label: 'Fair', color: 'warning', icon: <ExclamationCircleFilled /> },
-  { min: 0, label: 'Low', color: 'error', icon: <CloseCircleFilled /> }
+  { min: 90, labelKey: 'monitoring.goodput.levelGood', color: 'success', icon: <CheckCircleFilled /> },
+  { min: 70, labelKey: 'monitoring.goodput.levelFair', color: 'warning', icon: <ExclamationCircleFilled /> },
+  { min: 0, labelKey: 'monitoring.goodput.levelLow', color: 'error', icon: <CloseCircleFilled /> }
 ];
 
 // 分段顺序固定，颜色取分类色板的前四个槽位（已对白色背景跑过 CVD / 对比度校验）
 export const GOODPUT_SEGMENTS = [
-  { key: 'training', label: 'Training', color: '#2a78d6', ms: t => t.trainingMs },
-  { key: 'downtime', label: 'Fault downtime', color: '#eb6834', ms: t => t.autoRestartDowntimeMs + t.manualDowntimeMs },
-  { key: 'detection', label: 'Fault detection', color: '#1baf7a', ms: t => t.faultDetectionMs },
-  { key: 'recovery', label: 'Restart & recompute', color: '#eda100', ms: t => t.systemRestartMs + t.reprocessingMs }
+  { key: 'training', labelKey: 'monitoring.goodput.segTraining', color: '#2a78d6', ms: t => t.trainingMs },
+  { key: 'downtime', labelKey: 'monitoring.goodput.segDowntime', color: '#eb6834', ms: t => t.autoRestartDowntimeMs + t.manualDowntimeMs },
+  { key: 'detection', labelKey: 'monitoring.goodput.segDetection', color: '#1baf7a', ms: t => t.faultDetectionMs },
+  { key: 'recovery', labelKey: 'monitoring.goodput.segRecovery', color: '#eda100', ms: t => t.systemRestartMs + t.reprocessingMs }
 ];
 
-const INK = { primary: '#0b0b0b', secondary: '#52514e', muted: '#898781' };
+const INK = {
+  primary: 'var(--theme-text-primary)',
+  secondary: 'var(--theme-text-secondary)',
+  muted: 'var(--theme-text-muted)',
+};
 
 export function formatDuration(ms) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return '—';
@@ -56,39 +65,40 @@ function formatShare(part, total) {
   return share > 0 && share < 0.1 ? '<0.1%' : `${share.toFixed(1)}%`;
 }
 
-export function goodputLevel(percent) {
-  return GOODPUT_LEVELS.find(level => percent >= level.min) || GOODPUT_LEVELS[GOODPUT_LEVELS.length - 1];
+export function goodputLevel(percent, t = currentT) {
+  const level = GOODPUT_LEVELS.find(level => percent >= level.min) || GOODPUT_LEVELS[GOODPUT_LEVELS.length - 1];
+  return { ...level, label: t(level.labelKey) };
 }
 
 /** 数值覆盖的时间范围，由后端按任务状态决定（见 utils/trainingGoodput.js 的 resolveJobGoodput）。 */
-export function scopeCaption(data) {
-  if (data.scope === 'whole_job') return 'Whole job';
-  if (data.scope === 'since_job_start') return 'Since job start';
-  return `Last ${data.window?.label || '24h'}`;
+export function scopeCaption(data, t = currentT) {
+  if (data.scope === 'whole_job') return t('monitoring.goodput.scopeWholeJob');
+  if (data.scope === 'since_job_start') return t('monitoring.goodput.scopeSinceStart');
+  return t('monitoring.goodput.scopeLast', { window: data.window?.label || '24h' });
 }
 
-function scopeTooltip(data) {
+function scopeTooltip(data, t) {
   if (data.source === 'amp') {
-    return `Read from Amazon Managed Service for Prometheus: the value HyperPod Observability computed at ${new Date(data.evaluatedAt).toLocaleString()}, when its rolling ${data.window.label} window still covered the whole job.`;
+    return t('monitoring.goodput.tooltipAmp', { time: new Date(data.evaluatedAt).toLocaleString(localeTag()), window: data.window.label });
   }
   if (data.scope === 'whole_job') {
-    return `The rolling ${data.window.label} window computed by HyperPod Observability still covers the whole job; matches the training dashboard in Grafana.`;
+    return t('monitoring.goodput.tooltipWholeJob', { window: data.window.label });
   }
-  return `Rolling ${data.window.label} window computed by HyperPod Observability; matches the training dashboard in Grafana.`;
+  return t('monitoring.goodput.tooltipRolling', { window: data.window.label });
 }
 
 // status === 'unavailable' 时的说明；不显示数字，避免把已知偏差的值当成结果
 export const UNAVAILABLE_MESSAGES = {
-  failed_job: 'Goodput is not shown for failed jobs: HyperPod Observability keeps counting training time after a failed job stops, so its value is overstated.',
-  longer_than_window: data => `Whole-job Goodput is not available: the job ran longer than the ${data.window?.label || '24h'} window HyperPod Observability computes.`,
-  no_history: 'Whole-job Goodput is not available: Amazon Managed Service for Prometheus has no training metrics for this job (older than its retention period, or the add-on was not running then).',
-  history_not_configured: 'Whole-job Goodput is not available: HyperPod Observability is not writing to Amazon Managed Service for Prometheus, so finished jobs cannot be looked up.',
+  failed_job: t => t('monitoring.goodput.unavailableFailedJob'),
+  longer_than_window: (t, data) => t('monitoring.goodput.unavailableLongerThanWindow', { window: data.window?.label || '24h' }),
+  no_history: t => t('monitoring.goodput.unavailableNoHistory'),
+  history_not_configured: t => t('monitoring.goodput.unavailableHistoryNotConfigured'),
 };
 
-export function unavailableMessage(data) {
+export function unavailableMessage(data, t = currentT) {
   const message = UNAVAILABLE_MESSAGES[data.unavailableReason];
-  if (!message) return `Goodput is not available (${data.unavailableReason}).`;
-  return typeof message === 'function' ? message(data) : message;
+  if (!message) return t('monitoring.goodput.unavailableOther', { reason: data.unavailableReason });
+  return message(t, data);
 }
 
 const lineStyle = { fontSize: 12, color: INK.secondary };
@@ -103,18 +113,19 @@ function StatusLine({ icon, children }) {
 }
 
 function SegmentBar({ segments, total }) {
+  const { t } = useTranslation();
   const visible = segments.filter(segment => segment.ms > 0);
   const summary = segments
-    .map(segment => `${segment.label} ${formatDuration(segment.ms)} (${formatShare(segment.ms, total) || '0%'})`)
+    .map(segment => `${t(segment.labelKey)} ${formatDuration(segment.ms)} (${formatShare(segment.ms, total) || '0%'})`)
     .join(', ');
   return (
     <div
       role="img"
-      aria-label={`Where the job time went: ${summary}`}
-      style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', background: '#ffffff' }}
+      aria-label={t('monitoring.goodput.timeBreakdownAria', { summary })}
+      style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden', background: 'var(--theme-border)' }}
     >
       {visible.map(segment => (
-        <Tooltip key={segment.key} title={`${segment.label}: ${formatDuration(segment.ms)} (${formatShare(segment.ms, total)})`}>
+        <Tooltip key={segment.key} title={t('monitoring.goodput.segmentTooltip', { label: t(segment.labelKey), duration: formatDuration(segment.ms), share: formatShare(segment.ms, total) })}>
           <div style={{ flex: `${segment.ms} 0 0`, minWidth: 3, background: segment.color }} />
         </Tooltip>
       ))}
@@ -127,7 +138,7 @@ function DetailsTable({ rows }) {
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginBottom: 8 }}>
       <tbody>
         {rows.map(([name, value]) => (
-          <tr key={name} style={{ borderBottom: '1px solid #f0f0f0' }}>
+          <tr key={name} style={{ borderBottom: '1px solid var(--theme-border)' }}>
             <td style={{ padding: '3px 12px 3px 0', color: INK.secondary }}>{name}</td>
             <td style={{ padding: '3px 0', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: INK.primary }}>{value}</td>
           </tr>
@@ -138,45 +149,46 @@ function DetailsTable({ rows }) {
 }
 
 function GoodputDetails({ data }) {
+  const { t } = useTranslation();
   const { terms, faults, activity } = data;
   const sectionTitle = title => <Text strong style={{ display: 'block', fontSize: 12, margin: '4px 0' }}>{title}</Text>;
   return (
     <div style={{ width: 360, maxHeight: '60vh', overflow: 'auto' }}>
-      {sectionTitle('Goodput terms')}
+      {sectionTitle(t('monitoring.goodput.sectionTerms'))}
       <DetailsTable rows={[
-        ['Training time (T)', formatDuration(terms.trainingMs)],
-        ['Auto-restart downtime (A)', formatDuration(terms.autoRestartDowntimeMs)],
-        ['Manual downtime (M)', formatDuration(terms.manualDowntimeMs)],
-        ['Fault detection (D)', formatDuration(terms.faultDetectionMs)],
-        ['System restart (S)', formatDuration(terms.systemRestartMs)],
-        ['Reprocessing (R)', formatDuration(terms.reprocessingMs)]
+        [t('monitoring.goodput.termTraining'), formatDuration(terms.trainingMs)],
+        [t('monitoring.goodput.termAutoRestart'), formatDuration(terms.autoRestartDowntimeMs)],
+        [t('monitoring.goodput.termManual'), formatDuration(terms.manualDowntimeMs)],
+        [t('monitoring.goodput.termDetection'), formatDuration(terms.faultDetectionMs)],
+        [t('monitoring.goodput.termSystemRestart'), formatDuration(terms.systemRestartMs)],
+        [t('monitoring.goodput.termReprocessing'), formatDuration(terms.reprocessingMs)]
       ]} />
       {faults.byType.length > 0 && (
         <>
-          {sectionTitle('Faults by type')}
+          {sectionTitle(t('monitoring.goodput.sectionFaults'))}
           <DetailsTable rows={faults.byType.map(item => [
             item.faultType,
-            `${formatCount(item.count)}× · recovery ${formatDuration(item.recoveryMs)}`
+            t('monitoring.goodput.faultRow', { n: formatCount(item.count), duration: formatDuration(item.recoveryMs) })
           ])} />
         </>
       )}
-      {sectionTitle('Training activity')}
+      {sectionTitle(t('monitoring.goodput.sectionActivity'))}
       <DetailsTable rows={[
-        ['Batches', `${formatCount(activity.batchCount)} · ${formatDuration(activity.batchTimeMs)}`],
-        ['Checkpoints', `${formatCount(activity.checkpointCount)} · ${formatDuration(activity.checkpointTimeMs)}`],
-        ['Checkpoint sync / async', `${formatDuration(activity.checkpointSyncTimeMs)} / ${formatDuration(activity.checkpointAsyncTimeMs)}`],
-        ['Evaluations', `${formatCount(activity.evaluationPasses)} · ${formatDuration(activity.evaluationTimeMs)}`],
-        ['Lost steps', formatCount(faults.lostStepCount)]
+        [t('monitoring.goodput.activityBatches'), `${formatCount(activity.batchCount)} · ${formatDuration(activity.batchTimeMs)}`],
+        [t('monitoring.goodput.activityCheckpoints'), `${formatCount(activity.checkpointCount)} · ${formatDuration(activity.checkpointTimeMs)}`],
+        [t('monitoring.goodput.activityCheckpointSyncAsync'), `${formatDuration(activity.checkpointSyncTimeMs)} / ${formatDuration(activity.checkpointAsyncTimeMs)}`],
+        [t('monitoring.goodput.activityEvaluations'), `${formatCount(activity.evaluationPasses)} · ${formatDuration(activity.evaluationTimeMs)}`],
+        [t('monitoring.goodput.activityLostSteps'), formatCount(faults.lostStepCount)]
       ]} />
       <div style={{ fontSize: 11, color: INK.secondary, lineHeight: 1.5 }}>
-        <div>Goodput = T / (T + A + M + D + S + R), the same expression as the HyperPod Observability training dashboard.</div>
-        <div>Checkpoint and evaluation time is already excluded from T and is not counted as lost time. Goodput is not GPU utilization.</div>
+        <div>{t('monitoring.goodput.noteFormula')}</div>
+        <div>{t('monitoring.goodput.noteExclusions')}</div>
         {data.source === 'amp' ? (
-          <div>Read from Amazon Managed Service for Prometheus ({data.historySource?.workspaceId}) at {new Date(data.evaluatedAt).toLocaleString()}, 20 minutes after the job ended, when HyperPod Observability's rolling {data.window.label} window still covered the whole job.</div>
+          <div>{t('monitoring.goodput.noteAmp', { workspace: data.historySource?.workspaceId, time: new Date(data.evaluatedAt).toLocaleString(localeTag()), window: data.window.label })}</div>
         ) : (
-          <div>Computed by HyperPod Observability over a rolling {data.window.label} window (recomputed every 5 minutes by default). Values can still change for about 20 minutes after the job ends.</div>
+          <div>{t('monitoring.goodput.noteLive', { window: data.window.label })}</div>
         )}
-        <div style={{ color: INK.muted, marginTop: 4 }}>Fetched {new Date(data.fetchedAt).toLocaleTimeString()}</div>
+        <div style={{ color: INK.muted, marginTop: 4 }}>{t('monitoring.goodput.fetchedAt', { time: new Date(data.fetchedAt).toLocaleTimeString(localeTag()) })}</div>
       </div>
     </div>
   );
@@ -188,6 +200,7 @@ function GoodputDetails({ data }) {
  * 周期刷新挂在全局 refreshManager 上（useAutoRefresh），不自建定时器。
  */
 const TrainingGoodputStrip = ({ jobName, namespace }) => {
+  const { t } = useTranslation();
   const [state, setState] = useState({ loading: true, data: null, error: null });
   const requestSeq = useRef(0);
 
@@ -217,30 +230,30 @@ const TrainingGoodputStrip = ({ jobName, namespace }) => {
   const { loading, data, error } = state;
 
   if (loading && !data) {
-    return <StatusLine icon={<Spin size="small" />}>Loading goodput…</StatusLine>;
+    return <StatusLine icon={<Spin size="small" />}>{t('monitoring.goodput.loading')}</StatusLine>;
   }
   if (error && !data) {
-    return <StatusLine icon={<WarningOutlined style={{ color: '#d03b3b' }} />}>Goodput unavailable: {error}</StatusLine>;
+    return <StatusLine icon={<WarningOutlined style={{ color: 'var(--theme-error-text)' }} />}>{t('monitoring.goodput.loadFailed', { error })}</StatusLine>;
   }
   if (!data) return null;
   if (data.status === 'not_installed') {
     return (
       <StatusLine icon={<InfoCircleOutlined />}>
-        Goodput needs the HyperPod Observability add-on with training metrics enabled.
+        {t('monitoring.goodput.notInstalled')}
       </StatusLine>
     );
   }
   if (data.status === 'no_data') {
     return (
       <StatusLine icon={<InfoCircleOutlined />}>
-        Goodput: waiting for HyperPod Observability to compute this job (every 5 minutes by default).
+        {t('monitoring.goodput.noData')}
       </StatusLine>
     );
   }
   if (data.status === 'unavailable') {
     return (
       <StatusLine icon={<InfoCircleOutlined />}>
-        <span data-testid="training-goodput-unavailable">{unavailableMessage(data)}</span>
+        <span data-testid="training-goodput-unavailable">{unavailableMessage(data, t)}</span>
       </StatusLine>
     );
   }
@@ -249,15 +262,15 @@ const TrainingGoodputStrip = ({ jobName, namespace }) => {
   const total = segments.reduce((sum, segment) => sum + segment.ms, 0);
   const hasGoodput = data.goodputPercent !== null && data.goodputPercent !== undefined;
   // 只有生命周期事件时 D/S/R 未被测量，不给出等级，避免给偏高的值背书
-  const level = hasGoodput && data.trainingEventsReceived ? goodputLevel(data.goodputPercent) : null;
+  const level = hasGoodput && data.trainingEventsReceived ? goodputLevel(data.goodputPercent, t) : null;
   const unavailableReason = data.goodputUnavailableReason === 'missing_terms'
-    ? `Missing metric series: ${data.missingTerms.join(', ')}`
-    : 'No training time has been recorded in this window yet.';
+    ? t('monitoring.goodput.missingSeries', { series: data.missingTerms.join(', ') })
+    : t('monitoring.goodput.noTrainingTime');
 
   return (
     <div
       data-testid="training-goodput-strip"
-      style={{ border: '1px solid #f0f0f0', borderRadius: 6, padding: '8px 12px', marginBottom: 12 }}
+      style={{ border: '1px solid var(--theme-border)', borderRadius: 6, padding: '8px 12px', marginBottom: 12, background: 'var(--theme-bg-surface)' }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
         <Text style={{ fontSize: 12, color: INK.secondary }}>Goodput</Text>
@@ -267,31 +280,31 @@ const TrainingGoodputStrip = ({ jobName, namespace }) => {
           </Text>
         ) : (
           <Tooltip title={unavailableReason}>
-            <Text strong style={{ fontSize: 22, lineHeight: '28px', color: INK.muted }}>N/A</Text>
+            <Text strong style={{ fontSize: 22, lineHeight: '28px', color: INK.muted }}>{t('common.state.notAvailable')}</Text>
           </Tooltip>
         )}
         {level && <Tag color={level.color} icon={level.icon} style={{ margin: 0 }}>{level.label}</Tag>}
-        <Tooltip title={scopeTooltip(data)}>
-          <Text style={{ fontSize: 12, color: INK.muted }}>{scopeCaption(data)}</Text>
+        <Tooltip title={scopeTooltip(data, t)}>
+          <Text style={{ fontSize: 12, color: INK.muted }}>{scopeCaption(data, t)}</Text>
         </Tooltip>
         {data.finalizing && (
-          <Tooltip title="The job ended less than 20 minutes ago. HyperPod Observability may not have received all of its events yet, so the value can still change.">
-            <Tag style={{ margin: 0 }}>Finalizing</Tag>
+          <Tooltip title={t('monitoring.goodput.finalizingTooltip')}>
+            <Tag style={{ margin: 0 }}>{t('monitoring.goodput.finalizing')}</Tag>
           </Tooltip>
         )}
         {!data.trainingEventsReceived && (
-          <Tooltip title="No training-side events (BATCH_*, TRAINING_START) have been received for this job. Fault detection, restart and recompute time cannot be measured, so Goodput may be overstated. Emit HyperPod training events from the training code to measure them.">
-            <Tag style={{ margin: 0 }}>Lifecycle events only</Tag>
+          <Tooltip title={t('monitoring.goodput.lifecycleOnlyTooltip')}>
+            <Tag style={{ margin: 0 }}>{t('monitoring.goodput.lifecycleOnly')}</Tag>
           </Tooltip>
         )}
         {error && (
-          <Tooltip title={`Last refresh failed: ${error}. Showing the previous value.`}>
-            <WarningOutlined style={{ color: '#d03b3b' }} />
+          <Tooltip title={t('monitoring.goodput.refreshFailed', { error })}>
+            <WarningOutlined style={{ color: 'var(--theme-error-text)' }} />
           </Tooltip>
         )}
         <div style={{ flex: 1 }} />
-        <Popover content={<GoodputDetails data={data} />} title={`Goodput details - ${jobName}`} trigger="click" placement="bottomRight">
-          <Button size="small" type="text" icon={<InfoCircleOutlined />} aria-label="Goodput details">Details</Button>
+        <Popover content={<GoodputDetails data={data} />} title={t('monitoring.goodput.detailsTitle', { job: jobName })} trigger="click" placement="bottomRight">
+          <Button size="small" type="text" icon={<InfoCircleOutlined />} aria-label={t('monitoring.goodput.detailsAria')}>{t('common.action.details')}</Button>
         </Popover>
       </div>
 
@@ -301,12 +314,12 @@ const TrainingGoodputStrip = ({ jobName, namespace }) => {
         {segments.map(segment => (
           <span key={segment.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: 2, background: segment.color, display: 'inline-block' }} />
-            <span style={{ color: INK.secondary }}>{segment.label}</span>
+            <span style={{ color: INK.secondary }}>{t(segment.labelKey)}</span>
             <span style={{ color: INK.primary }}>{formatDuration(segment.ms)}</span>
           </span>
         ))}
         <span style={{ color: INK.secondary, marginLeft: 'auto' }}>
-          Faults {formatCount(data.faults.faultCount)} · Auto-recovered {formatCount(data.faults.autoRestartCount)} · Lost steps {formatCount(data.faults.lostStepCount)}
+          {t('monitoring.goodput.summaryLine', { faults: formatCount(data.faults.faultCount), recovered: formatCount(data.faults.autoRestartCount), lostSteps: formatCount(data.faults.lostStepCount) })}
         </span>
       </div>
     </div>

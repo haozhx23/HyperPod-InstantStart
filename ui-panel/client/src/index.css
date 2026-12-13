@@ -13,7 +13,8 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f0f2f5;
+  background-color: var(--theme-bg-layout, #f0f2f5);
+  color: var(--theme-text-primary, rgba(0, 0, 0, 0.88));
   /* 使用zoom缩放，不影响fixed定位的Modal；值来自 CSS 变量 */
   zoom: var(--zoom-factor);
 }
@@ -39,7 +40,7 @@ html, body, #root {
 /* 全局滚动条样式 */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #c1c1c1 #f1f1f1;
+  scrollbar-color: var(--theme-scrollbar-thumb, #c1c1c1) var(--theme-scrollbar-track, #f1f1f1);
 }
 
 /* 全局字体优化 */

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import i18n from '../i18n';
 
 // Client-side search / namespace / status filter + pagination state.
 // Used by StatusMonitorRedux's per-tab tables to share the same UX.
@@ -27,7 +28,7 @@ export default function useResourceFilter(items, opts = {}) {
     getStatus,
     defaultNamespace = 'default',
     defaultPageSize = 20,
-    searchPlaceholder = 'Search by name',
+    searchPlaceholder,
   } = opts;
 
   const [search, setSearch] = useState('');
@@ -89,7 +90,7 @@ export default function useResourceFilter(items, opts = {}) {
       showSizeChanger: false,
       showQuickJumper: true,
       hideOnSinglePage: true,
-      showTotal: (total, range) => `${range[0]}-${range[1]} of ${total}`,
+      showTotal: (total, range) => i18n.t('common.toolbar.range', { start: range[0], end: range[1], total }),
     },
   };
 }

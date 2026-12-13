@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Select, InputNumber, Button, Switch, message, Space, Typography, AutoComplete } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
 const { Option } = Select;
 
 const EksNodeGroupCreationPanel = ({ onCreated }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [clusterInfo, setClusterInfo] = useState(null);
@@ -40,10 +42,10 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
         });
         setEksSecurityGroup(result.data.securityGroupId);
       } else {
-        message.error(`Failed to fetch cluster info: ${result.error}`);
+        message.error(t('nodeGroups.eksCreate.clusterInfoFailed', { error: result.error }));
       }
     } catch (error) {
-      message.error(`Error fetching cluster info: ${error.message}`);
+      message.error(t('nodeGroups.eksCreate.clusterInfoError', { error: error.message }));
     }
   };
 
@@ -80,23 +82,23 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success('EKS node group creation started successfully!');
+        message.success(t('nodeGroups.eksCreate.started'));
         form.resetFields();
         if (onCreated) {
           onCreated();
         }
       } else {
-        message.error(`Failed to create node group: ${result.error}`);
+        message.error(t('nodeGroups.eksCreate.failed', { error: result.error }));
       }
     } catch (error) {
-      message.error(`Error creating node group: ${error.message}`);
+      message.error(t('nodeGroups.eksCreate.error', { error: error.message }));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Card title="Create EKS Node Group" size="small">
+    <Card title={t('nodeGroups.eksCreate.title')} size="small">
       <Form
         form={form}
         layout="vertical"
@@ -112,33 +114,33 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
         {/* 只读集群信息 */}
         <Space direction="vertical" style={{ width: '100%', marginBottom: 16 }}>
           <Text type="secondary">
-            <strong>EKS Cluster:</strong> {clusterInfo?.eksClusterName || 'Loading...'}
+            <strong>{t('nodeGroups.eksCreate.eksCluster')}</strong> {clusterInfo?.eksClusterName || t('common.state.loading')}
           </Text>
           <Text type="secondary">
-            <strong>Region:</strong> {clusterInfo?.region || 'Loading...'}
+            <strong>{t('nodeGroups.eksCreate.region')}</strong> {clusterInfo?.region || t('common.state.loading')}
           </Text>
           <Text type="secondary">
-            <strong>VPC:</strong> {clusterInfo?.vpcId || 'Loading...'}
+            <strong>{t('nodeGroups.eksCreate.vpc')}</strong> {clusterInfo?.vpcId || t('common.state.loading')}
           </Text>
           <Text type="secondary">
-            <strong>Security Group:</strong> {eksSecurityGroup || 'Loading...'}
+            <strong>{t('nodeGroups.eksCreate.securityGroup')}</strong> {eksSecurityGroup || t('common.state.loading')}
           </Text>
         </Space>
 
         <Form.Item
           name="nodeGroupName"
-          label="Node Group Name"
-          rules={[{ required: true, message: 'Please input node group name!' }]}
+          label={t('nodeGroups.columns.nodeGroupName')}
+          rules={[{ required: true, message: t('nodeGroups.eksCreate.nodeGroupNameRequired') }]}
         >
           <Input placeholder="gpu-nodegroup-1" />
         </Form.Item>
 
         <Form.Item
           name="availabilityZone"
-          label="Availability Zone"
-          rules={[{ required: true, message: 'Please select availability zone!' }]}
+          label={t('nodeGroups.form.availabilityZone')}
+          rules={[{ required: true, message: t('nodeGroups.eksCreate.azRequired') }]}
         >
-          <Select placeholder="Select availability zone" loading={azLoading}>
+          <Select placeholder={t('nodeGroups.form.azPlaceholder')} loading={azLoading}>
             {availabilityZones.map(az => (
               <Option key={az.ZoneName} value={az.ZoneName}>
                 {az.ZoneName} ({az.ZoneId})
@@ -149,11 +151,11 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
 
         <Form.Item
           name="instanceType"
-          label="Instance Type"
-          rules={[{ required: true, message: 'Please select or input instance type!' }]}
+          label={t('common.field.instanceType')}
+          rules={[{ required: true, message: t('nodeGroups.eksCreate.instanceTypeRequired') }]}
         >
           <AutoComplete
-            placeholder="Select or type GPU instance type"
+            placeholder={t('nodeGroups.eksCreate.instanceTypePlaceholder')}
             options={instanceTypeOptions.map(type => ({ value: type, label: type }))}
             filterOption={(inputValue, option) =>
               option.value.toLowerCase().indexOf(inputValue.toLowerCase()) !== -1
@@ -164,45 +166,45 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
         <Space style={{ width: '100%' }}>
           <Form.Item
             name="minSize"
-            label="Min Size"
-            rules={[{ required: true, message: 'Required!' }]}
+            label={t('nodeGroups.eksCreate.minSize')}
+            rules={[{ required: true, message: t('nodeGroups.eksCreate.required') }]}
           >
             <InputNumber min={0} max={100} style={{ width: 80 }} />
           </Form.Item>
 
           <Form.Item
             name="maxSize"
-            label="Max Size"
-            rules={[{ required: true, message: 'Required!' }]}
+            label={t('nodeGroups.eksCreate.maxSize')}
+            rules={[{ required: true, message: t('nodeGroups.eksCreate.required') }]}
           >
             <InputNumber min={1} max={100} style={{ width: 80 }} />
           </Form.Item>
 
           <Form.Item
             name="desiredCapacity"
-            label="Desired"
-            rules={[{ required: true, message: 'Required!' }]}
+            label={t('nodeGroups.eksCreate.desired')}
+            rules={[{ required: true, message: t('nodeGroups.eksCreate.required') }]}
           >
             <InputNumber min={0} max={100} style={{ width: 80 }} />
           </Form.Item>
 
           <Form.Item
             name="volumeSize"
-            label="Volume Size (GB)"
-            rules={[{ required: true, message: 'Required!' }]}
+            label={t('nodeGroups.eksCreate.volumeSize')}
+            rules={[{ required: true, message: t('nodeGroups.eksCreate.required') }]}
           >
             <InputNumber min={20} max={1000} style={{ width: 120 }} />
           </Form.Item>
         </Space>
 
-        <Form.Item name="useSpotInstances" label="Use Spot Instances" valuePropName="checked">
+        <Form.Item name="useSpotInstances" label={t('nodeGroups.eksCreate.useSpot')} valuePropName="checked">
           <Switch />
         </Form.Item>
 
         <Form.Item
           name="capacityReservationId"
-          label="Capacity Reservation ID (Optional)"
-          extra="For Capacity Block instances. If provided, Spot option will be ignored."
+          label={t('nodeGroups.eksCreate.capacityReservationId')}
+          extra={t('nodeGroups.eksCreate.capacityReservationHelp')}
         >
           <Input placeholder="cr-0123456789abcdef0" />
         </Form.Item>
@@ -215,7 +217,7 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
             icon={<PlusOutlined />}
             block
           >
-            Create Node Group
+            {t('nodeGroups.eksCreate.submit')}
           </Button>
         </Form.Item>
       </Form>

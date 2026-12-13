@@ -22,6 +22,8 @@ import React, { useEffect, useCallback, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Button, Tooltip, Switch, Input, Popover, Typography } from 'antd';
 import { ReloadOutlined, SettingOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { localeTag } from '../i18n';
 import { globalRefresh, autoRefresh, setAutoRefreshEnabled, setAutoRefreshInterval } from '../store/slices/globalRefreshSlice';
 import { selectIsGlobalRefreshing, selectLastGlobalRefreshTime } from '../store/selectors';
 import operationRefreshManager from '../hooks/useOperationRefresh';
@@ -33,6 +35,7 @@ const SUBSCRIBER_ID = 'global-refresh-button';
 
 const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefresh = true }) => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
 
   const isRefreshing = useSelector(selectIsGlobalRefreshing);
   const lastRefreshTime = useSelector(selectLastGlobalRefreshTime);
@@ -98,7 +101,7 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
   };
 
   const formatTime = (timestamp) => (
-    timestamp ? new Date(timestamp).toLocaleTimeString() : 'Never'
+    timestamp ? new Date(timestamp).toLocaleTimeString(localeTag()) : t('shell.refresh.never')
   );
 
   const settingsContent = (
@@ -106,13 +109,13 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <Switch checked={enabled} onChange={handleToggle} size="small" />
         <Text style={{ marginLeft: 8 }}>
-          Auto refresh ({formatInterval(intervalMs)})
+          {t('shell.refresh.autoToggle', { interval: formatInterval(intervalMs) })}
         </Text>
       </div>
 
       {enabled && (
         <div style={{ marginTop: 10 }}>
-          <Text type="secondary">Interval (seconds):</Text>
+          <Text type="secondary">{t('shell.refresh.interval')}</Text>
           <Input
             size="small"
             type="number"
@@ -128,7 +131,7 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
 
       <div style={{ marginTop: 10 }}>
         <Text type="secondary" style={{ fontSize: 11 }}>
-          本次会话内有效。默认值来自 config/refresh-config.json。
+          {t('shell.refresh.sessionNote')}
         </Text>
       </div>
     </div>
@@ -136,13 +139,13 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
 
   const tooltipTitle = (
     <div>
-      <div>Refresh all panels</div>
+      <div>{t('shell.refresh.tooltip')}</div>
       <div style={{ fontSize: 11, opacity: 0.8 }}>
-        Last refresh: {formatTime(lastRefreshTime)}
+        {t('shell.refresh.lastRefresh', { time: formatTime(lastRefreshTime) })}
       </div>
       {enabled && (
         <div style={{ fontSize: 11, opacity: 0.8 }}>
-          Auto: every {formatInterval(intervalMs)}
+          {t('shell.refresh.autoEvery', { interval: formatInterval(intervalMs) })}
         </div>
       )}
     </div>
@@ -165,12 +168,12 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
             color: isRefreshing ? undefined : '#ffffff'
           }}
         >
-          Refresh
+          {t('shell.refresh.button')}
         </Button>
       </Tooltip>
 
       {showAutoRefresh && (
-        <Popover content={settingsContent} title="Auto Refresh" trigger="click" placement="bottomRight">
+        <Popover content={settingsContent} title={t('shell.refresh.settingsTitle')} trigger="click" placement="bottomRight">
           <Button
             icon={<SettingOutlined />}
             size={size}

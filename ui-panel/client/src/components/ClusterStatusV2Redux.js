@@ -28,7 +28,9 @@ import {
   WarningOutlined,
   PartitionOutlined,
   RollbackOutlined,
+  QuestionCircleOutlined,
 } from '@ant-design/icons';
+import { Trans, useTranslation } from 'react-i18next';
 
 
 // Redux imports
@@ -36,6 +38,7 @@ import { refreshClusterData } from '../store/slices/clusterStatusSlice';
 import {
   selectClusterNodes,
   selectPendingGPUs,
+  selectNeuronPending,
   selectClusterStatusLoading,
   selectClusterStatusError,
   selectCalculatedClusterStats
@@ -43,15 +46,22 @@ import {
 
 // 新的事件总线
 import resourceEventBus from '../utils/resourceEventBus';
+import { acceleratorUnitKey } from '../utils/accelerator';
 
 const { Text } = Typography;
 
+// 汇总行的固定顺序，避免节点增减时行序跳动
+const UNIT_ORDER = ['gpu', 'neuroncore', 'neurondevice'];
+
+
 const ClusterStatusV2Redux = () => {
   const dispatch = useDispatch();
+  const { t } = useTranslation();
 
   // Redux 状态
   const clusterNodes = useSelector(selectClusterNodes);
   const pendingGPUs = useSelector(selectPendingGPUs);
+  const neuronPending = useSelector(selectNeuronPending);
   const loading = useSelector(selectClusterStatusLoading);
   const error = useSelector(selectClusterStatusError);
   const clusterStats = useSelector(selectCalculatedClusterStats);
@@ -101,12 +111,12 @@ const ClusterStatusV2Redux = () => {
   const handleRefresh = useCallback(async () => {
     try {
       await dispatch(refreshClusterData()).unwrap();
-      message.success('Cluster status refreshed successfully');
+      message.success(t('clusterStatus.refresh.success'));
     } catch (error) {
       console.error('Error refreshing cluster status:', error);
-      message.error('Failed to refresh cluster status: ' + (error.message || error));
+      message.error(t('clusterStatus.refresh.failed', { error: error.message || error }));
     }
-  }, [dispatch]);
+  }, [dispatch, t]);
 
   // HAMi 节点操作
   const handlePartitionClick = (node) => {
@@ -136,15 +146,15 @@ const ClusterStatusV2Redux = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`Node ${selectedNode.nodeName} reboot initiated`);
+        message.success(t('clusterStatus.nodeOps.rebootStarted', { name: selectedNode.nodeName }));
         setNodeActionModalVisible(false);
         setSelectedNode(null);
       } else {
-        message.error(result.message || 'Failed to reboot node');
+        message.error(result.message || t('clusterStatus.nodeOps.rebootFailed'));
       }
     } catch (error) {
       console.error('Node reboot error:', error);
-      message.error('Failed to reboot node');
+      message.error(t('clusterStatus.nodeOps.rebootFailed'));
     } finally {
       setNodeActionLoading(false);
     }
@@ -166,15 +176,15 @@ const ClusterStatusV2Redux = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`Node ${selectedNode.nodeName} replacement initiated`);
+        message.success(t('clusterStatus.nodeOps.replaceStarted', { name: selectedNode.nodeName }));
         setNodeActionModalVisible(false);
         setSelectedNode(null);
       } else {
-        message.error(result.message || 'Failed to replace node');
+        message.error(result.message || t('clusterStatus.nodeOps.replaceFailed'));
       }
     } catch (error) {
       console.error('Node replace error:', error);
-      message.error('Failed to replace node');
+      message.error(t('clusterStatus.nodeOps.replaceFailed'));
     } finally {
       setNodeActionLoading(false);
     }
@@ -196,15 +206,15 @@ const ClusterStatusV2Redux = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`Node ${selectedNode.nodeName} deletion initiated`);
+        message.success(t('clusterStatus.nodeOps.deleteStarted', { name: selectedNode.nodeName }));
         setNodeActionModalVisible(false);
         setSelectedNode(null);
       } else {
-        message.error(result.message || 'Failed to delete node');
+        message.error(result.message || t('clusterStatus.nodeOps.deleteFailed'));
       }
     } catch (error) {
       console.error('Node delete error:', error);
-      message.error('Failed to delete node');
+      message.error(t('clusterStatus.nodeOps.deleteFailed'));
     } finally {
       setNodeActionLoading(false);
     }
@@ -224,15 +234,15 @@ const ClusterStatusV2Redux = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`Node ${selectedNode.nodeName} enabled for HAMi`);
+        message.success(t('clusterStatus.hami.enabled', { name: selectedNode.nodeName }));
         setPartitionModalVisible(false);
         setSelectedNode(null);
       } else {
-        message.error(result.message || 'Failed to enable node');
+        message.error(result.message || t('clusterStatus.hami.enableFailed'));
       }
     } catch (error) {
       console.error('HAMi node enable error:', error);
-      message.error('Failed to enable node');
+      message.error(t('clusterStatus.hami.enableFailed'));
     } finally {
       setApplyLoading(false);
     }
@@ -254,15 +264,15 @@ const ClusterStatusV2Redux = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success(`Node ${selectedNode.nodeName} disabled for HAMi`);
+        message.success(t('clusterStatus.hami.disabled', { name: selectedNode.nodeName }));
         setPartitionModalVisible(false);
         setSelectedNode(null);
       } else {
-        message.error(result.message || 'Failed to disable node');
+        message.error(result.message || t('clusterStatus.hami.disableFailed'));
       }
     } catch (error) {
       console.error('HAMi node disable error:', error);
-      message.error('Failed to disable node');
+      message.error(t('clusterStatus.hami.disableFailed'));
     } finally {
       setResetLoading(false);
     }
@@ -320,10 +330,59 @@ const ClusterStatusV2Redux = () => {
 
   const isFiltered = filterNodeType !== '__all__' || filterCapacityType !== '__all__' || filterGpuAvail !== '__all__';
 
+  // 汇总卡片按 (unit, lnc) 分组：GPU 卡数和 NeuronCore 数不能相加。
+  // 没有加速器节点、或只有 GPU 待调度时保留 GPU 一组，和原来的显示一致
+  const acceleratorGroups = useMemo(() => {
+    const groups = [];
+    for (const node of clusterNodes) {
+      if (!node.acceleratorUnit) continue;
+      let group = groups.find(g => g.unit === node.acceleratorUnit && g.lnc === node.lnc);
+      if (!group) {
+        group = { unit: node.acceleratorUnit, lnc: node.lnc, total: 0, allocatable: 0, used: 0, available: 0, pending: 0 };
+        groups.push(group);
+      }
+      group.total += node.totalGPU || 0;
+      group.allocatable += node.allocatableGPU || 0;
+      group.used += node.usedGPU || 0;
+      group.available += node.availableGPU || 0;
+    }
+    const gpuGroup = groups.find(g => g.unit === 'gpu');
+    if (gpuGroup) {
+      gpuGroup.pending = pendingGPUs;
+    } else if (pendingGPUs > 0 || groups.length === 0) {
+      groups.unshift({ unit: 'gpu', lnc: null, total: 0, allocatable: 0, used: 0, available: 0, pending: pendingGPUs });
+    }
+    for (const entry of neuronPending) {
+      const group = groups.find(g => g.unit === entry.unit && g.lnc === entry.lnc);
+      if (group) group.pending = entry.pending;
+    }
+    return groups.sort((a, b) => UNIT_ORDER.indexOf(a.unit) - UNIT_ORDER.indexOf(b.unit));
+  }, [clusterNodes, pendingGPUs, neuronPending]);
+
+  // 单位名；Neuron 节点附带 LNC 和计数说明
+  const renderAcceleratorUnit = (unit, lnc) => {
+    const label = t(acceleratorUnitKey(unit));
+    if (unit === 'neuroncore') {
+      return (
+        <Tooltip title={t('clusterStatus.accelerator.lncTooltip', { lnc })}>
+          <span style={{ whiteSpace: 'nowrap' }}>{`${label} (LNC=${lnc})`}</span>
+        </Tooltip>
+      );
+    }
+    if (unit === 'neurondevice') {
+      return (
+        <Tooltip title={t('clusterStatus.accelerator.deviceTooltip')}>
+          <span style={{ whiteSpace: 'nowrap' }}>{label}</span>
+        </Tooltip>
+      );
+    }
+    return <span style={{ whiteSpace: 'nowrap' }}>{label}</span>;
+  };
+
   // 表格列定义 - 与原版相同
   const columns = [
     {
-      title: 'Node Name',
+      title: t('clusterStatus.column.nodeName'),
       dataIndex: 'nodeName',
       key: 'nodeName',
       width: '22%',
@@ -333,8 +392,8 @@ const ClusterStatusV2Redux = () => {
             <ClusterOutlined />
             <span style={{ fontFamily: 'monospace' }}>{text}</span>
             {!record.nodeReady && (
-              <Tooltip title="Node not ready">
-                <WarningOutlined style={{ color: '#faad14' }} />
+              <Tooltip title={t('clusterStatus.state.notReadyTooltip')}>
+                <WarningOutlined style={{ color: 'var(--theme-warning-text)' }} />
               </Tooltip>
             )}
           </Space>
@@ -342,7 +401,7 @@ const ClusterStatusV2Redux = () => {
       ),
     },
     {
-      title: 'Instance Type',
+      title: t('common.field.instanceType'),
       dataIndex: 'instanceType',
       key: 'instanceType',
       width: '13%',
@@ -353,7 +412,7 @@ const ClusterStatusV2Redux = () => {
       ),
     },
     {
-      title: 'Capacity Type',
+      title: t('clusterStatus.column.capacityType'),
       key: 'capacityType',
       width: '12%',
       render: (_, record) => {
@@ -365,11 +424,11 @@ const ClusterStatusV2Redux = () => {
         // HyperPod Karpenter节点 (优先判断)
         if (labels['sagemaker.amazonaws.com/compute-type'] === 'hyperpod' && isKarpenter) {
           const capacityType = record.capacityType; // 从后端获取的 capacity type
-          const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : 'On-Demand';
+          const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : t('clusterStatus.capacity.onDemand');
           return (
             <div>
               <Tag color="#fa8c16">HyperPod Karpenter</Tag>
-              <div style={{ fontSize: '11px', color: '#666', marginTop: 2 }}>
+              <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
                 {typeLabel}
               </div>
             </div>
@@ -379,12 +438,12 @@ const ClusterStatusV2Redux = () => {
         // HyperPod节点
         if (labels['sagemaker.amazonaws.com/compute-type'] === 'hyperpod') {
           const capacityType = record.capacityType; // 从后端获取的 capacity type
-          const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : 'On-Demand';
+          const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : t('clusterStatus.capacity.onDemand');
           return (
             <div>
               <Tag color="#722ed1">HyperPod</Tag>
               {capacityType && (
-                <div style={{ fontSize: '11px', color: '#666', marginTop: 2 }}>
+                <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
                   {typeLabel}
                 </div>
               )}
@@ -399,19 +458,19 @@ const ClusterStatusV2Redux = () => {
           return (
             <div>
               <Tag color="#1890ff">EKS NodeGroup</Tag>
-              <div style={{ fontSize: '11px', color: '#666', marginTop: 2 }}>
-                {capacityType === 'SPOT' ? 'Spot' : 'On-Demand'}
+              <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
+                {capacityType === 'SPOT' ? 'Spot' : t('clusterStatus.capacity.onDemand')}
               </div>
             </div>
           );
         }
 
         // 未知类型
-        return <Tag color="#8c8c8c">Unknown</Tag>;
+        return <Tag color="#8c8c8c">{t('common.state.unknown')}</Tag>;
       },
     },
     {
-      title: 'Group/Pool',
+      title: t('clusterStatus.column.groupPool'),
       key: 'groupPool',
       width: '13%',
       render: (_, record) => {
@@ -420,25 +479,25 @@ const ClusterStatusV2Redux = () => {
         // HyperPod节点
         if (labels['sagemaker.amazonaws.com/compute-type'] === 'hyperpod') {
           const instanceGroup = labels['sagemaker.amazonaws.com/instance-group-name'] || 'unknown';
-          return <span style={{ fontSize: '12px' }}>Group: {instanceGroup}</span>;
+          return <span style={{ fontSize: '12px' }}>{t('clusterStatus.group', { name: instanceGroup })}</span>;
         }
 
 
         // EKS NodeGroup节点
         if (labels['eks.amazonaws.com/nodegroup']) {
           const nodegroup = labels['eks.amazonaws.com/nodegroup'];
-          return <span style={{ fontSize: '12px' }}>Group: {nodegroup}</span>;
+          return <span style={{ fontSize: '12px' }}>{t('clusterStatus.group', { name: nodegroup })}</span>;
         }
 
-        return <span style={{ color: '#8c8c8c' }}>-</span>;
+        return <span style={{ color: 'var(--theme-text-muted)' }}>-</span>;
       },
     },
     {
-      title: 'GPU Usage',
+      title: t('clusterStatus.column.gpuUsage'),
       key: 'gpuUsage',
       width: '20%',
       render: (_, record) => {
-        const { totalGPU = 0, usedGPU = 0, availableGPU = 0, allocatableGPU = 0, pendingGPU = 0 } = record;
+        const { acceleratorUnit, lnc, totalGPU = 0, usedGPU = 0, availableGPU = 0, allocatableGPU = 0, pendingGPU = 0 } = record;
         const percentage = totalGPU > 0 ? (usedGPU / totalGPU) * 100 : 0;
 
         return (
@@ -449,20 +508,21 @@ const ClusterStatusV2Redux = () => {
               status={percentage > 80 ? 'exception' : percentage > 60 ? 'active' : 'success'}
               format={() => `${usedGPU}/${totalGPU}`}
             />
-            <div style={{ fontSize: '12px', color: '#666', marginTop: 4 }}>
-              <Space size="small">
-                <span>Available: {availableGPU}</span>
+            <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)', marginTop: 4 }}>
+              <Space size={[8, 0]} wrap>
+                {acceleratorUnit && renderAcceleratorUnit(acceleratorUnit, lnc)}
+                <span>{t('clusterStatus.gpu.available', { n: availableGPU })}</span>
                 {allocatableGPU !== totalGPU && (
-                  <Tooltip title={`Total capacity: ${totalGPU}, Allocatable: ${allocatableGPU}`}>
-                    <span style={{ color: '#1890ff' }}>
-                      (Alloc: {allocatableGPU})
+                  <Tooltip title={t('clusterStatus.gpu.capacityTooltip', { total: totalGPU, alloc: allocatableGPU })}>
+                    <span style={{ color: 'var(--theme-info-text)' }}>
+                      {t('clusterStatus.gpu.alloc', { n: allocatableGPU })}
                     </span>
                   </Tooltip>
                 )}
                 {pendingGPU > 0 && (
-                  <Tooltip title={`GPU requests from Pending pods (not counted in usage)`}>
-                    <span style={{ color: '#faad14' }}>
-                      Pending: {pendingGPU}
+                  <Tooltip title={t('clusterStatus.gpu.pendingTooltip')}>
+                    <span style={{ color: 'var(--theme-warning-text)' }}>
+                      {t('clusterStatus.gpu.pending', { n: pendingGPU })}
                     </span>
                   </Tooltip>
                 )}
@@ -473,7 +533,7 @@ const ClusterStatusV2Redux = () => {
       },
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       key: 'status',
       width: '10%',
       render: (_, record) => {
@@ -483,7 +543,7 @@ const ClusterStatusV2Redux = () => {
           return (
             <Tooltip title={error}>
               <Tag color="red" icon={<ExclamationCircleOutlined />}>
-                Error
+                {t('clusterStatus.state.error')}
               </Tag>
             </Tooltip>
           );
@@ -492,7 +552,7 @@ const ClusterStatusV2Redux = () => {
         if (!nodeReady) {
           return (
             <Tag color="orange" icon={<WarningOutlined />}>
-              Not Ready
+              {t('clusterStatus.state.notReady')}
             </Tag>
           );
         }
@@ -500,14 +560,14 @@ const ClusterStatusV2Redux = () => {
         if (availableGPU === 0 && totalGPU > 0) {
           return (
             <Tag color="orange" icon={<ExclamationCircleOutlined />}>
-              Full
+              {t('clusterStatus.state.full')}
             </Tag>
           );
         }
 
         return (
           <Tag color="green" icon={<CheckCircleOutlined />}>
-            Available
+            {t('clusterStatus.state.available')}
           </Tag>
         );
       },
@@ -519,16 +579,15 @@ const ClusterStatusV2Redux = () => {
       width: '6%',
       render: (_, record) => {
         const labels = record.labels || {};
-        const totalGPU = record.totalGPU || 0;
         
-        // 只对 GPU 节点显示（排除 CPU 节点和 Karpenter 控制节点）
-        const isGPUNode = totalGPU > 0 && 
+        // 只对 GPU 节点显示（排除 CPU 节点、Neuron 节点和 Karpenter 控制节点）
+        const isGPUNode = record.acceleratorUnit === 'gpu' && 
                           !record.nodeName.includes('karpenter-controller');
         
-        if (!isGPUNode) return <span style={{ color: '#d9d9d9' }}>-</span>;
+        if (!isGPUNode) return <span style={{ color: 'var(--theme-text-muted)' }}>-</span>;
         
         return (
-          <Tooltip title="Configure GPU Partition">
+          <Tooltip title={t('clusterStatus.hami.configureTooltip')}>
             <Button 
               type="text"
               size="small" 
@@ -540,7 +599,7 @@ const ClusterStatusV2Redux = () => {
       },
     },
     {
-      title: 'Action',
+      title: t('clusterStatus.column.action'),
       key: 'action',
       align: 'center',
       width: '10%',
@@ -552,7 +611,7 @@ const ClusterStatusV2Redux = () => {
 
         if (isHyperPod) {
           actions.push(
-            <Tooltip key="ops" title="Node Operations">
+            <Tooltip key="ops" title={t('clusterStatus.nodeOps.title')}>
               <Button
                 type="text"
                 size="small"
@@ -563,19 +622,19 @@ const ClusterStatusV2Redux = () => {
           );
         }
 
-        if (actions.length === 0) return <span style={{ color: '#d9d9d9' }}>-</span>;
+        if (actions.length === 0) return <span style={{ color: 'var(--theme-text-muted)' }}>-</span>;
         return <Space size={0}>{actions}</Space>;
       },
     },
   ];
 
   return (
-    <Spin spinning={loading} tip="Refreshing cluster status...">
+    <Spin spinning={loading} tip={t('clusterStatus.refresh.loading')}>
       <div>
         {/* 简单错误提示 - 可选显示 */}
         {error && (
           <Alert
-            message="Unable to fetch cluster status"
+            message={t('clusterStatus.refresh.fetchError')}
             type="warning"
             showIcon
             style={{ marginBottom: 16 }}
@@ -583,80 +642,102 @@ const ClusterStatusV2Redux = () => {
           />
         )}
 
-        {/* 总体统计 */}
-        <Row gutter={16} style={{ marginBottom: 16 }}>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Nodes"
-                value={clusterStats.readyNodes}
-                suffix={`/ ${clusterStats.totalNodes}`}
-                prefix={<ClusterOutlined />}
-                valueStyle={{
-                  color: clusterStats.readyNodes === clusterStats.totalNodes ? '#52c41a' : '#faad14'
-                }}
-              />
-              {clusterStats.errorNodes > 0 && (
-                <div style={{ fontSize: '12px', color: '#cf1322', marginTop: 4 }}>
-                  {clusterStats.errorNodes} error(s)
-                </div>
-              )}
-            </Card>
-          </Col>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Total GPUs"
-                value={clusterStats.totalGPUs}
-                valueStyle={{ color: '#1890ff' }}
-              />
-              {clusterStats.allocatableGPUs !== clusterStats.totalGPUs && (
-                <div style={{ fontSize: '12px', color: '#666', marginTop: 4 }}>
-                  Allocatable: {clusterStats.allocatableGPUs}
-                </div>
-              )}
-            </Card>
-          </Col>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Requested GPUs"
-                value={clusterStats.usedGPUs + clusterStats.pendingGPUs}
-                valueStyle={{
-                  color: (clusterStats.usedGPUs + clusterStats.pendingGPUs) > clusterStats.totalGPUs
-                    ? '#cf1322' : '#666'
-                }}
-              />
-            </Card>
-          </Col>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Used GPUs"
-                value={clusterStats.usedGPUs}
-                valueStyle={{ color: '#cf1322' }}
-              />
-            </Card>
-          </Col>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Available GPUs"
-                value={clusterStats.availableGPUs}
-                valueStyle={{ color: '#52c41a' }}
-              />
-            </Card>
-          </Col>
-          <Col span={4}>
-            <Card size="small">
-              <Statistic
-                title="Pending GPUs"
-                value={clusterStats.pendingGPUs}
-                valueStyle={{ color: '#faad14' }}
-              />
-            </Card>
-          </Col>
-        </Row>
+        {/* 总体统计：每种加速器单位一行，节点卡片只在第一行 */}
+        {acceleratorGroups.map((group, index) => {
+          const unit = t(acceleratorUnitKey(group.unit));
+          const requested = group.used + group.pending;
+          return (
+            <Row key={`${group.unit}:${group.lnc}`} gutter={16} style={{ marginBottom: 16 }}>
+              <Col span={4}>
+                {index === 0 && (
+                  <Card size="small" style={{ height: '100%' }}>
+                    <Statistic
+                      title={t('common.field.nodes')}
+                      value={clusterStats.readyNodes}
+                      suffix={`/ ${clusterStats.totalNodes}`}
+                      prefix={<ClusterOutlined />}
+                      valueStyle={{
+                        color: clusterStats.readyNodes === clusterStats.totalNodes ? '#52c41a' : '#faad14'
+                      }}
+                    />
+                    {clusterStats.errorNodes > 0 && (
+                      <div style={{ fontSize: '12px', color: 'var(--theme-error-text)', marginTop: 4 }}>
+                        {t('clusterStatus.stats.errors', { n: clusterStats.errorNodes })}
+                      </div>
+                    )}
+                  </Card>
+                )}
+              </Col>
+              <Col span={4}>
+                <Card size="small" style={{ height: '100%' }}>
+                  <Statistic
+                    title={
+                      <span>
+                        {t('clusterStatus.stats.totalGpus', { unit })}
+                        {group.unit === 'neuroncore' && (
+                          <Tooltip title={t('clusterStatus.accelerator.lncTooltip', { lnc: group.lnc })}>
+                            <QuestionCircleOutlined style={{ marginLeft: 4 }} />
+                          </Tooltip>
+                        )}
+                        {group.unit === 'neurondevice' && (
+                          <Tooltip title={t('clusterStatus.accelerator.deviceTooltip')}>
+                            <QuestionCircleOutlined style={{ marginLeft: 4 }} />
+                          </Tooltip>
+                        )}
+                      </span>
+                    }
+                    value={group.total}
+                    valueStyle={{ color: 'var(--theme-info-text)' }}
+                  />
+                  {group.allocatable !== group.total && (
+                    <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)', marginTop: 4 }}>
+                      {t('clusterStatus.stats.allocatable', { n: group.allocatable })}
+                    </div>
+                  )}
+                </Card>
+              </Col>
+              <Col span={4}>
+                <Card size="small" style={{ height: '100%' }}>
+                  <Statistic
+                    title={t('clusterStatus.stats.requestedGpus', { unit })}
+                    value={requested}
+                    valueStyle={{
+                      color: requested > group.total
+                        ? 'var(--theme-error-text)' : 'var(--theme-text-secondary)'
+                    }}
+                  />
+                </Card>
+              </Col>
+              <Col span={4}>
+                <Card size="small" style={{ height: '100%' }}>
+                  <Statistic
+                    title={t('clusterStatus.stats.usedGpus', { unit })}
+                    value={group.used}
+                    valueStyle={{ color: 'var(--theme-error-text)' }}
+                  />
+                </Card>
+              </Col>
+              <Col span={4}>
+                <Card size="small" style={{ height: '100%' }}>
+                  <Statistic
+                    title={t('clusterStatus.stats.availableGpus', { unit })}
+                    value={group.available}
+                    valueStyle={{ color: 'var(--theme-success-text)' }}
+                  />
+                </Card>
+              </Col>
+              <Col span={4}>
+                <Card size="small" style={{ height: '100%' }}>
+                  <Statistic
+                    title={t('clusterStatus.stats.pendingGpus', { unit })}
+                    value={group.pending}
+                    valueStyle={{ color: 'var(--theme-warning-text)' }}
+                  />
+                </Card>
+              </Col>
+            </Row>
+          );
+        })}
 
         {/* 过滤器 + 刷新按钮 */}
         <div style={{
@@ -674,11 +755,11 @@ const ClusterStatusV2Redux = () => {
               onChange={setFilterNodeType}
               style={{ minWidth: 180 }}
               options={[
-                { value: '__all__', label: 'All node types' },
+                { value: '__all__', label: t('clusterStatus.filter.allNodeTypes') },
                 { value: 'hyperpod', label: 'HyperPod' },
                 { value: 'hyperpod-karpenter', label: 'HyperPod Karpenter' },
                 { value: 'eks-nodegroup', label: 'EKS NodeGroup' },
-                { value: 'unknown', label: 'Unknown' },
+                { value: 'unknown', label: t('common.state.unknown') },
               ]}
             />
             <Select
@@ -687,8 +768,8 @@ const ClusterStatusV2Redux = () => {
               onChange={setFilterCapacityType}
               style={{ minWidth: 160 }}
               options={[
-                { value: '__all__', label: 'All capacity types' },
-                { value: 'on-demand', label: 'On-Demand' },
+                { value: '__all__', label: t('clusterStatus.filter.allCapacityTypes') },
+                { value: 'on-demand', label: t('clusterStatus.capacity.onDemand') },
                 { value: 'spot', label: 'Spot' },
                 { value: 'ftp', label: 'FTP (training-plan)' },
               ]}
@@ -699,20 +780,20 @@ const ClusterStatusV2Redux = () => {
               onChange={setFilterGpuAvail}
               style={{ minWidth: 180 }}
               options={[
-                { value: '__all__', label: 'All GPU availability' },
-                { value: 'has-available', label: 'Has available GPU' },
-                { value: 'no-available', label: 'No available GPU' },
-                { value: 'cpu-only', label: 'CPU-only nodes' },
+                { value: '__all__', label: t('clusterStatus.filter.allGpuAvailability') },
+                { value: 'has-available', label: t('clusterStatus.filter.hasAvailableGpu') },
+                { value: 'no-available', label: t('clusterStatus.filter.noAvailableGpu') },
+                { value: 'cpu-only', label: t('clusterStatus.filter.cpuOnly') },
               ]}
             />
             <Text type="secondary" style={{ fontSize: 12 }}>
               {isFiltered && filteredNodes.length !== clusterNodes.length ? (
                 <>
                   <Tag color="blue" style={{ marginInlineEnd: 4 }}>{filteredNodes.length}</Tag>
-                  of {clusterNodes.length}
+                  {t('clusterStatus.filter.ofTotal', { total: clusterNodes.length })}
                 </>
               ) : (
-                <>Total {clusterNodes.length}</>
+                <>{t('clusterStatus.filter.total', { total: clusterNodes.length })}</>
               )}
             </Text>
           </Space>
@@ -722,7 +803,7 @@ const ClusterStatusV2Redux = () => {
             loading={loading}
             size="small"
           >
-            Refresh
+            {t('common.action.refresh')}
           </Button>
         </div>
 
@@ -736,8 +817,8 @@ const ClusterStatusV2Redux = () => {
           pagination={false}
           locale={{
             emptyText: loading
-              ? 'Refreshing cluster data...'
-              : (isFiltered ? 'No nodes match the current filter' : 'No cluster data available')
+              ? t('clusterStatus.empty.loading')
+              : (isFiltered ? t('clusterStatus.empty.noMatch') : t('clusterStatus.empty.noData'))
           }}
           rowClassName={(record) => {
             if (record.error) return 'cluster-row-error';
@@ -748,7 +829,7 @@ const ClusterStatusV2Redux = () => {
 
         {/* HAMi Node Control Modal */}
         <Modal
-          title="HAMi GPU Node Control"
+          title={t('clusterStatus.hami.modalTitle')}
           open={partitionModalVisible}
           centered
           onCancel={() => {
@@ -766,7 +847,7 @@ const ClusterStatusV2Redux = () => {
                     setSelectedNode(null);
                   }}
                 >
-                  Cancel
+                  {t('common.action.cancel')}
                 </Button>,
                 isEnabled ? (
                   <Button 
@@ -775,7 +856,7 @@ const ClusterStatusV2Redux = () => {
                     onClick={handleDisableNode}
                     loading={resetLoading}
                   >
-                    Disable HAMi
+                    {t('clusterStatus.hami.disable')}
                   </Button>
                 ) : (
                   <Button 
@@ -784,7 +865,7 @@ const ClusterStatusV2Redux = () => {
                     onClick={handleEnableNode}
                     loading={applyLoading}
                   >
-                    Enable HAMi
+                    {t('clusterStatus.hami.enable')}
                   </Button>
                 )
               ];
@@ -794,7 +875,7 @@ const ClusterStatusV2Redux = () => {
         >
           <div style={{ marginBottom: 16 }}>
             <div style={{ marginBottom: 8 }}>
-              <Text strong>Node Name:</Text>
+              <Text strong>{t('clusterStatus.hami.nodeName')}</Text>
             </div>
             <Text code style={{ fontSize: '13px' }}>
               {selectedNode?.nodeName || '-'}
@@ -804,27 +885,27 @@ const ClusterStatusV2Redux = () => {
           {/* 当前状态显示 */}
           <div style={{ marginBottom: 16 }}>
             <div style={{ marginBottom: 8 }}>
-              <Text strong>Current Status:</Text>
+              <Text strong>{t('clusterStatus.hami.currentStatus')}</Text>
             </div>
             {selectedNode?.labels?.gpu === 'on' ? (
               <Tag color="success" icon={<CheckCircleOutlined />}>
-                HAMi Enabled (gpu=on)
+                {t('clusterStatus.hami.enabledTag')}
               </Tag>
             ) : (
               <Tag color="default" icon={<CloseCircleOutlined />}>
-                HAMi Disabled
+                {t('clusterStatus.hami.disabledTag')}
               </Tag>
             )}
           </div>
 
           <Alert
-            message="Node Control"
+            message={t('clusterStatus.hami.helpTitle')}
             description={
               <div>
-                <p><strong>Enable:</strong> Add label <code>gpu=on</code> to enable HAMi GPU virtualization on this node.</p>
-                <p><strong>Disable:</strong> Remove label and clean up device plugin pods.</p>
+                <p><Trans i18nKey="clusterStatus.hami.enableHelp" components={{ strong: <strong />, code: <code /> }} /></p>
+                <p><Trans i18nKey="clusterStatus.hami.disableHelp" components={{ strong: <strong /> }} /></p>
                 <p style={{ marginTop: 8, marginBottom: 0 }}>
-                  <Text type="secondary">Note: HAMi must be installed globally first (via Advanced Features).</Text>
+                  <Text type="secondary">{t('clusterStatus.hami.note')}</Text>
                 </p>
               </div>
             }
@@ -835,7 +916,7 @@ const ClusterStatusV2Redux = () => {
 
         {/* Node Action Modal */}
         <Modal
-          title="HyperPod Node Operations"
+          title={t('clusterStatus.nodeOps.modalTitle')}
           open={nodeActionModalVisible}
           centered
           onCancel={() => {
@@ -850,7 +931,7 @@ const ClusterStatusV2Redux = () => {
                 setSelectedNode(null);
               }}
             >
-              Cancel
+              {t('common.action.cancel')}
             </Button>,
             <Button 
               key="reboot" 
@@ -858,14 +939,14 @@ const ClusterStatusV2Redux = () => {
               onClick={handleNodeReboot}
               loading={nodeActionLoading}
             >
-              Reboot
+              {t('clusterStatus.nodeOps.reboot')}
             </Button>,
             <Button 
               key="replace" 
               onClick={handleNodeReplace}
               loading={nodeActionLoading}
             >
-              Replace
+              {t('clusterStatus.nodeOps.replace')}
             </Button>,
             <Button 
               key="delete" 
@@ -873,14 +954,14 @@ const ClusterStatusV2Redux = () => {
               onClick={handleNodeDelete}
               loading={nodeActionLoading}
             >
-              Delete
+              {t('common.action.delete')}
             </Button>
           ]}
           width={600}
         >
           <div style={{ marginBottom: 16 }}>
             <div style={{ marginBottom: 8 }}>
-              <Text strong>Node Name (Instance ID):</Text>
+              <Text strong>{t('clusterStatus.nodeOps.nodeNameInstanceId')}</Text>
             </div>
             <Text code style={{ fontSize: '13px' }}>
               {selectedNode?.nodeName || '-'}
@@ -888,14 +969,14 @@ const ClusterStatusV2Redux = () => {
           </div>
 
           <Alert
-            message="Node Operations"
+            message={t('clusterStatus.nodeOps.title')}
             description={
               <div>
-                <p><strong>Reboot:</strong> Soft restart the node. The node will be temporarily unavailable during reboot.</p>
-                <p><strong>Replace:</strong> Terminate and replace with a new instance. Requires spare capacity in the instance group.</p>
-                <p><strong>Delete:</strong> Permanently remove the node from the cluster. The node will NOT be replaced automatically.</p>
+                <p><Trans i18nKey="clusterStatus.nodeOps.rebootHelp" components={{ strong: <strong /> }} /></p>
+                <p><Trans i18nKey="clusterStatus.nodeOps.replaceHelp" components={{ strong: <strong /> }} /></p>
+                <p><Trans i18nKey="clusterStatus.nodeOps.deleteHelp" components={{ strong: <strong /> }} /></p>
                 <p style={{ marginTop: 8, marginBottom: 0 }}>
-                  <Text type="danger">⚠️ Warning: All operations will affect running workloads. Delete is irreversible - backup data to S3/FSx first!</Text>
+                  <Text type="danger">{t('clusterStatus.nodeOps.warning')}</Text>
                 </p>
               </div>
             }
@@ -907,10 +988,10 @@ const ClusterStatusV2Redux = () => {
 
         <style jsx>{`
           .cluster-row-error {
-            background-color: #fff2f0;
+            background-color: var(--theme-error-bg);
           }
           .cluster-row-warning {
-            background-color: #fffbe6;
+            background-color: var(--theme-warning-bg);
           }
         `}</style>
       </div>

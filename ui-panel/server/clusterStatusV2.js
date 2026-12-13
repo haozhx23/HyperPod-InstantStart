@@ -1,6 +1,15 @@
 const { runKubectl } = require('./utils/kubectl');
 const kubectlContext = require('./utils/kubectlContext');
 
+// 加速器计数（GPU 卡数 / logical NeuronCore 数），与 HyperPod 推理部署页共用
+const { nodeAccelerator, podAcceleratorRequests } = require('./utils/accelerators');
+
+const matchesNodeSelector = (pod, labels) => {
+  const selector = pod.nodeSelector;
+  if (!selector) return true;
+  return Object.entries(selector).every(([k, v]) => labels[k] === v);
+};
+
 /**
  * 集群状态服务 V2 - 优化版本
  * 主要改进：
@@ -43,7 +52,7 @@ class ClusterStatusV2 {
       nodeName: pod.spec?.nodeName,
       phase: pod.status?.phase,
       nodeSelector: pod.spec?.nodeSelector,
-      gpuRequest: this.getPodGPURequestFromSpec(pod.spec)
+      ...podAcceleratorRequests(pod.spec)
     }));
   }
 
@@ -106,30 +115,29 @@ class ClusterStatusV2 {
         }
       }
 
-      // GPU 容量（从 node 对象直接获取）
-      const totalGPU = parseInt(node.status?.capacity?.['nvidia.com/gpu']) || 0;
-      const allocatableGPU = parseInt(node.status?.allocatable?.['nvidia.com/gpu']) || 0;
+      // 加速器容量（从 node 对象直接获取）。字段名沿用 *GPU，Neuron 节点里存的是 logical NeuronCore 数
+      const accelerator = nodeAccelerator(node, instanceType);
+      const totalGPU = accelerator.total;
+      const allocatableGPU = accelerator.allocatable;
 
-      // 计算已使用 GPU（排除 Succeeded/Failed，使用精简后的 pod.phase）
+      // 计算已使用量（排除 Succeeded/Failed，使用精简后的 pod.phase）
       const nodePods = podsByNode[nodeName] || [];
       const usedGPU = nodePods
         .filter(pod => !['Succeeded', 'Failed'].includes(pod.phase))
-        .reduce((sum, pod) => sum + this.getPodGPURequest(pod), 0);
+        .reduce((sum, pod) => sum + accelerator.podRequest(pod), 0);
 
-      // 计算 Pending GPU（使用精简后的 pod.nodeSelector）
+      // 计算 Pending 请求量（使用精简后的 pod.nodeSelector）
       const pendingGPU = pendingPods
-        .filter(pod => {
-          const selector = pod.nodeSelector;
-          if (!selector) return true;
-          return Object.entries(selector).every(([k, v]) => labels[k] === v);
-        })
-        .reduce((sum, pod) => sum + this.getPodGPURequest(pod), 0);
+        .filter(pod => matchesNodeSelector(pod, labels))
+        .reduce((sum, pod) => sum + accelerator.podRequest(pod), 0);
 
       return {
         nodeName,
         instanceType,
         labels,
         capacityType,
+        acceleratorUnit: accelerator.unit,
+        lnc: accelerator.lnc,
         totalGPU,
         usedGPU,
         availableGPU: Math.max(0, allocatableGPU - usedGPU),
@@ -139,6 +147,38 @@ class ClusterStatusV2 {
         fetchTime: Date.now()
       };
     });
+  }
+
+  /**
+   * 集群级的 Neuron 待调度量，按 (unit, lnc) 分组。GPU 的集群级待调度量仍由 /api/pending-gpus 提供。
+   * 待调度 Pod 还没有节点，按 nodeSelector 匹配到的第一个 Neuron 节点的计数方式折算；
+   * 匹配不到 Neuron 节点的 Pod 不计入。
+   */
+  getNeuronPendingBatch(nodes, allPods) {
+    const neuronNodes = nodes
+      .map(node => {
+        const labels = node.metadata?.labels || {};
+        const instanceType = labels['node.kubernetes.io/instance-type'] ||
+                            labels['beta.kubernetes.io/instance-type'] || 'Unknown';
+        return { labels, accelerator: nodeAccelerator(node, instanceType) };
+      })
+      .filter(({ accelerator }) => accelerator.unit === 'neuroncore' || accelerator.unit === 'neurondevice');
+
+    const groups = [];
+    for (const pod of allPods) {
+      if (pod.nodeName || pod.phase !== 'Pending') continue;
+      if (pod.neuronDeviceRequest === 0 && pod.neuronCoreRequest === 0) continue;
+      const target = neuronNodes.find(({ labels }) => matchesNodeSelector(pod, labels));
+      if (!target) continue;
+      const { unit, lnc } = target.accelerator;
+      let group = groups.find(g => g.unit === unit && g.lnc === lnc);
+      if (!group) {
+        group = { unit, lnc, pending: 0 };
+        groups.push(group);
+      }
+      group.pending += target.accelerator.podRequest(pod);
+    }
+    return groups;
   }
 
 
@@ -285,6 +325,7 @@ class ClusterStatusV2 {
       const fetchTime = Date.now() - startTime;
       const result = {
         nodes: gpuUsage,
+        neuronPending: this.getNeuronPendingBatch(nodesData.items, minimizedPods),
         fetchTime,
         timestamp: Date.now(),
         nodeCount: gpuUsage.length,

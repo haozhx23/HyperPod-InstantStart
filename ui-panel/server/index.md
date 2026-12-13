@@ -18,9 +18,7 @@ DELETE /api/cluster/:clusterTag/hyperpod      # 删除HyperPod
 
 ### 2️⃣ 集群依赖配置 (Dependencies)
 
-POST   /api/cluster/configure-dependencies    # 配置依赖
-GET    /api/cluster/:clusterTag/dependencies/status  # 依赖状态
-POST   /api/cluster/reconfigure-dependencies/:clusterTag  # 重新配置
+无独立 API（2026-12-07 移除）。EKS 创建完成后自动安装基础组件，`POST /api/cluster/create-hyperpod` 在提交 stack 前补齐基础组件并安装 HyperPod Helm chart。
 
 
 ### 3️⃣ 节点组管理 (Node Groups)

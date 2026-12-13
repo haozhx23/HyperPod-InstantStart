@@ -3,6 +3,11 @@
 // defaults so render-smoke tests can mount components without crashing.
 // Individual tests may still override global.fetch with a vi.fn() to assert calls.
 
+// Interface text: tests run in English (the source language), whatever jsdom's
+// navigator.language or a previous test's localStorage says.
+import i18n from './i18n';
+i18n.changeLanguage('en');
+
 if (!global.fetch) {
   global.fetch = () =>
     Promise.resolve({

@@ -27,12 +27,14 @@ import {
   CloudOutlined
 } from '@ant-design/icons';
 import { CONFIG } from '../config/constants';
+import { useTranslation } from 'react-i18next';
 
 const { TextArea } = Input;
 const { Option } = Select;
 const { Text, Paragraph } = Typography;
 
 const TestPanel = ({ onRefresh }) => {
+  const { t } = useTranslation();
   const services = useSelector(selectAppServices);
   const [form] = Form.useForm();
   const [curlCommand, setCurlCommand] = useState('');
@@ -199,19 +201,19 @@ const TestPanel = ({ onRefresh }) => {
             console.log('Refreshing model ID for existing service:', currentServiceName);
             const detectedType = detectModelType(updatedService);
             updateFormDefaults(detectedType, updatedService);
-            message.success('Services and model information refreshed');
+            message.success(t('inference.test.refreshedWithModel'));
           } else {
             // 服务不存在的情况会由useEffect处理
-            message.success('Services refreshed');
+            message.success(t('inference.test.refreshed'));
           }
         }, 100);
       } else {
-        message.success('Services refreshed');
+        message.success(t('inference.test.refreshed'));
       }
 
     } catch (error) {
       console.error('Error refreshing:', error);
-      message.error('Failed to refresh');
+      message.error(t('inference.test.refreshFailed'));
     } finally {
       setFetchingModelId(false);
     }
@@ -324,7 +326,7 @@ const TestPanel = ({ onRefresh }) => {
       console.log('Form values updated successfully');
     } catch (error) {
       console.error('Failed to update form defaults:', error);
-      message.error('Failed to fetch model information');
+      message.error(t('inference.test.fetchModelInfoFailed'));
     } finally {
       setFetchingModelId(false);
     }
@@ -367,7 +369,7 @@ const TestPanel = ({ onRefresh }) => {
 
   const generateCurlCommand = async (values) => {
     if (!selectedService) {
-      message.error('Please select a service first');
+      message.error(t('inference.test.selectServiceFirst'));
       return;
     }
 
@@ -381,7 +383,7 @@ const TestPanel = ({ onRefresh }) => {
       try {
         parsedPayload = JSON.parse(payload);
       } catch (error) {
-        message.error('Invalid JSON format in payload');
+        message.error(t('inference.test.invalidPayload'));
         setLoading(false);
         return;
       }
@@ -413,7 +415,7 @@ curl -X POST "${fullUrl}" \\
       
     } catch (error) {
       console.error('Error generating curl command:', error);
-      message.error('Failed to generate curl command');
+      message.error(t('inference.test.curlFailed'));
     } finally {
       setLoading(false);
     }
@@ -421,7 +423,7 @@ curl -X POST "${fullUrl}" \\
 
   const testModelDirectly = async (values) => {
     if (!selectedService) {
-      message.error('Please select a service first');
+      message.error(t('inference.test.selectServiceFirst'));
       return;
     }
 
@@ -436,7 +438,7 @@ curl -X POST "${fullUrl}" \\
       try {
         parsedPayload = JSON.parse(payload);
       } catch (error) {
-        message.error('Invalid JSON format in payload');
+        message.error(t('inference.test.invalidPayload'));
         setTestLoading(false);
         return;
       }
@@ -471,10 +473,10 @@ curl -X POST "${fullUrl}" \\
         
         if (result.success) {
           setResponse(JSON.stringify(result.data, null, 2));
-          message.success('Request successful');
+          message.success(t('inference.test.requestSuccess'));
         } else {
-          setResponse(`Error: ${result.error}\n\nDetails:\n${JSON.stringify(result.data || {}, null, 2)}`);
-          message.warning('Request returned an error (see response for details)');
+          setResponse(t('inference.test.responseError', { error: result.error, details: JSON.stringify(result.data || {}, null, 2) }));
+          message.warning(t('inference.test.requestReturnedError'));
         }
       } else {
         // LoadBalancer 模式：原有逻辑
@@ -494,17 +496,17 @@ curl -X POST "${fullUrl}" \\
         
         if (result.success) {
           setResponse(JSON.stringify(result.data, null, 2));
-          message.success('Request successful');
+          message.success(t('inference.test.requestSuccess'));
         } else {
-          setResponse(`Error (${result.status}): ${result.error}\n\nDetails:\n${JSON.stringify(result.data, null, 2)}`);
-          message.warning('Request returned an error (see response for details)');
+          setResponse(t('inference.test.responseErrorWithStatus', { status: result.status, error: result.error, details: JSON.stringify(result.data, null, 2) }));
+          message.warning(t('inference.test.requestReturnedError'));
         }
       }
       
     } catch (error) {
       console.error('Error testing model:', error);
-      setResponse(`Network Error: ${error.message}`);
-      message.error('Failed to test model');
+      setResponse(t('inference.test.networkError', { error: error.message }));
+      message.error(t('inference.test.testFailed'));
     } finally {
       setTestLoading(false);
     }
@@ -513,16 +515,16 @@ curl -X POST "${fullUrl}" \\
   const copyToClipboard = (text) => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(text).then(() => {
-        message.success('Copied to clipboard');
+        message.success(t('inference.test.copied'));
       });
     } else {
-      const t = document.createElement('textarea');
-      t.value = text;
-      document.body.appendChild(t);
-      t.select();
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      document.body.appendChild(textarea);
+      textarea.select();
       document.execCommand('copy');
-      document.body.removeChild(t);
-      message.success('Copied to clipboard');
+      document.body.removeChild(textarea);
+      message.success(t('inference.test.copied'));
     }
   };
 
@@ -540,6 +542,13 @@ curl -X POST "${fullUrl}" \\
     
     return 'internal';
   };
+
+  // Display text for the states getServiceStatus works out (the value itself is compared by getStatusColor)
+  const serviceStatusLabel = (status) => ({
+    ready: t('inference.test.statusReady'),
+    pending: t('inference.test.statusPending'),
+    internal: t('inference.test.statusInternal'),
+  }[status] || status);
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -561,7 +570,7 @@ curl -X POST "${fullUrl}" \\
       {/* 访问模式选择 */}
       <Card size="small" style={{ marginBottom: 16 }}>
         <Space direction="vertical" style={{ width: '100%' }}>
-          <Text strong>Access Mode</Text>
+          <Text strong>{t('inference.test.accessMode')}</Text>
           <Radio.Group 
             value={accessMode} 
             onChange={(e) => setAccessMode(e.target.value)}
@@ -569,16 +578,16 @@ curl -X POST "${fullUrl}" \\
             style={{ width: '100%' }}
           >
             <Radio.Button value="loadbalancer" style={{ width: '50%', textAlign: 'center' }}>
-              <CloudOutlined /> External LoadBalancer
+              <CloudOutlined /> {t('inference.test.externalLoadBalancer')}
             </Radio.Button>
             <Radio.Button value="portforward" style={{ width: '50%', textAlign: 'center' }}>
-              <ApiOutlined /> Port-Forward
+              <ApiOutlined /> {t('inference.test.portForward')}
             </Radio.Button>
           </Radio.Group>
           
           {accessMode === 'portforward' && (
             <Alert
-              message="Port-Forward Mode: Requests will automatically start/stop kubectl port-forward via ClusterIP."
+              message={t('inference.test.portForwardNote')}
               type="info"
               showIcon
               style={{ marginTop: 8 }}
@@ -592,7 +601,7 @@ curl -X POST "${fullUrl}" \\
         <Space direction="vertical" style={{ width: '100%' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text strong>
-              <ApiOutlined /> Select Model Service
+              <ApiOutlined /> {t('inference.test.selectModelService')}
             </Text>
             <Button 
               type="text" 
@@ -600,20 +609,20 @@ curl -X POST "${fullUrl}" \\
               onClick={handleRefresh}
               loading={fetchingModelId}
               size="small"
-              title="Refresh model information"
+              title={t('inference.test.refreshModelInfo')}
             >
-              Refresh
+              {t('common.action.refresh')}
             </Button>
           </div>
           
           {modelServices.length === 0 ? (
             <Alert
-              message="No model services found"
+              message={t('inference.test.noServices')}
               description={
                 <div>
-                  <p>Deploy a model first to see available services.</p>
-                  <p style={{ marginBottom: 0, fontSize: '12px', color: '#666' }}>
-                    Services will appear here automatically after deployment.
+                  <p>{t('inference.test.noServicesHint')}</p>
+                  <p style={{ marginBottom: 0, fontSize: '12px', color: 'var(--theme-text-secondary)' }}>
+                    {t('inference.test.noServicesAuto')}
                   </p>
                 </div>
               }
@@ -624,7 +633,7 @@ curl -X POST "${fullUrl}" \\
           ) : (
             <Select
               style={{ width: '100%' }}
-              placeholder="Select a service"
+              placeholder={t('inference.test.selectService')}
               value={selectedService?.metadata.name}
               onChange={handleServiceChange}
             >
@@ -657,8 +666,8 @@ curl -X POST "${fullUrl}" \\
 
           {/* 显示选中服务的URL */}
           {selectedService && (
-            <div style={{ marginTop: 8, padding: 8, backgroundColor: '#f6f8fa', borderRadius: 4 }}>
-              <Text strong>Base URL: </Text>
+            <div style={{ marginTop: 8, padding: 8, backgroundColor: 'var(--theme-bg-code)', borderRadius: 4 }}>
+              <Text strong>{t('inference.test.baseUrl')}</Text>
               <Text code>{getServiceUrl(selectedService)}</Text>
             </div>
           )}
@@ -666,7 +675,7 @@ curl -X POST "${fullUrl}" \\
       </Card>
 
       {/* 测试表单 */}
-      <Spin spinning={fetchingModelId} tip="Fetching model ID from service...">
+      <Spin spinning={fetchingModelId} tip={t('inference.test.fetchingModelId')}>
         <Form
           form={form}
           layout="vertical"
@@ -676,10 +685,10 @@ curl -X POST "${fullUrl}" \\
         {/* Local Port - 仅 Port-Forward 模式显示 */}
         {accessMode === 'portforward' && (
           <Form.Item
-            label="Local Port"
+            label={t('inference.test.localPort')}
             name="localPort"
-            rules={[{ required: true, message: 'Please input local port!' }]}
-            tooltip="Port on your local machine for port-forward"
+            rules={[{ required: true, message: t('inference.test.localPortRequired') }]}
+            tooltip={t('inference.test.localPortTooltip')}
           >
             <InputNumber 
               min={2000}
@@ -694,13 +703,13 @@ curl -X POST "${fullUrl}" \\
           label={
             <Space>
               <LinkOutlined />
-              API Path
+              {t('inference.test.apiPath')}
             </Space>
           }
           name="apiPath"
           rules={[
-            { required: true, message: 'Please input API path!' },
-            { pattern: /^\//, message: 'API path must start with /' }
+            { required: true, message: t('inference.test.apiPathRequired') },
+            { pattern: /^\//, message: t('inference.test.apiPathSlash') }
           ]}
         >
           <Input 
@@ -713,19 +722,19 @@ curl -X POST "${fullUrl}" \\
           label={
             <Space>
               <CodeOutlined />
-              JSON Payload
+              {t('inference.test.jsonPayload')}
             </Space>
           }
           name="payload"
           rules={[
-            { required: true, message: 'Please input JSON payload!' },
+            { required: true, message: t('inference.test.payloadRequired') },
             {
               validator: (_, value) => {
                 try {
                   JSON.parse(value);
                   return Promise.resolve();
                 } catch (error) {
-                  return Promise.reject(new Error('Invalid JSON format'));
+                  return Promise.reject(new Error(t('inference.test.invalidJson')));
                 }
               }
             }
@@ -733,35 +742,35 @@ curl -X POST "${fullUrl}" \\
         >
           <TextArea
             rows={6}
-            placeholder="Enter JSON payload here..."
+            placeholder={t('inference.test.payloadPlaceholder')}
             style={{ fontFamily: 'monospace', fontSize: '13px' }}
           />
         </Form.Item>
 
-        <div style={{ marginBottom: 16, padding: 12, backgroundColor: '#f6f8fa', borderRadius: 6 }}>
-          <div style={{ fontSize: '12px', color: '#666', marginBottom: 8 }}>
-            <strong>API Examples:</strong>
+        <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 6 }}>
+          <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)', marginBottom: 8 }}>
+            <strong>{t('inference.test.apiExamples')}</strong>
           </div>
-          <div style={{ fontSize: '11px', color: '#888', fontFamily: 'monospace' }}>
+          <div style={{ fontSize: '11px', color: 'var(--theme-text-muted)', fontFamily: 'monospace' }}>
             {modelType === 'vllm' ? (
               <>
-                /v1/chat/completions - Chat API (OpenAI Compatible)<br/>
-                /v1/completions - Text Completion API<br/>
-                /v1/models - Model List (GET Request)<br/>
-                /health - Health Check
+                /v1/chat/completions - {t('inference.test.exampleChatOpenai')}<br/>
+                /v1/completions - {t('inference.test.exampleCompletion')}<br/>
+                /v1/models - {t('inference.test.exampleModels')}<br/>
+                /health - {t('inference.test.exampleHealth')}
               </>
             ) : modelType === 'sglang' ? (
               <>
-                /v1/chat/completions - Chat API (OpenAI Compatible)<br/>
-                /v1/completions - Text Completion API<br/>
-                /v1/models - Model List (GET Request)<br/>
-                /health - Health Check
+                /v1/chat/completions - {t('inference.test.exampleChatOpenai')}<br/>
+                /v1/completions - {t('inference.test.exampleCompletion')}<br/>
+                /v1/models - {t('inference.test.exampleModels')}<br/>
+                /health - {t('inference.test.exampleHealth')}
               </>
             ) : (
               <>
-                /v1/chat/completions - Chat API (OpenAI Compatible)<br/>
-                /api/generate - Prompt Text Generation<br/>
-                /api/chat - Chat API
+                /v1/chat/completions - {t('inference.test.exampleChatOpenai')}<br/>
+                /api/generate - {t('inference.test.exampleGenerate')}<br/>
+                /api/chat - {t('inference.test.exampleChat')}
               </>
             )}
           </div>
@@ -776,7 +785,7 @@ curl -X POST "${fullUrl}" \\
             style={{ flex: 1 }}
             disabled={!selectedService}
           >
-            Generate cURL
+            {t('inference.test.generateCurl')}
           </Button>
           
           <Button 
@@ -791,7 +800,7 @@ curl -X POST "${fullUrl}" \\
               });
             }}
           >
-            Test Directly
+            {t('inference.test.testDirectly')}
           </Button>
         </Space>
       </Form>
@@ -805,7 +814,7 @@ curl -X POST "${fullUrl}" \\
           title={
             <Space>
               <ThunderboltOutlined />
-              Generated cURL Command
+              {t('inference.test.generatedCurl')}
             </Space>
           }
           size="small"
@@ -815,7 +824,7 @@ curl -X POST "${fullUrl}" \\
               icon={<CopyOutlined />}
               onClick={() => copyToClipboard(curlCommand)}
             >
-              Copy
+              {t('common.action.copy')}
             </Button>
           }
           style={{ marginBottom: 16 }}
@@ -824,7 +833,7 @@ curl -X POST "${fullUrl}" \\
             code
             copyable
             style={{ 
-              backgroundColor: '#f6f8fa', 
+              backgroundColor: 'var(--theme-bg-code)',
               padding: 12, 
               borderRadius: 6,
               fontSize: '12px',
@@ -843,7 +852,7 @@ curl -X POST "${fullUrl}" \\
           title={
             <Space>
               <SendOutlined />
-              Response
+              {t('inference.test.response')}
             </Space>
           }
           size="small"
@@ -854,7 +863,7 @@ curl -X POST "${fullUrl}" \\
                 icon={<CopyOutlined />}
                 onClick={() => copyToClipboard(response)}
               >
-                Copy
+                {t('common.action.copy')}
               </Button>
             )
           }
@@ -862,11 +871,11 @@ curl -X POST "${fullUrl}" \\
           {testLoading ? (
             <div style={{ textAlign: 'center', padding: '20px' }}>
               <Spin size="large" />
-              <div style={{ marginTop: 16 }}>Testing model...</div>
+              <div style={{ marginTop: 16 }}>{t('inference.test.testing')}</div>
             </div>
           ) : (
             <pre style={{ 
-              backgroundColor: '#f6f8fa', 
+              backgroundColor: 'var(--theme-bg-code)',
               padding: 12, 
               borderRadius: 6,
               fontSize: '12px',
@@ -884,26 +893,26 @@ curl -X POST "${fullUrl}" \\
       {/* 服务状态信息 */}
       {selectedService && (
         <Card 
-          title="Service Details" 
+          title={t('inference.test.serviceDetails')} 
           size="small" 
           style={{ marginTop: 16 }}
         >
           <Space direction="vertical" style={{ width: '100%' }}>
             <div>
-              <Text strong>Name:</Text> {selectedService.metadata.name}
+              <Text strong>{t('inference.test.detailName')}</Text> {selectedService.metadata.name}
             </div>
             <div>
-              <Text strong>Type:</Text> {selectedService.spec.type}
+              <Text strong>{t('inference.test.detailType')}</Text> {selectedService.spec.type}
             </div>
             <div>
-              <Text strong>Status:</Text>{' '}
+              <Text strong>{t('inference.test.detailStatus')}</Text>{' '}
               <Text type={getStatusColor(getServiceStatus(selectedService))}>
-                {getServiceStatus(selectedService)}
+                {serviceStatusLabel(getServiceStatus(selectedService))}
               </Text>
             </div>
             {selectedService.status?.loadBalancer?.ingress?.[0] && (
               <div>
-                <Text strong>External Endpoint:</Text>{' '}
+                <Text strong>{t('inference.test.externalEndpoint')}</Text>{' '}
                 <Text code>
                   {selectedService.status.loadBalancer.ingress[0].hostname || 
                    selectedService.status.loadBalancer.ingress[0].ip}

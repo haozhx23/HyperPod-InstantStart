@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { readJsonSync, updateJsonFileSync } = require('./utils/jsonFileStore');
 
 class ClusterManager {
   constructor() {
@@ -65,10 +66,8 @@ class ClusterManager {
   // 获取活跃集群
   getActiveCluster() {
     try {
-      if (fs.existsSync(this.activeClusterFile)) {
-        const data = JSON.parse(fs.readFileSync(this.activeClusterFile, 'utf8'));
-        return data.activeCluster;
-      }
+      const data = readJsonSync(this.activeClusterFile, { fallback: null });
+      return data?.activeCluster || null;
     } catch (error) {
       console.warn('Failed to read active cluster:', error.message);
     }
@@ -78,7 +77,7 @@ class ClusterManager {
   // 设置活跃集群
   setActiveCluster(clusterTag) {
     const data = { activeCluster: clusterTag, lastUpdated: new Date().toISOString() };
-    fs.writeFileSync(this.activeClusterFile, JSON.stringify(data, null, 2));
+    return updateJsonFileSync(this.activeClusterFile, () => data);
   }
 
   // 获取所有集群列表
@@ -238,17 +237,6 @@ class ClusterManager {
       lastModified: new Date().toISOString(),
       type: 'imported',
       source: 'ui-panel-import',
-      dependencies: detectedState?.dependencies ? {
-        configured: detectedState.dependencies.configured,
-        detected: true,
-        effectiveStatus: detectedState.dependencies.configured,
-        components: detectedState.dependencies.components,
-        lastDetected: detectedState.dependencies.lastDetected
-      } : {
-        configured: false,
-        detected: false,
-        effectiveStatus: false
-      },
       hyperPodClusters: {
         detected: detectedState?.hyperPodClusters || [],
         userCreated: []
@@ -312,18 +300,6 @@ class ClusterManager {
       createdAt: new Date().toISOString(),
       lastModified: new Date().toISOString(),
       source: 'ui-panel-import',
-      dependencies: {
-        configured: false,
-        status: 'pending',
-        lastAttempt: null,
-        lastSuccess: null,
-        components: {
-          helmDependencies: false,
-          nlbController: false,
-          s3CsiDriver: false,
-          certManager: false
-        }
-      },
       eksCluster: {
         name: importConfig.EKS_CLUSTER_NAME,
         arn: importConfig.EKS_CLUSTER_ARN || null,
@@ -344,29 +320,6 @@ class ClusterManager {
     console.log(`Created basic cluster info and cluster_envs for imported cluster: ${clusterTag} (hasHyperPod: ${hasHyperPod})`);
   }
 
-  // 更新导入配置包含检测状态
-  async updateImportConfigWithDetectedState(clusterTag, detectedState) {
-    const metadataDir = this.getClusterMetadataDir(clusterTag);
-    const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
-    
-    if (!fs.existsSync(clusterInfoPath)) {
-      throw new Error(`Cluster info not found for: ${clusterTag}`);
-    }
-    
-    const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
-    
-    // 更新依赖检测状态（保持与创建集群一致的结构）
-    if (detectedState?.dependencies) {
-      clusterInfo.dependencies.components = detectedState.dependencies.components;
-      // 不添加detected、effectiveStatus等字段，保持与创建集群一致
-    }
-    
-    clusterInfo.lastModified = new Date().toISOString();
-    
-    fs.writeFileSync(clusterInfoPath, JSON.stringify(clusterInfo, null, 2));
-    console.log(`Updated cluster info with detected state for: ${clusterTag}`);
-  }
-
   // 检查集群是否存在
   clusterExists(clusterTag) {
     return fs.existsSync(this.getClusterDir(clusterTag));
@@ -384,14 +337,6 @@ class ClusterManager {
     const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
     
     // 更新检测状态
-    clusterInfo.dependencies = detectedState?.dependencies ? {
-      configured: clusterInfo.dependencies?.configured || false,
-      detected: true,
-      effectiveStatus: detectedState.dependencies.configured,
-      components: detectedState.dependencies.components,
-      lastDetected: detectedState.dependencies.lastDetected
-    } : clusterInfo.dependencies;
-    
     clusterInfo.hyperPodClusters = {
       detected: detectedState?.hyperPodClusters || [],
       userCreated: clusterInfo.hyperPodClusters?.userCreated || []

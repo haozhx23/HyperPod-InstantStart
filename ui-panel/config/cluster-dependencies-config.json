@@ -3,9 +3,7 @@
     "kubernetesVersion": "1.35"
   },
   "hyperpodHelmChart": {
-    "enabled": true,
-    "cliVersion": "v3.9.0",
-    "efaDevicePluginImageTag": ""
+    "cliCommit": "7ade9f3eba325ee3ba0a17a8b767897d8ba4e314"
   },
   "kuberayOperatorChartVersion": "1.6.2"
 }

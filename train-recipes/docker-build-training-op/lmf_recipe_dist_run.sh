@@ -12,13 +12,16 @@ LMA_RECIPE_LLAMA_FACTORY_LAUNCHER=$LMA_RECIPE_LLAMA_FACTORY_DIR/src/llamafactory
 cd $LOCAL_WORKDIR
 cp -r ${LMF_RECIPE_RUN_PATH%/}/* ./
 
-if [ ! -d "LLaMA-Factory" ]; then
+# 镜像里已按 editable 方式装好 v0.9.5。只有 recipe 目录自带 LLaMA-Factory 源码（上面的 cp 覆盖了镜像里的副本）
+# 或镜像里没有时才安装，避免每个 Pod 每次启动（包括故障后重启）都重新解析依赖
+if [ -d "${LMF_RECIPE_RUN_PATH%/}/LLaMA-Factory" ]; then
+    echo "Installing LLaMA-Factory from the recipe directory..."
+    (cd LLaMA-Factory && pip install -e . --no-build-isolation)
+elif [ ! -d "LLaMA-Factory" ]; then
     echo "LLaMA-Factory directory not found, cloning from GitHub..."
-    git clone --depth 1 -b v0.9.4 https://github.com/hiyouga/LlamaFactory.git LLaMA-Factory
+    git clone --depth 1 -b v0.9.5 https://github.com/hiyouga/LlamaFactory.git LLaMA-Factory
+    (cd LLaMA-Factory && pip install -e . --no-build-isolation && pip install -r requirements/metrics.txt)
 fi
-
-cd LLaMA-Factory && pip install -e ".[metrics]" --no-build-isolation
-cd ..
 
 echo "LlamaFactory Yaml adapt"
 

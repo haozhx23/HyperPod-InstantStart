@@ -87,8 +87,8 @@ body {
 }
 
 /* 按钮样式 */
-.theme-btn-primary,
-.ant-btn-primary {
+.theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled),
+.ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled) {
   background: var(--theme-primary);
   border: none;
   border-radius: var(--theme-button-radius);
@@ -97,21 +97,21 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
-.theme-btn-primary:hover,
-.ant-btn-primary:hover {
+.theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover,
+.ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover {
   background: var(--theme-primaryDark);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
   transform: translateY(-1px);
 }
 
 /* AWS主题特殊按钮样式 */
-.theme-aws .theme-btn-primary,
-.theme-aws .ant-btn-primary {
+.theme-aws .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled),
+.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled) {
   background: linear-gradient(135deg, var(--theme-primary) 0%, var(--theme-primaryLight) 100%);
 }
 
-.theme-aws .theme-btn-primary:hover,
-.theme-aws .ant-btn-primary:hover {
+.theme-aws .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover,
+.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover {
   background: linear-gradient(135deg, var(--theme-primaryDark) 0%, var(--theme-primary) 100%);
 }
 
@@ -347,10 +347,131 @@ body {
   }
 }
 
-/* 深色模式 - 由 ThemeProvider 根据 prefers-color-scheme 设置 data-theme-mode="dark" */
+/* Semantic surfaces shared by light and dark (values set by ThemeProvider). */
+.theme-surface {
+  background: var(--theme-bg-surface);
+  color: var(--theme-text-primary);
+}
+
+.theme-surface-subtle {
+  background: var(--theme-bg-subtle);
+}
+
+.theme-code-block {
+  background: var(--theme-bg-code);
+  color: var(--theme-code-text);
+  border: 1px solid var(--theme-border);
+  border-radius: 4px;
+}
+
+.theme-stat-strip {
+  background: var(--theme-bg-stat);
+}
+
+.theme-text-primary { color: var(--theme-text-primary); }
+.theme-text-secondary { color: var(--theme-text-secondary); }
+.theme-text-muted { color: var(--theme-text-muted); }
+
+.theme-notice-info {
+  background: var(--theme-info-bg);
+  border: 1px solid var(--theme-info-border);
+  border-radius: 6px;
+}
+
+.theme-notice-success {
+  background: var(--theme-success-bg);
+  border: 1px solid var(--theme-success-border);
+  border-radius: 6px;
+}
+
+.theme-notice-warning {
+  background: var(--theme-warning-bg);
+  border: 1px solid var(--theme-warning-border);
+  border-radius: 6px;
+}
+
+.theme-notice-error {
+  background: var(--theme-error-bg);
+  border: 1px solid var(--theme-error-border);
+  border-radius: 6px;
+}
+
+/* 深色模式 - 由 ThemeProvider 根据用户选择/系统设置 data-theme-mode="dark" */
 [data-theme-mode="dark"] body {
-  background: #141414;
+  background: var(--theme-bg-layout, #141414);
   color: rgba(255, 255, 255, 0.88);
+}
+
+/* Sidebar is an AntD light-theme Sider; recolor it explicitly because its
+   inline background is not controlled by ConfigProvider's dark algorithm. */
+[data-theme-mode="dark"] .app-sidebar,
+[data-theme-mode="dark"] .app-sidebar .ant-layout-sider-children,
+[data-theme-mode="dark"] .app-sidebar .ant-menu {
+  background: var(--theme-bg-surface) !important;
+}
+
+[data-theme-mode="dark"] .app-sidebar .ant-menu-item {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+[data-theme-mode="dark"] .app-sidebar .ant-menu-item-selected {
+  color: #ffb84d;
+  background: rgba(255, 153, 0, 0.14) !important;
+}
+
+[data-theme-mode="dark"] .app-sidebar .ant-menu-item:hover {
+  color: #ffb84d;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+[data-theme-mode="dark"] .app-sidebar .ant-menu-item .anticon {
+  color: inherit;
+}
+
+/* Card shadows in dark mode should read as depth, not grey glow. */
+[data-theme-mode="dark"] .theme-card {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme-mode="dark"] .theme-card:hover {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme-mode="dark"] .theme-card .ant-card-head {
+  background: var(--theme-bg-elevated);
+  border-bottom-color: var(--theme-border);
+}
+
+[data-theme-mode="dark"] .theme-card .ant-card-head-title {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+/* Form labels/help stay legible against dark surfaces. */
+[data-theme-mode="dark"] .ant-form-item-label > label,
+[data-theme-mode="dark"] .ant-checkbox-wrapper,
+[data-theme-mode="dark"] .ant-radio-wrapper {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+/* Scrollbars follow the active theme. */
+[data-theme-mode="dark"] * {
+  scrollbar-color: var(--theme-scrollbar-thumb) var(--theme-scrollbar-track);
+}
+
+[data-theme-mode="dark"] ::-webkit-scrollbar-track {
+  background: var(--theme-scrollbar-track);
+}
+
+[data-theme-mode="dark"] ::-webkit-scrollbar-thumb {
+  background: var(--theme-scrollbar-thumb);
+}
+
+/* Inputs/selects inside business surfaces. */
+[data-theme-mode="dark"] .theme-surface-subtle .ant-input,
+[data-theme-mode="dark"] .theme-surface-subtle .ant-input-affix-wrapper,
+[data-theme-mode="dark"] .theme-surface-subtle .ant-select-selector {
+  background: var(--theme-bg-elevated);
+  border-color: var(--theme-border-secondary);
 }
 
 [data-theme-mode="dark"] .theme-card .ant-card-head {

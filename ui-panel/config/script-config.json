@@ -1,11 +1,11 @@
 {
   "trainingJobName": "hypd-recipe-script-1",
   "instanceType": "ml.g5.12xlarge",
-  "dockerImage": "123456789012.dkr.ecr.us-west-2.amazonaws.com/sm-training-op-torch26-smhp-op-v2:latest",
+  "dockerImage": "public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211",
   "nprocPerNode": 1,
   "replicas": 2,
   "efaCount": 1,
-  "projectPath": "/s3/training_code/model-training-with-hyperpod-training-operator/qwen25-vl-project/Qwen2.5-VL/",
-  "entryPath": "qwen-vl-finetune/sft_3b_test.sh",
+  "projectPath": "/s3/training_code/my-training-project/",
+  "entryPath": "train.sh",
   "mlflowTrackingUri": ""
 }

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { Card, Table, Button, message, Tag, Space, Modal, InputNumber, Form, Select, Input, Typography, AutoComplete, Checkbox, Row, Col, Alert, Spin, Tooltip, Switch, Divider } from 'antd';
 import { ReloadOutlined, EditOutlined, ToolOutlined, PlusOutlined, DeleteOutlined, InfoCircleOutlined, CloudServerOutlined, SettingOutlined, RightOutlined, DownOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import i18n from '../i18n';
 import EksNodeGroupCreationPanel from './EksNodeGroupCreationPanel';
 import { buildEksColumns, buildHyperPodColumns } from './nodeGroupColumns';
 import {
@@ -21,7 +23,6 @@ import {
   selectNodeGroupsError,
   selectHyperPodCreationStatus,
   selectHyperPodDeletionStatus,
-  selectEffectiveDependenciesStatus,
   selectClusterConfig
 } from '../store/selectors';
 import operationRefreshManager from '../hooks/useOperationRefresh';
@@ -43,13 +44,13 @@ export const getInstanceGroupSubnetSelection = (privateSubnets, availabilityZone
 const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   // Redux state
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const hyperPodGroupsFromStore = useSelector(selectHyperPodGroups);
   const hyperPodGroups = Array.isArray(hyperPodGroupsFromStore) ? hyperPodGroupsFromStore : [];
   const loading = useSelector(selectNodeGroupsLoading);
   // const error = useSelector(selectNodeGroupsError); // Unused
   const hyperPodCreationStatus = useSelector(selectHyperPodCreationStatus);
   const hyperPodDeletionStatus = useSelector(selectHyperPodDeletionStatus);
-  const effectiveDependenciesConfigured = useSelector(selectEffectiveDependenciesStatus);
   const clusterConfig = useSelector(selectClusterConfig);
 
   // Local state for UI
@@ -174,6 +175,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   }, []);
 
   // 获取当前 VPC 的 private subnet（用于 Add Instance Group 按 AZ 自动选择）
+  // 用 i18n.t、依赖保持 []：打开弹窗的 effect 依赖这个函数，依赖 t 会让切换语言时重新请求。
   const fetchPrivateSubnets = useCallback(async () => {
     setPrivateSubnetsLoading(true);
     setPrivateSubnetsError(null);
@@ -182,12 +184,12 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       const response = await fetch('/api/cluster/compute-subnets');
       const result = await response.json();
       if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Failed to fetch private subnets');
+        throw new Error(result.error || i18n.t('nodeGroups.addInstanceGroup.subnetsFetchFailed'));
       }
       setPrivateSubnets(result.data.privateSubnets || result.data.computeSubnets || []);
     } catch (error) {
       console.error('Error fetching private subnets:', error);
-      setPrivateSubnetsError(error.message || 'Failed to fetch private subnets');
+      setPrivateSubnetsError(error.message || i18n.t('nodeGroups.addInstanceGroup.subnetsFetchFailed'));
     } finally {
       setPrivateSubnetsLoading(false);
     }
@@ -236,7 +238,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   // 创建 HyperPod Karpenter 资源
   const handleCreateHyperPodKarpenterResource = async () => {
     if (selectedInstanceGroups.length === 0) {
-      message.error('Please select at least one instance group');
+      message.error(t('nodeGroups.hyperpodKarpenter.selectAtLeastOne'));
       return;
     }
 
@@ -253,15 +255,15 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success('HyperPod Karpenter resource created successfully');
+        message.success(t('nodeGroups.hyperpodKarpenter.created'));
         setHyperpodKarpenterResourceModalVisible(false);
         setSelectedInstanceGroups([]);
         await fetchHyperPodKarpenterResources();
       } else {
-        message.error(`Creation failed: ${result.error}`);
+        message.error(t('nodeGroups.hyperpodKarpenter.createFailed', { error: result.error }));
       }
     } catch (error) {
-      message.error('Failed to create HyperPod Karpenter resource');
+      message.error(t('nodeGroups.hyperpodKarpenter.createError'));
       console.error('Creation error:', error);
     } finally {
       setHyperpodKarpenterResourceCreating(false);
@@ -287,9 +289,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
   const handleDeleteNodeClaim = (nodeClaimName) => {
     Modal.confirm({
-      title: 'Drain & Remove Node',
-      content: `This will drain all pods from the node and remove it. Pods will be rescheduled to other available nodes. Continue?`,
-      okText: 'Drain & Remove',
+      title: t('nodeGroups.hyperpodKarpenter.drainTitle'),
+      content: t('nodeGroups.hyperpodKarpenter.drainContent'),
+      okText: t('nodeGroups.hyperpodKarpenter.drainOk'),
       okType: 'danger',
       onOk: async () => {
         try {
@@ -302,7 +304,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
             message.error(result.error);
           }
         } catch (error) {
-          message.error('Failed to delete NodeClaim');
+          message.error(t('nodeGroups.hyperpodKarpenter.deleteNodeClaimFailed'));
         }
       }
     });
@@ -315,14 +317,14 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
       await dispatch(addInstanceGroup(values)).unwrap();
 
-      message.success('Instance group addition initiated successfully');
+      message.success(t('nodeGroups.instanceGroups.addStarted'));
       // 成功后关闭Modal并重置表单
       setAddInstanceGroupModalVisible(false);
       instanceGroupForm.resetFields();
 
     } catch (error) {
       console.error('Error adding instance group:', error);
-      message.error(`Error adding instance group: ${error}`);
+      message.error(t('nodeGroups.instanceGroups.addFailed', { error: String(error) }));
     } finally {
       setAddInstanceGroupLoading(false);
     }
@@ -341,9 +343,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       // 立即获取完整的创建状态，避免显示空字段
       await dispatch(checkHyperPodCreationStatus());
       
-      message.info('HyperPod creation initiated successfully');
+      message.info(t('nodeGroups.instanceGroups.createStarted'));
     } catch (error) {
-      message.error(`Error creating HyperPod cluster: ${error}`);
+      message.error(t('nodeGroups.instanceGroups.createFailed', { error: String(error) }));
     }
   };
 
@@ -388,18 +390,18 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
         if (!response.ok) {
           const error = await response.json();
-          throw new Error(error.error || error.message || 'Unknown error');
+          throw new Error(error.error || error.message || t('common.error.unknown'));
         }
       }
 
-      message.success(`${scaleTarget.type === 'eks' ? 'Node group' : 'Instance group'} scaling updated successfully`);
+      message.success(scaleTarget.type === 'eks' ? t('nodeGroups.scale.successEks') : t('nodeGroups.scale.successHyperPod'));
       setScaleModalVisible(false);
       form.resetFields();
       dispatch(fetchNodeGroups());
 
     } catch (error) {
       console.error('Error updating scaling:', error);
-      message.error(`Error updating scaling: ${error.message || 'Unknown error'}`);
+      message.error(t('nodeGroups.scale.failed', { error: error.message || t('common.error.unknown') }));
     } finally {
       setScaleLoading(false);
     }
@@ -407,11 +409,11 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
   const handleDeleteInstanceGroup = async (record) => {
     Modal.confirm({
-      title: 'Delete Instance Group',
-      content: `Are you sure you want to delete instance group "${record.name}"? This action cannot be undone.`,
-      okText: 'Delete',
+      title: t('nodeGroups.deleteInstanceGroup.title'),
+      content: t('nodeGroups.deleteInstanceGroup.content', { name: record.name }),
+      okText: t('common.action.delete'),
       okType: 'danger',
-      cancelText: 'Cancel',
+      cancelText: t('common.action.cancel'),
       onOk: async () => {
         try {
           setDeleteLoading(true);
@@ -424,15 +426,15 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           });
 
           if (response.ok) {
-            message.success(`Instance group "${record.name}" deletion initiated successfully`);
+            message.success(t('nodeGroups.deleteInstanceGroup.started', { name: record.name }));
             dispatch(fetchNodeGroups());
           } else {
             const error = await response.json();
-            message.error(`Failed to delete instance group: ${error.error || error.message || 'Unknown error'}`);
+            message.error(t('nodeGroups.deleteInstanceGroup.failed', { error: error.error || error.message || t('common.error.unknown') }));
           }
         } catch (error) {
           console.error('Error deleting instance group:', error);
-          message.error(`Error deleting instance group: ${error.message || 'Unknown error'}`);
+          message.error(t('nodeGroups.deleteInstanceGroup.error', { error: error.message || t('common.error.unknown') }));
         } finally {
           setDeleteLoading(false);
           setDeleteTarget(null);
@@ -450,35 +452,35 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       });
 
       if (response.ok) {
-        message.success('HyperPod cluster software update initiated successfully');
+        message.success(t('nodeGroups.instanceGroups.updateSoftwareStarted'));
         dispatch(fetchNodeGroups());
       } else {
         const error = await response.json();
-        message.error(`Failed to update cluster software: ${error.error || error.message || 'Unknown error'}`);
+        message.error(t('nodeGroups.instanceGroups.updateSoftwareFailed', { error: error.error || error.message || t('common.error.unknown') }));
       }
     } catch (error) {
       console.error('Error in handleUpdateSoftware:', error);
-      message.error(`Error updating cluster software: ${error.message || 'Unknown error'}`);
+      message.error(t('nodeGroups.instanceGroups.updateSoftwareError', { error: error.message || t('common.error.unknown') }));
     }
   };
 
   const handleDeleteEksNodeGroup = async (nodeGroupName) => {
     Modal.confirm({
-      title: 'Delete EKS Node Group',
-      content: `Are you sure you want to delete the node group "${nodeGroupName}"? This action cannot be undone.`,
-      okText: 'Yes, Delete',
+      title: t('nodeGroups.eksDelete.title'),
+      content: t('nodeGroups.eksDelete.content', { name: nodeGroupName }),
+      okText: t('nodeGroups.eksDelete.ok'),
       okType: 'danger',
-      cancelText: 'Cancel',
+      cancelText: t('common.action.cancel'),
       onOk: async () => {
         try {
           setEksDeleteLoading(true);
           setEksDeleteTarget(nodeGroupName);
 
           await dispatch(deleteNodeGroup(nodeGroupName)).unwrap();
-          message.success(`NodeGroup ${nodeGroupName} deletion started`);
+          message.success(t('nodeGroups.eksDelete.started', { name: nodeGroupName }));
 
         } catch (error) {
-          message.error(`Error deleting nodegroup: ${error}`);
+          message.error(t('nodeGroups.eksDelete.failed', { error: String(error) }));
         } finally {
           setEksDeleteLoading(false);
           setEksDeleteTarget(null);
@@ -602,7 +604,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         icon={<EditOutlined />}
         onClick={() => handleScale(record, 'eks')}
       >
-        Scale
+        {t('common.action.scale')}
       </Button>
       <Button
         size="small"
@@ -611,7 +613,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         loading={eksDeleteLoading && eksDeleteTarget === record.name}
         onClick={() => handleDeleteEksNodeGroup(record.name)}
       >
-        Delete
+        {t('common.action.delete')}
       </Button>
     </Space>
   );
@@ -623,9 +625,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         icon={<EditOutlined />}
         onClick={() => handleScale(record, 'hyperpod')}
         disabled={clusterInfo.isTerraform}
-        title={clusterInfo.isTerraform ? "Instance groups are managed by Terraform" : ""}
+        title={clusterInfo.isTerraform ? t('nodeGroups.instanceGroups.managedByTerraform') : ""}
       >
-        Scale
+        {t('common.action.scale')}
       </Button>
       <Button
         size="small"
@@ -634,9 +636,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         loading={deleteLoading && deleteTarget === record.name}
         onClick={() => handleDeleteInstanceGroup(record)}
         disabled={clusterInfo.isTerraform}
-        title={clusterInfo.isTerraform ? "Instance groups are managed by Terraform" : ""}
+        title={clusterInfo.isTerraform ? t('nodeGroups.instanceGroups.managedByTerraform') : ""}
       >
-        Delete
+        {t('common.action.delete')}
       </Button>
     </Space>
   );
@@ -650,17 +652,17 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     const clusterInfo = hyperPodGroups[0];
 
     return (
-      <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: '#fafafa', border: '1px solid #d9d9d9', borderRadius: '6px' }}>
+      <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)', borderRadius: '6px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <Text strong>HyperPod Cluster: {clusterInfo.clusterName}</Text>
+            <Text strong>{t('nodeGroups.instanceGroups.clusterName', { name: clusterInfo.clusterName })}</Text>
           </div>
           <Space>
             <Button
               icon={<ToolOutlined />}
               onClick={() => handleUpdateSoftware(clusterInfo)}
             >
-              Update Cluster Software
+              {t('nodeGroups.instanceGroups.updateSoftware')}
             </Button>
           </Space>
         </div>
@@ -668,9 +670,10 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     );
   };
 
-  const eksColumns = buildEksColumns({ renderEKSActions });
+  const eksColumns = buildEksColumns({ t, renderEKSActions });
 
   const hyperPodColumns = buildHyperPodColumns({
+    t,
     renderHyperPodActions,
     hyperpodKarpenterResources,
   });
@@ -693,7 +696,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       {/* HyperPod Instance Groups - 通过配置控制显示 */}
       {clusterConfig.hyperpodInstanceGroups !== 'off' && (
       <Card
-        title="HyperPod Instance Groups"
+        title={t('nodeGroups.instanceGroups.title')}
         style={{ marginBottom: '16px' }}
         size="small"
         extra={
@@ -716,19 +719,19 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               loading={addInstanceGroupLoading}
               title={
                 clusterInfo.isTerraform
-                  ? "Instance groups are managed by Terraform"
+                  ? t('nodeGroups.instanceGroups.managedByTerraform')
                   : hyperPodCreationStatus
-                  ? "HyperPod creation in progress"
+                  ? t('nodeGroups.instanceGroups.creationInProgress')
                   : hyperPodDeletionStatus
-                    ? "HyperPod deletion in progress"
+                    ? t('nodeGroups.instanceGroups.deletionInProgress')
                     : hyperPodGroups.length === 0
-                      ? "No HyperPod cluster exists"
+                      ? t('nodeGroups.instanceGroups.noCluster')
                       : addInstanceGroupLoading
-                        ? "Adding instance group..."
-                        : "Add instance group to existing HyperPod cluster"
+                        ? t('nodeGroups.instanceGroups.adding')
+                        : t('nodeGroups.instanceGroups.addTooltip')
               }
             >
-              Add Instance Group
+              {t('nodeGroups.instanceGroups.add')}
             </Button>
             <Button
               type="primary"
@@ -739,25 +742,22 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 fetchClusterInfo(); // 确保获取最新信息
               }}
               disabled={
-                !effectiveDependenciesConfigured ||   // 依赖未配置时禁用
                 !!hyperPodCreationStatus ||  // 创建中时禁用
                 !!hyperPodDeletionStatus ||  // 删除中时禁用
                 hyperPodGroups.length > 0    // 已存在HyperPod时禁用
               }
               loading={hyperPodCreationStatus === 'creating'}
               title={
-                !effectiveDependenciesConfigured
-                  ? "Dependencies must be configured first"
-                  : hyperPodCreationStatus
-                    ? "HyperPod creation in progress"
-                    : hyperPodDeletionStatus
-                      ? "HyperPod deletion in progress"
-                      : hyperPodGroups.length > 0
-                        ? "HyperPod cluster already exists in this EKS cluster"
-                        : "Create HyperPod cluster"
+                hyperPodCreationStatus
+                  ? t('nodeGroups.instanceGroups.creationInProgress')
+                  : hyperPodDeletionStatus
+                    ? t('nodeGroups.instanceGroups.deletionInProgress')
+                    : hyperPodGroups.length > 0
+                      ? t('nodeGroups.instanceGroups.alreadyExists')
+                      : t('nodeGroups.instanceGroups.createTooltip')
               }
             >
-              Create HyperPod
+              {t('nodeGroups.instanceGroups.createHyperPod')}
             </Button>
             {/* Delete HyperPod 按钮已隐藏 (2025-12-03) - 后端 API 仍保留: DELETE /api/cluster/:clusterTag/hyperpod */}
             {/* {hyperPodGroups.length > 0 && (() => {
@@ -788,12 +788,12 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         }
       >
         {hyperPodCreationStatus && typeof hyperPodCreationStatus === 'object' && hyperPodCreationStatus.stackName && (
-          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: '#f6ffed', border: '1px solid #b7eb8f', borderRadius: '6px' }}>
+          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-success-bg)', border: '1px solid var(--theme-success-border)', borderRadius: '6px' }}>
             <Space>
-              <Tag color="processing">Creating</Tag>
-              <span>HyperPod Cluster: {hyperPodCreationStatus.stackName}</span>
-              <span>Phase: {hyperPodCreationStatus.phase}</span>
-              <span>Status: {hyperPodCreationStatus.cfStatus || hyperPodCreationStatus.status}</span>
+              <Tag color="processing">{t('nodeGroups.instanceGroups.creating')}</Tag>
+              <span>{t('nodeGroups.instanceGroups.clusterName', { name: hyperPodCreationStatus.stackName })}</span>
+              <span>{t('nodeGroups.instanceGroups.phase', { phase: hyperPodCreationStatus.phase })}</span>
+              <span>{t('nodeGroups.instanceGroups.status', { status: hyperPodCreationStatus.cfStatus || hyperPodCreationStatus.status })}</span>
             </Space>
           </div>
         )}
@@ -802,10 +802,10 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         {renderHyperPodClusterActions()}
 
         {hyperPodGroups.length === 0 && !hyperPodCreationStatus && (
-          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: '#fff7e6', border: '1px solid #ffd591', borderRadius: '6px' }}>
+          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-warning-bg)', border: '1px solid var(--theme-warning-border)', borderRadius: '6px' }}>
             <Space>
-              <Tag color="orange">Not Found</Tag>
-              <span>No HyperPod cluster exists in this EKS cluster</span>
+              <Tag color="orange">{t('nodeGroups.instanceGroups.notFound')}</Tag>
+              <span>{t('nodeGroups.instanceGroups.notFoundInEks')}</span>
             </Space>
           </div>
         )}
@@ -822,18 +822,18 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                   loading={loading}
                   size="small"
                   pagination={false}
-                  locale={{ emptyText: 'No HyperPod and Instance groups' }}
+                  locale={{ emptyText: t('nodeGroups.instanceGroups.empty') }}
                   style={{ minHeight: activeGroups.length === 0 ? '60px' : 'auto' }}
                 />
               )}
               {emptyGroups.length > 0 && (
                 <>
                   <div
-                    style={{ padding: '6px 8px', cursor: 'pointer', fontSize: 12, color: '#888', userSelect: 'none' }}
+                    style={{ padding: '6px 8px', cursor: 'pointer', fontSize: 12, color: 'var(--theme-text-muted)', userSelect: 'none' }}
                     onClick={() => setShowInactiveGroups(v => !v)}
                   >
                     {showInactiveGroups ? <DownOutlined style={{ fontSize: 10, marginRight: 6 }} /> : <RightOutlined style={{ fontSize: 10, marginRight: 6 }} />}
-                    Inactive Instance Groups (0/0) — {emptyGroups.length} groups
+                    {t('nodeGroups.instanceGroups.inactive', { n: emptyGroups.length })}
                   </div>
                   {showInactiveGroups && (
                     <Table
@@ -856,7 +856,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       {/* HyperPod Karpenter Resources - 通过配置控制显示 */}
       {clusterConfig.hyperpodKarpenter !== 'off' && (
       <Card
-        title="HyperPod Karpenter Resources"
+        title={t('nodeGroups.hyperpodKarpenter.title')}
         size="small"
         style={{ marginTop: 16, marginBottom: 16 }}
         extra={
@@ -867,9 +867,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               icon={<PlusOutlined />}
               disabled={!hyperpodKarpenterStatus.installed || hyperPodGroups.length === 0}
               onClick={() => setHyperpodKarpenterResourceModalVisible(true)}
-              title={!hyperpodKarpenterStatus.installed ? "Enable Karpenter in Advanced Features first" : "Add HyperPod Karpenter Resource"}
+              title={!hyperpodKarpenterStatus.installed ? t('nodeGroups.hyperpodKarpenter.enableFirst') : t('nodeGroups.hyperpodKarpenter.addResourceTitle')}
             >
-              Add Resource
+              {t('nodeGroups.hyperpodKarpenter.addResource')}
             </Button>
           </Space>
         }
@@ -890,7 +890,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               render: (text) => <Text>{text}</Text>
             },
             {
-              title: 'Status',
+              title: t('common.field.status'),
               dataIndex: 'status',
               key: 'status',
               render: (status) => (
@@ -900,7 +900,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               )
             },
             {
-              title: 'Instance Group',
+              title: t('nodeGroups.hyperpodKarpenter.instanceGroup'),
               dataIndex: 'nodeClassRef',
               key: 'instanceGroup',
               render: (nodeClassRef) => {
@@ -911,7 +911,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               }
             },
             {
-              title: 'Instance Types',
+              title: t('nodeGroups.columns.instanceTypes'),
               dataIndex: 'nodeClassRef',
               key: 'instanceTypes',
               render: (nodeClassRef) => {
@@ -921,7 +921,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               }
             },
             {
-              title: 'Capacity Type',
+              title: t('nodeGroups.columns.capacityType'),
               dataIndex: 'nodeClassRef',
               key: 'capacityType',
               render: (nodeClassRef) => {
@@ -936,7 +936,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               }
             },
             {
-              title: 'Actions',
+              title: t('common.field.actions'),
               key: 'actions',
               width: 160,
               render: (_, record) => {
@@ -946,7 +946,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 <Space>
                   {igName && (
                     <Button size="small" icon={<SettingOutlined />} onClick={() => handleOpenNodeClaimModal(igName)}>
-                      Manage
+                      {t('nodeGroups.hyperpodKarpenter.manage')}
                     </Button>
                   )}
                   <Button
@@ -964,20 +964,20 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                       const data = await response.json();
                       
                       if (response.ok) {
-                        message.success(`NodePool ${record.name} deleted`);
+                        message.success(t('nodeGroups.hyperpodKarpenter.nodePoolDeleted', { name: record.name }));
                         await fetchHyperPodKarpenterResources();
                       } else {
-                        message.error(`Failed to delete: ${data.error || 'Unknown error'}`);
+                        message.error(t('nodeGroups.hyperpodKarpenter.deleteFailed', { error: data.error || t('common.error.unknown') }));
                       }
                     } catch (error) {
                       console.error('Error deleting NodePool:', error);
-                      message.error(`Error: ${error.message}`);
+                      message.error(t('nodeGroups.hyperpodKarpenter.deleteError', { error: error.message }));
                     } finally {
                       setDeletingNodePool(null);
                     }
                   }}
                 >
-                  Delete
+                  {t('common.action.delete')}
                 </Button>
                 </Space>
                 );
@@ -988,7 +988,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           size="small"
           pagination={false}
           loading={hyperpodKarpenterLoading}
-          locale={{ emptyText: 'No HyperPod Karpenter Resources' }}
+          locale={{ emptyText: t('nodeGroups.hyperpodKarpenter.empty') }}
           style={{ minHeight: hyperpodKarpenterResources.nodePools.length === 0 ? '60px' : 'auto' }}
         />
       </Card>
@@ -998,7 +998,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
 
       <Modal
-        title={`Scale ${scaleTarget?.type === 'eks' ? 'EKS Node Group' : 'HyperPod Instance Group'}: ${scaleTarget?.name}`}
+        title={scaleTarget?.type === 'eks'
+          ? t('nodeGroups.scale.titleEks', { name: scaleTarget?.name })
+          : t('nodeGroups.scale.titleHyperPod', { name: scaleTarget?.name })}
         open={scaleModalVisible}
         onOk={handleScaleSubmit}
         onCancel={() => {
@@ -1006,7 +1008,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           setScaleModalVisible(false);
           form.resetFields();
         }}
-        okText="Update"
+        okText={t('common.action.update')}
         confirmLoading={scaleLoading}
         cancelButtonProps={{ disabled: scaleLoading }}
       >
@@ -1015,22 +1017,22 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
             <>
               <Form.Item
                 name="minSize"
-                label="Minimum Size"
-                rules={[{ required: true, message: 'Please input minimum size' }]}
+                label={t('nodeGroups.scale.minSize')}
+                rules={[{ required: true, message: t('nodeGroups.scale.minSizeRequired') }]}
               >
                 <InputNumber min={0} max={100} style={{ width: '100%' }} />
               </Form.Item>
               <Form.Item
                 name="maxSize"
-                label="Maximum Size"
-                rules={[{ required: true, message: 'Please input maximum size' }]}
+                label={t('nodeGroups.scale.maxSize')}
+                rules={[{ required: true, message: t('nodeGroups.scale.maxSizeRequired') }]}
               >
                 <InputNumber min={1} max={100} style={{ width: '100%' }} />
               </Form.Item>
               <Form.Item
                 name="desiredSize"
-                label="Desired Size"
-                rules={[{ required: true, message: 'Please input desired size' }]}
+                label={t('nodeGroups.scale.desiredSize')}
+                rules={[{ required: true, message: t('nodeGroups.scale.desiredSizeRequired') }]}
               >
                 <InputNumber min={0} max={100} style={{ width: '100%' }} />
               </Form.Item>
@@ -1038,8 +1040,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           ) : (
             <Form.Item
               name="targetCount"
-              label="Target Count"
-              rules={[{ required: true, message: 'Please input target count' }]}
+              label={t('nodeGroups.scale.targetCount')}
+              rules={[{ required: true, message: t('nodeGroups.scale.targetCountRequired') }]}
             >
               <InputNumber min={0} max={100} style={{ width: '100%' }} />
             </Form.Item>
@@ -1048,27 +1050,27 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       </Modal>
 
       <Modal
-        title="Create HyperPod Cluster"
+        title={t('nodeGroups.createHyperPod.title')}
         open={createHyperPodModalVisible}
         onOk={handleCreateHyperPod}
         onCancel={() => {
           setCreateHyperPodModalVisible(false);
           hyperPodForm.resetFields();
         }}
-        okText="Create"
+        okText={t('common.action.create')}
         width={700}
       >
         <Form form={hyperPodForm} layout="vertical">
           <div style={{ display: 'flex', gap: '16px' }}>
             <Form.Item
-              label="EKS Cluster Name"
+              label={t('nodeGroups.createHyperPod.eksClusterName')}
               style={{ flex: 1 }}
             >
               <Input value={clusterInfo.eksClusterName} disabled />
             </Form.Item>
 
             <Form.Item
-              label="Region"
+              label={t('common.field.region')}
               style={{ flex: 1 }}
             >
               <Input value={clusterInfo.region} disabled />
@@ -1077,21 +1079,21 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="initInstanceGroupTag"
-            label="Instance Group Tag"
-            rules={[{ required: true, message: 'Please input instance group tag' }]}
-            extra="Used as the instance group name prefix (e.g. my-ig → my-ig-ig)"
+            label={t('nodeGroups.createHyperPod.igTag')}
+            rules={[{ required: true, message: t('nodeGroups.createHyperPod.igTagRequired') }]}
+            extra={t('nodeGroups.createHyperPod.igTagHelp')}
           >
             <Input placeholder="my-ig" />
           </Form.Item>
 
           <Form.Item
             name="AcceleratedInstanceType"
-            label="Instance Type"
+            label={t('common.field.instanceType')}
             initialValue="ml.g5.8xlarge"
-            rules={[{ required: true, message: 'Please select or input instance type' }]}
+            rules={[{ required: true, message: t('nodeGroups.form.instanceTypeRequired') }]}
           >
             <AutoComplete
-              placeholder="Select or type instance type"
+              placeholder={t('nodeGroups.form.instanceTypePlaceholder')}
               options={instanceTypeOptions.map(t => ({ value: t, label: t }))}
               filterOption={(inputValue, option) =>
                 option.value.toLowerCase().indexOf(inputValue.toLowerCase()) !== -1
@@ -1102,9 +1104,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           <div style={{ display: 'flex', gap: '16px' }}>
             <Form.Item
               name="AcceleratedInstanceCount"
-              label="Instance Count"
+              label={t('nodeGroups.form.instanceCount')}
               initialValue={1}
-              rules={[{ required: true, message: 'Please input instance count' }]}
+              rules={[{ required: true, message: t('nodeGroups.form.instanceCountRequired') }]}
               style={{ flex: 1 }}
             >
               <InputNumber min={1} max={100} style={{ width: '100%' }} />
@@ -1112,9 +1114,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
             <Form.Item
               name="AcceleratedEBSVolumeSize"
-              label="EBS Volume Size (GB)"
+              label={t('nodeGroups.form.ebsVolumeSize')}
               initialValue={500}
-              rules={[{ required: true, message: 'Please input EBS volume size' }]}
+              rules={[{ required: true, message: t('nodeGroups.createHyperPod.ebsVolumeSizeRequired') }]}
               style={{ flex: 1 }}
             >
               <InputNumber min={100} max={10000} style={{ width: '100%' }} />
@@ -1123,10 +1125,10 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="availabilityZone"
-            label="Availability Zone"
-            rules={[{ required: true, message: 'Please select availability zone' }]}
+            label={t('nodeGroups.form.availabilityZone')}
+            rules={[{ required: true, message: t('nodeGroups.form.azRequired') }]}
           >
-            <Select placeholder="Select availability zone">
+            <Select placeholder={t('nodeGroups.form.azPlaceholder')}>
               {availabilityZones.map(zone => (
                 <Select.Option key={zone.ZoneName} value={zone.ZoneName}>
                   {zone.ZoneName} ({zone.ZoneId})
@@ -1137,8 +1139,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="AcceleratedTrainingPlanArn"
-            label="Flexible Training Plan ARN (Optional)"
-            extra="Leave empty if not using flexible training plan"
+            label={t('nodeGroups.createHyperPod.trainingPlanArn')}
+            extra={t('nodeGroups.createHyperPod.trainingPlanHelp')}
           >
             <Input placeholder="arn:aws:sagemaker:region:account:training-plan/..." />
           </Form.Item>
@@ -1146,8 +1148,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           <Divider style={{ margin: '16px 0 8px 0' }} />
           
           <details style={{ marginBottom: 8 }}>
-            <summary style={{ cursor: 'pointer', color: '#888', marginBottom: 8 }}>
-              (Optional) Compute Subnet ID
+            <summary style={{ cursor: 'pointer', color: 'var(--theme-text-muted)', marginBottom: 8 }}>
+              {t('nodeGroups.createHyperPod.computeSubnetId')}
             </summary>
             <Form.Item
               name="computeSubnetId"
@@ -1160,7 +1162,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       </Modal>
 
       <Modal
-        title="Add Instance Group"
+        title={t('nodeGroups.instanceGroups.add')}
         open={addInstanceGroupModalVisible}
         onOk={handleAddInstanceGroup}
         onCancel={() => {
@@ -1168,7 +1170,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           setAddInstanceGroupModalVisible(false);
           instanceGroupForm.resetFields();
         }}
-        okText="Add Instance Group"
+        okText={t('nodeGroups.instanceGroups.add')}
         confirmLoading={addInstanceGroupLoading}
         cancelButtonProps={{ disabled: addInstanceGroupLoading }}
         okButtonProps={{
@@ -1179,9 +1181,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         <Form form={instanceGroupForm} layout="vertical">
           <Form.Item
             name="instanceGroupName"
-            label="Instance Group Name"
-            rules={[{ required: true, message: 'Please input instance group name' }]}
-            extra="Name for the new instance group"
+            label={t('nodeGroups.columns.instanceGroupName')}
+            rules={[{ required: true, message: t('nodeGroups.addInstanceGroup.nameRequired') }]}
+            extra={t('nodeGroups.addInstanceGroup.nameHelp')}
           >
             <Input placeholder="compute-group-new" />
           </Form.Item>
@@ -1189,12 +1191,12 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           <div style={{ display: 'flex', gap: '16px' }}>
             <Form.Item
               name="instanceType"
-              label="Instance Type"
-              rules={[{ required: true, message: 'Please select or input instance type' }]}
+              label={t('common.field.instanceType')}
+              rules={[{ required: true, message: t('nodeGroups.form.instanceTypeRequired') }]}
               style={{ flex: 1 }}
             >
               <AutoComplete
-                placeholder="Select or type instance type"
+                placeholder={t('nodeGroups.form.instanceTypePlaceholder')}
                 options={instanceTypeOptions.map(t => ({ value: t, label: t }))}
                 filterOption={(inputValue, option) =>
                   option.value.toLowerCase().indexOf(inputValue.toLowerCase()) !== -1
@@ -1204,9 +1206,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
             <Form.Item
               name="instanceCount"
-              label="Instance Count"
+              label={t('nodeGroups.form.instanceCount')}
               initialValue={1}
-              rules={[{ required: true, message: 'Please input instance count' }]}
+              rules={[{ required: true, message: t('nodeGroups.form.instanceCountRequired') }]}
               style={{ flex: 1 }}
             >
               <InputNumber min={0} max={100} style={{ width: '100%' }} />
@@ -1215,10 +1217,10 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="availabilityZone"
-            label="Availability Zone"
-            rules={[{ required: true, message: 'Please select availability zone' }]}
+            label={t('nodeGroups.form.availabilityZone')}
+            rules={[{ required: true, message: t('nodeGroups.form.azRequired') }]}
           >
-            <Select placeholder="Select availability zone" loading={!availabilityZones.length}>
+            <Select placeholder={t('nodeGroups.form.azPlaceholder')} loading={!availabilityZones.length}>
               {availabilityZones.map(az => (
                 <Select.Option key={az.ZoneName} value={az.ZoneName}>
                   {az.ZoneName} ({az.ZoneId})
@@ -1229,17 +1231,17 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="volumeSize"
-            label="EBS Volume Size (GB)"
+            label={t('nodeGroups.form.ebsVolumeSize')}
             initialValue={300}
-            rules={[{ required: true, message: 'Please input volume size' }]}
-            extra="EBS volume size in GB"
+            rules={[{ required: true, message: t('nodeGroups.addInstanceGroup.volumeSizeRequired') }]}
+            extra={t('nodeGroups.addInstanceGroup.volumeSizeHelp')}
           >
             <InputNumber min={100} max={16000} style={{ width: '100%' }} />
           </Form.Item>
 
           <Form.Item
             name="isSpot"
-            label="Use HyperPod Spot Instances"
+            label={t('nodeGroups.addInstanceGroup.useSpot')}
             valuePropName="checked"
           >
             <Switch />
@@ -1247,8 +1249,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
           <Form.Item
             name="trainingPlanArn"
-            label="Training Plan ARN (Optional)"
-            extra="Provide Training Plan ARN if already in valid state."
+            label={t('nodeGroups.addInstanceGroup.trainingPlanArn')}
+            extra={t('nodeGroups.addInstanceGroup.trainingPlanHelp')}
           >
             <Input placeholder="arn:aws:sagemaker:region:account:training-plan/..." />
           </Form.Item>
@@ -1256,15 +1258,15 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           {/* EFA-only：仅当所选机型支持（多网卡 EFA 机型）时才显示。创建时定死、不可变。 */}
           {efaOnlyEligible && (
             <details style={{ marginBottom: 8 }}>
-              <summary style={{ cursor: 'pointer', color: '#888', marginBottom: 8 }}>
-                (Optional) Advanced network
+              <summary style={{ cursor: 'pointer', color: 'var(--theme-text-muted)', marginBottom: 8 }}>
+                {t('nodeGroups.addInstanceGroup.advancedNetwork')}
               </summary>
               <Form.Item
                 name="efaOnly"
-                label="EFA-only network interface"
+                label={t('nodeGroups.addInstanceGroup.efaOnly')}
                 valuePropName="checked"
                 style={{ marginTop: 8, marginBottom: 0 }}
-                extra="Use EFA-only interfaces (EFA device without ENA IP networking) to avoid subnet IP exhaustion in large clusters. Fixed at creation time and cannot be changed afterwards."
+                extra={t('nodeGroups.addInstanceGroup.efaOnlyHelp')}
               >
                 <Switch />
               </Form.Item>
@@ -1272,15 +1274,15 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           )}
 
           <details style={{ marginBottom: 8 }}>
-            <summary style={{ cursor: 'pointer', color: '#888', marginBottom: 8 }}>
-              (Optional) Create new subnet
+            <summary style={{ cursor: 'pointer', color: 'var(--theme-text-muted)', marginBottom: 8 }}>
+              {t('nodeGroups.addInstanceGroup.newSubnetSection')}
             </summary>
             <Form.Item
               name="newSubnet"
-              label="Create a new subnet for this instance group"
+              label={t('nodeGroups.addInstanceGroup.newSubnet')}
               valuePropName="checked"
               style={{ marginTop: 8, marginBottom: 0 }}
-              extra="Creates a new subnet (hp-compute-{yymmdd}-{az}-{hash}) to avoid IP exhaustion. You maintain it yourself — it's not deleted with the instance group. Enabling this clears any existing subnet selection."
+              extra={t('nodeGroups.addInstanceGroup.newSubnetHelp')}
             >
               <Switch />
             </Form.Item>
@@ -1292,42 +1294,42 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 <Alert
                   type="info"
                   showIcon
-                  message="Select an availability zone to determine the compute subnet."
+                  message={t('nodeGroups.addInstanceGroup.selectAzFirst')}
                 />
               ) : privateSubnetsLoading ? (
                 <div style={{ padding: '8px 0' }}>
-                  <Spin size="small" /> <Text type="secondary">Loading private subnets...</Text>
+                  <Spin size="small" /> <Text type="secondary">{t('nodeGroups.addInstanceGroup.loadingSubnets')}</Text>
                 </div>
               ) : privateSubnetsError ? (
                 <Alert
                   type="error"
                   showIcon
-                  message="Unable to load private subnets"
+                  message={t('nodeGroups.addInstanceGroup.subnetsLoadFailed')}
                   description={privateSubnetsError}
                 />
               ) : addIgSubnetSelection.matchingSubnets.length === 0 ? (
                 <Alert
                   type="info"
                   showIcon
-                  message={`No private subnet exists in ${addIgAz}`}
-                  description={`A shared compute subnet (hp-compute-${addIgAz}) will be created automatically.`}
+                  message={t('nodeGroups.addInstanceGroup.noPrivateSubnet', { az: addIgAz })}
+                  description={t('nodeGroups.addInstanceGroup.sharedSubnetAuto', { az: addIgAz })}
                 />
               ) : (
                 <Form.Item
                   name="subnetId"
-                  label="Compute Subnet"
+                  label={t('nodeGroups.addInstanceGroup.computeSubnet')}
                   rules={addIgSubnetSelection.requiresSelection
-                    ? [{ required: true, message: 'Please select a private subnet' }]
+                    ? [{ required: true, message: t('nodeGroups.addInstanceGroup.subnetRequired') }]
                     : []}
                   extra={addIgSubnetSelection.requiresSelection
-                    ? 'Multiple private subnets exist in this availability zone. Select one for the new instance group.'
-                    : 'The only private subnet in this availability zone is selected automatically.'}
+                    ? t('nodeGroups.addInstanceGroup.subnetMultiple')
+                    : t('nodeGroups.addInstanceGroup.subnetSingle')}
                 >
                   <Select
                     disabled={!addIgSubnetSelection.requiresSelection}
                     showSearch
                     optionFilterProp="label"
-                    placeholder="Select a private subnet"
+                    placeholder={t('nodeGroups.addInstanceGroup.subnetPlaceholder')}
                     options={addIgSubnetSelection.matchingSubnets.map(subnet => ({
                       value: subnet.subnetId,
                       label: `${subnet.name} — ${subnet.subnetId} (${subnet.cidrBlock})`
@@ -1341,7 +1343,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       </Modal>
 
       <Modal
-        title="Create EKS Node Group"
+        title={t('nodeGroups.eksCreate.title')}
         open={createEksNodeGroupModalVisible}
         onCancel={() => setCreateEksNodeGroupModalVisible(false)}
         footer={null}
@@ -1357,7 +1359,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
       {/* HyperPod Karpenter Resource Modal */}
       <Modal
-        title="Add HyperPod Karpenter Resource"
+        title={t('nodeGroups.hyperpodKarpenter.addResourceTitle')}
         open={hyperpodKarpenterResourceModalVisible}
         onOk={handleCreateHyperPodKarpenterResource}
         onCancel={() => {
@@ -1368,9 +1370,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         width={600}
       >
         <div style={{ marginBottom: 16 }}>
-          <Text>Select HyperPod Instance Groups (multi-select for cross-AZ scheduling):</Text>
+          <Text>{t('nodeGroups.hyperpodKarpenter.selectGroups')}</Text>
           <br />
-          <Text type="secondary" style={{ fontSize: 12 }}>Up to 10 instance groups per NodeClass. Already managed groups are disabled.</Text>
+          <Text type="secondary" style={{ fontSize: 12 }}>{t('nodeGroups.hyperpodKarpenter.selectGroupsHelp')}</Text>
         </div>
         <Checkbox.Group
           value={selectedInstanceGroups}
@@ -1388,8 +1390,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                     <Tag color={group.capacityType === 'on-demand' ? 'green' : 'orange'}>
                       {group.capacityType === 'on-demand' ? 'OD' : 'Spot'}
                     </Tag>
-                    <Text type="secondary">({group.currentCount} nodes)</Text>
-                    {isManaged && <Tag color="blue">Managed</Tag>}
+                    <Text type="secondary">{t('nodeGroups.hyperpodKarpenter.nodeCount', { n: group.currentCount })}</Text>
+                    {isManaged && <Tag color="blue">{t('nodeGroups.hyperpodKarpenter.managed')}</Tag>}
                   </Space>
                 </Checkbox>
               );
@@ -1397,7 +1399,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           </Space>
         </Checkbox.Group>
         {hyperPodGroups.length === 0 && (
-          <Text type="secondary">No instance groups available</Text>
+          <Text type="secondary">{t('nodeGroups.hyperpodKarpenter.noGroups')}</Text>
         )}
       </Modal>
 
@@ -1415,21 +1417,21 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           rowKey="name"
           size="small"
           pagination={false}
-          locale={{ emptyText: 'No NodeClaims' }}
+          locale={{ emptyText: t('nodeGroups.hyperpodKarpenter.noNodeClaims') }}
           columns={[
             { title: 'NodeClaim', dataIndex: 'name', key: 'name', render: t => <Text strong>{t}</Text> },
-            { title: 'Node', dataIndex: 'nodeName', key: 'nodeName' },
-            { title: 'Type', dataIndex: 'instanceType', key: 'instanceType' },
-            { title: 'AZ', dataIndex: 'zone', key: 'zone' },
-            { title: 'Status', key: 'status', render: (_, r) => (
+            { title: t('common.field.node'), dataIndex: 'nodeName', key: 'nodeName' },
+            { title: t('common.field.type'), dataIndex: 'instanceType', key: 'instanceType' },
+            { title: t('nodeGroups.columns.az'), dataIndex: 'zone', key: 'zone' },
+            { title: t('common.field.status'), key: 'status', render: (_, r) => (
               <Space>
-                <Tag color={r.ready ? 'success' : 'warning'}>{r.ready ? 'Ready' : 'Pending'}</Tag>
+                <Tag color={r.ready ? 'success' : 'warning'}>{r.ready ? t('nodeGroups.hyperpodKarpenter.ready') : t('nodeGroups.hyperpodKarpenter.pending')}</Tag>
                 {r.drifted && <Tag color="orange">Drifted</Tag>}
               </Space>
             )},
-            { title: 'Actions', key: 'actions', width: 140, render: (_, r) => (
+            { title: t('common.field.actions'), key: 'actions', width: 140, render: (_, r) => (
               <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDeleteNodeClaim(r.name)}>
-                Drain & Remove
+                {t('nodeGroups.hyperpodKarpenter.drainOk')}
               </Button>
             )}
           ]}

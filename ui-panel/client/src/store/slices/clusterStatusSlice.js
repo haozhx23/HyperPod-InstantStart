@@ -17,6 +17,7 @@ export const fetchClusterStatus = createAsyncThunk(
 
       return {
         nodes: data.nodes || [],
+        neuronPending: data.neuronPending || [],
         timestamp: new Date().toISOString()
       };
     } catch (error) {
@@ -90,6 +91,9 @@ const clusterStatusSlice = createSlice({
   initialState: {
     // 集群节点数据
     nodes: [],
+
+    // 集群级 Neuron 待调度量，按 (unit, lnc) 分组；GPU 的在 pendingGPUs
+    neuronPending: [],
 
     // Pending GPUs 统计
     pendingGPUs: 0,
@@ -174,6 +178,7 @@ const clusterStatusSlice = createSlice({
       .addCase(fetchClusterStatus.fulfilled, (state, action) => {
         state.loading = false;
         state.nodes = action.payload.nodes;
+        state.neuronPending = action.payload.neuronPending;
         state.lastUpdate = action.payload.timestamp;
 
         // 自动更新统计信息
@@ -184,6 +189,7 @@ const clusterStatusSlice = createSlice({
         state.error = action.payload;
         // 清空旧数据，避免显示过期信息
         state.nodes = [];
+        state.neuronPending = [];
         state.stats = {
           totalNodes: 0,
           readyNodes: 0,
@@ -226,6 +232,7 @@ const clusterStatusSlice = createSlice({
         state.error = action.payload;
         // 清空旧数据，避免显示过期信息
         state.nodes = [];
+        state.neuronPending = [];
         state.stats = {
           totalNodes: 0,
           readyNodes: 0,

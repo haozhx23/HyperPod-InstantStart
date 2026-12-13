@@ -1,5 +1,7 @@
 # RayJob (generic): 通用 .sh 入口，无框架绑定。
 # Ray 自身管理 rank / 节点通信，用户 sh 里用 python3 + ray init 即可。
+# rayVersion 必须与镜像内的 Ray 一致：KubeRay 1.6 对 2.53.0 及以上用 HTTP 健康检查，更低版本用 wget exec 探针。
+# /s3 和 /fsx 由面板勾选的存储挂载追加到 head 和 worker（trainingPatches.storageMountPatches）。
 apiVersion: ray.io/v1
 kind: RayJob
 metadata:
@@ -17,7 +19,7 @@ spec:
         - name: ray-job-submitter
           image: "${DOCKER_IMAGE}"
   rayClusterSpec:
-    rayVersion: '2.9.0'
+    rayVersion: '${RAY_VERSION}'
     headGroupSpec:
       rayStartParams:
         dashboard-host: '0.0.0.0'
@@ -47,11 +49,6 @@ spec:
                 - name: NCCL_SOCKET_IFNAME
                   value: "eth0"
               volumeMounts:
-                - name: persistent-storage-s3
-                  mountPath: /s3
-                  readOnly: false
-                - name: persistent-storage-fsx
-                  mountPath: /fsx
                 - name: shmem
                   mountPath: /dev/shm
                 - name: local
@@ -73,12 +70,6 @@ spec:
             - name: inst-nvme
               hostPath:
                 path: /opt/dlami/nvme/
-            - name: persistent-storage-s3
-              persistentVolumeClaim:
-                claimName: s3-claim
-            - name: persistent-storage-fsx
-              persistentVolumeClaim:
-                claimName: fsx-claim
     workerGroupSpecs:
       - replicas: ${WORKER_REPLICAS}
         minReplicas: 0
@@ -110,11 +101,6 @@ spec:
                   - name: NCCL_SOCKET_IFNAME
                     value: "eth0"
                 volumeMounts:
-                  - name: persistent-storage-s3
-                    mountPath: /s3
-                    readOnly: false
-                  - name: persistent-storage-fsx
-                    mountPath: /fsx
                   - name: shmem
                     mountPath: /dev/shm
                   - name: local
@@ -136,9 +122,3 @@ spec:
               - name: inst-nvme
                 hostPath:
                   path: /opt/dlami/nvme/
-              - name: persistent-storage-s3
-                persistentVolumeClaim:
-                  claimName: s3-claim
-              - name: persistent-storage-fsx
-                persistentVolumeClaim:
-                  claimName: fsx-claim

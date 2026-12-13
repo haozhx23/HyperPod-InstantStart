@@ -7,6 +7,7 @@ import {
   DatabaseOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import EnhancedModelDownloadPanel from '../components/EnhancedModelDownloadPanel';
 import S3StorageManager from '../components/S3StorageManager';
@@ -14,6 +15,7 @@ import FSxStorageManager from '../components/FSxStorageManager';
 import S3StoragePanel from '../components/S3StoragePanel';
 
 export default function StoragePage() {
+  const { t } = useTranslation();
   const [selectedStorage, setSelectedStorage] = useState('s3-claim');
   const [availableStorages, setAvailableStorages] = useState([]);
   const [s3PanelLoading, setS3PanelLoading] = useState(false);
@@ -45,12 +47,12 @@ export default function StoragePage() {
 
   return (
     <>
-      <PageHeader title="Storage" breadcrumb={['Home', 'Storage']} />
+      <PageHeader title={t('storage.page.title')} breadcrumb={[t('shell.nav.home'), t('storage.page.title')]} />
       <div style={{ padding: 16 }}>
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card
-              title="Storage Configuration"
+              title={t('storage.page.configCard')}
               className="theme-card storage"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
@@ -61,7 +63,7 @@ export default function StoragePage() {
                 items={[
                   {
                     key: 'enhanced-download',
-                    label: <Space><DownloadOutlined />HuggingFace Download</Space>,
+                    label: <Space><DownloadOutlined />{t('storage.page.tabHuggingfaceDownload')}</Space>,
                     children: (
                       <EnhancedModelDownloadPanel
                         onStorageChange={setSelectedStorage}
@@ -71,12 +73,12 @@ export default function StoragePage() {
                   },
                   {
                     key: 'storage-config',
-                    label: <Space><SettingOutlined />S3 Mount Config</Space>,
+                    label: <Space><SettingOutlined />{t('storage.page.tabS3MountConfig')}</Space>,
                     children: <S3StorageManager onStorageChange={fetchAvailableStorages} />,
                   },
                   {
                     key: 'fsx-config',
-                    label: <Space><CloudServerOutlined />FSx Lustre Config</Space>,
+                    label: <Space><CloudServerOutlined />{t('storage.fsxLustreConfig.tabLabel')}</Space>,
                     children: <FSxStorageManager onStorageChange={fetchAvailableStorages} />,
                   },
                 ]}
@@ -89,7 +91,7 @@ export default function StoragePage() {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                   <Space>
                     <DatabaseOutlined />
-                    S3 Storage Contents
+                    {t('storage.page.contentsCard')}
                     <Select
                       size="small"
                       value={selectedStorage}
@@ -109,7 +111,7 @@ export default function StoragePage() {
                     loading={s3PanelLoading}
                     size="small"
                   >
-                    Refresh
+                    {t('common.action.refresh')}
                   </Button>
                 </div>
               }

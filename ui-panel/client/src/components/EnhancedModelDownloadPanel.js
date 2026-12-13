@@ -3,11 +3,13 @@ import { Form, Input, Button, Space, Collapse, message, Select, InputNumber, Row
 import { DownloadOutlined, KeyOutlined, RobotOutlined, SettingOutlined, ReloadOutlined, DatabaseOutlined } from '@ant-design/icons';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import resourceEventBus from '../utils/resourceEventBus';
+import { useTranslation } from 'react-i18next';
 
 const { Panel } = Collapse;
 const { Option, OptGroup } = Select;
 
 const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [storages, setStorages] = useState([]);
@@ -72,19 +74,19 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       <OptGroup label="HyperPod (ml.*)">
         {instanceTypes.hyperpod.map(type => (
           <Option key={`hp-${type.type}`} value={type.type}>
-            {type.type} ({type.group}) [{type.count} nodes]
+            {t('common.instanceTypeOption', { type: type.type, group: type.group, count: type.count })}
           </Option>
         ))}
       </OptGroup>
       <OptGroup label="EC2">
         {instanceTypes.eksNodeGroup.map(type => (
           <Option key={`eks-${type.type}-${type.nodeGroup}`} value={type.type}>
-            {type.type} (NodeGroup: {type.nodeGroup}) [{type.count} nodes]
+            {t('inference.instanceType.nodeGroupOption', { type: type.type, nodeGroup: type.nodeGroup, count: type.count })}
           </Option>
         ))}
       </OptGroup>
     </>
-  ), [instanceTypes]);
+  ), [instanceTypes, t]);
 
   useEffect(() => {
     fetchStorages();
@@ -140,7 +142,9 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       const result = await response.json();
 
       if (result.success) {
-        message.success(`${repoType === 'dataset' ? 'Dataset' : 'Model'} download job created: ${result.jobName}`);
+        message.success(repoType === 'dataset'
+          ? t('inference.modelDownload.jobCreatedDataset', { job: result.jobName })
+          : t('inference.modelDownload.jobCreatedModel', { job: result.jobName }));
         
         // 触发操作刷新（旧机制，保留兼容）
         operationRefreshManager.triggerOperationRefresh('model-download', {
@@ -159,12 +163,14 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
         console.log('✅ Model download initiated and refresh triggered');
         form.resetFields();
       } else {
-        message.error(`Download failed: ${result.error}`);
+        message.error(t('inference.modelDownload.downloadFailed', { error: result.error }));
       }
     } catch (error) {
       const resourceLabel = repoType === 'dataset' ? 'dataset' : 'model';
       console.error(`❌ Error downloading ${resourceLabel}:`, error);
-      message.error(`Failed to initiate ${resourceLabel} download`);
+      message.error(repoType === 'dataset'
+        ? t('inference.modelDownload.initiateFailedDataset')
+        : t('inference.modelDownload.initiateFailedModel'));
     } finally {
       setLoading(false);
     }
@@ -189,8 +195,8 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           value={repoType}
           onChange={setRepoType}
           options={[
-            { label: <Space><RobotOutlined />Model</Space>, value: 'model' },
-            { label: <Space><DatabaseOutlined />Dataset</Space>, value: 'dataset' },
+            { label: <Space><RobotOutlined />{t('common.field.model')}</Space>, value: 'model' },
+            { label: <Space><DatabaseOutlined />{t('inference.modelDownload.dataset')}</Space>, value: 'dataset' },
           ]}
         />
       </Form.Item>
@@ -198,8 +204,8 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       {/* Model/Dataset ID */}
       <Form.Item
         name="modelId"
-        label={repoType === 'dataset' ? 'Dataset ID' : 'Model ID'}
-        rules={[{ required: true, message: `Please input ${repoType} ID` }]}
+        label={repoType === 'dataset' ? t('inference.modelDownload.datasetId') : t('inference.modelDownload.modelId')}
+        rules={[{ required: true, message: repoType === 'dataset' ? t('inference.modelDownload.datasetIdRequired') : t('inference.modelDownload.modelIdRequired') }]}
       >
         <Input
           placeholder={repoType === 'dataset'
@@ -212,8 +218,8 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       {/* 存储选择 — Refresh 按钮在 Select 右侧 */}
       <Form.Item
         name="s3Storage"
-        label="Storage Provision"
-        rules={[{ required: true, message: 'Please select storage provision' }]}
+        label={t('inference.modelDownload.storage')}
+        rules={[{ required: true, message: t('inference.modelDownload.storageRequired') }]}
       >
         <div style={{ display: 'flex', gap: 8 }}>
           <Select
@@ -222,17 +228,17 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
               form.setFieldValue('s3Storage', value);
               onStorageChange && onStorageChange(value);
             }}
-            placeholder="Select storage"
+            placeholder={t('inference.modelDownload.selectStorage')}
             style={{ flex: 1 }}
           >
-            <OptGroup label="S3 Storage">
+            <OptGroup label={t('inference.modelDownload.s3StorageGroup')}>
               {storages.map(storage => (
                 <Option key={storage.pvcName} value={storage.pvcName}>
                   {storage.name} ({storage.bucketName})
                 </Option>
               ))}
             </OptGroup>
-            <OptGroup label="FSx Lustre Storage">
+            <OptGroup label={t('inference.fsxLustreConfig.modelDownloadStorageGroup')}>
               {fsxStorages.map(storage => (
                 <Option key={storage.pvcName} value={storage.pvcName}>
                   {storage.name} ({storage.fileSystemId})
@@ -243,7 +249,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           <Button
             icon={<ReloadOutlined />}
             onClick={() => { fetchStorages(); fetchFsxStorages(); }}
-            title="Refresh storage list"
+            title={t('inference.modelDownload.refreshStorages')}
           />
         </div>
       </Form.Item>
@@ -252,8 +258,8 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
         <Alert
           type="info"
           showIcon
-          message="S3 downloads use local NVMe staging"
-          description="The selected node needs enough local NVMe capacity for the complete repository before it is copied to S3."
+          message={t('inference.modelDownload.s3StagingTitle')}
+          description={t('inference.modelDownload.s3StagingDescription')}
           style={{ marginBottom: 12 }}
         />
       )}
@@ -261,13 +267,13 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       {/* 高级配置折叠 */}
       <Collapse size="small" style={{ marginBottom: 16 }}>
         <Panel
-          header={<Space><SettingOutlined />Advanced Configuration</Space>}
+          header={<Space><SettingOutlined />{t('inference.modelDownload.advanced')}</Space>}
           key="advanced"
         >
           {/* Instance Type */}
-          <Form.Item name="instanceType" label="Instance Type">
+          <Form.Item name="instanceType" label={t('common.field.instanceType')}>
             <Select
-              placeholder="Any (no node selector)"
+              placeholder={t('inference.modelDownload.anyInstanceType')}
               loading={instanceTypesLoading}
               allowClear
               style={{ fontFamily: 'monospace' }}
@@ -285,21 +291,21 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           {/* 资源配置 */}
           <Row gutter={16}>
             <Col xs={24} sm={8}>
-              <Form.Item name="cpu" label="CPU Cores">
+              <Form.Item name="cpu" label={t('inference.modelDownload.cpuCores')}>
                 <InputNumber min={-1} max={32} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8}>
-              <Form.Item name="memory" label="Memory (GB)">
+              <Form.Item name="memory" label={t('inference.modelDownload.memoryGb')}>
                 <InputNumber min={-1} max={128} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col xs={24} sm={8}>
               <Form.Item
                 name="maxWorkers"
-                label="Parallel Files"
-                tooltip="Maximum number of files downloaded concurrently"
-                rules={[{ required: true, message: 'Please set parallel files' }]}
+                label={t('inference.modelDownload.parallelFiles')}
+                tooltip={t('inference.modelDownload.parallelFilesTooltip')}
+                rules={[{ required: true, message: t('inference.modelDownload.parallelFilesRequired') }]}
               >
                 <InputNumber min={1} max={32} precision={0} style={{ width: '100%' }} />
               </Form.Item>
@@ -310,7 +316,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           <Form.Item
             name="hfToken"
             label="HF Token"
-            tooltip="Optional — required only for private/gated models"
+            tooltip={t('inference.modelDownload.hfTokenTooltip')}
           >
             <Input.Password
               placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
@@ -329,7 +335,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           icon={<DownloadOutlined />}
           block
         >
-          Download {repoType === 'dataset' ? 'Dataset' : 'Model'}
+          {repoType === 'dataset' ? t('inference.modelDownload.downloadDataset') : t('inference.modelDownload.downloadModel')}
         </Button>
       </Form.Item>
     </Form>

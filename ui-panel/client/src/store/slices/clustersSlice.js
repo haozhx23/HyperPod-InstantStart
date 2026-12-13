@@ -17,7 +17,7 @@ export const fetchClusters = createAsyncThunk(
 // 异步操作：切换活跃集群
 export const switchCluster = createAsyncThunk(
   'clusters/switchCluster',
-  async (clusterTag, { rejectWithValue, dispatch }) => {
+  async (clusterTag, { rejectWithValue }) => {
     try {
       const response = await fetch('/api/multi-cluster/switch', {
         method: 'POST',
@@ -25,48 +25,21 @@ export const switchCluster = createAsyncThunk(
         body: JSON.stringify({ clusterTag }),
       });
 
-      if (!response.ok) throw new Error('Failed to switch cluster');
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.success === false) {
+        const error = new Error(body.error || `Failed to switch cluster (HTTP ${response.status})`);
+        error.code = body.stage || 'switch_failed';
+        error.details = body;
+        throw error;
+      }
 
-      return { clusterTag };
+      return { clusterTag, context: body.context };
     } catch (error) {
-      return rejectWithValue(error.message);
-    }
-  }
-);
-
-// 异步操作：检查依赖状态
-export const checkDependenciesStatus = createAsyncThunk(
-  'clusters/checkDependenciesStatus',
-  async (clusterTag, { rejectWithValue }) => {
-    try {
-      const response = await fetch(`/api/cluster/${clusterTag}/dependencies/status`);
-      if (!response.ok) throw new Error('Failed to check dependencies');
-      return await response.json();
-    } catch (error) {
-      return rejectWithValue(error.message);
-    }
-  }
-);
-
-// 异步操作：配置依赖
-export const configureDependencies = createAsyncThunk(
-  'clusters/configureDependencies',
-  async (clusterTag, { rejectWithValue, dispatch }) => {
-    try {
-      const response = await fetch('/api/cluster/configure-dependencies', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clusterTag }),
+      return rejectWithValue({
+        message: error.message,
+        code: error.code,
+        details: error.details
       });
-
-      if (!response.ok) throw new Error('Failed to configure dependencies');
-
-      // 配置后重新检查状态
-      dispatch(checkDependenciesStatus(clusterTag));
-
-      return await response.json();
-    } catch (error) {
-      return rejectWithValue(error.message);
     }
   }
 );
@@ -76,20 +49,9 @@ const clustersSlice = createSlice({
   initialState: {
     list: [],
     activeCluster: null,
-    dependencies: {
-      configured: false,
-      components: {
-        helmDependencies: false,
-        nlbController: false,
-        s3CsiDriver: false,
-        kuberayOperator: false,
-        certManager: false
-      }
-    },
     creatingClusters: {},
     loading: false,
-    error: null,
-    configuring: false
+    error: null
   },
   reducers: {
     // 直接更新创建中集群的状态
@@ -130,28 +92,6 @@ const clustersSlice = createSlice({
       })
       .addCase(switchCluster.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload;
-      })
-
-    // 处理依赖状态检查
-      .addCase(checkDependenciesStatus.fulfilled, (state, action) => {
-        state.dependencies = action.payload.dependencies;
-        // 当状态不再是 configuring 时，才关闭 loading 状态
-        if (action.payload.dependencies?.status !== 'configuring') {
-          state.configuring = false;
-        }
-      })
-
-    // 处理依赖配置
-      .addCase(configureDependencies.pending, (state) => {
-        state.configuring = true;
-      })
-      .addCase(configureDependencies.fulfilled, (state) => {
-        // 不在这里设置 configuring = false
-        // 等 checkDependenciesStatus 返回实际状态后再决定
-      })
-      .addCase(configureDependencies.rejected, (state, action) => {
-        state.configuring = false;
         state.error = action.payload;
       });
   },

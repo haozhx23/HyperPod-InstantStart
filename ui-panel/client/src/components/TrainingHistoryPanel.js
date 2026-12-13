@@ -17,6 +17,8 @@ import {
   Form,
   Input
 } from 'antd';
+import { useTranslation, Trans } from 'react-i18next';
+import { localeTag } from '../i18n';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import { 
   ReloadOutlined,
@@ -37,6 +39,7 @@ const { Text, Title } = Typography;
 const { Panel } = Collapse;
 
 const TrainingHistoryPanel = () => {
+  const { t } = useTranslation();
   const [trainingHistory, setTrainingHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedRun, setSelectedRun] = useState(null);
@@ -61,12 +64,12 @@ const TrainingHistoryPanel = () => {
       if (result.success) {
         setTrainingHistory(result.data || []);
       } else {
-        message.error(`Failed to fetch training history: ${result.error}`);
+        message.error(t('trainingHistory.list.fetchFailedDetail', { error: result.error }));
         setTrainingHistory([]);
       }
     } catch (error) {
       console.error('Error fetching training history:', error);
-      message.error('Failed to fetch training history');
+      message.error(t('trainingHistory.list.fetchFailed'));
       setTrainingHistory([]);
     } finally {
       setLoading(false);
@@ -144,15 +147,15 @@ const TrainingHistoryPanel = () => {
       if (result.success) {
         setMlflowConfig(values);
         setConfigModalVisible(false);
-        message.success('MLflow configuration saved successfully');
+        message.success(t('trainingHistory.config.saved'));
         // 重新获取训练历史数据
         fetchTrainingHistory();
       } else {
-        message.error(`Failed to save configuration: ${result.error}`);
+        message.error(t('trainingHistory.config.saveFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error saving MLflow config:', error);
-      message.error('Failed to save MLflow configuration');
+      message.error(t('trainingHistory.config.saveFailed'));
     }
   };
 
@@ -204,14 +207,14 @@ const TrainingHistoryPanel = () => {
       const result = await response.json();
       
       if (result.success) {
-        message.success('MLflow authentication configured successfully');
+        message.success(t('trainingHistory.auth.configured'));
         setConfigModalVisible(false);
       } else {
-        message.error(`Failed to configure MLflow authentication: ${result.error}`);
+        message.error(t('trainingHistory.auth.configFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error configuring MLflow authentication:', error);
-      message.error('Failed to configure MLflow authentication');
+      message.error(t('trainingHistory.auth.configFailed'));
     } finally {
       setConfigAuthLoading(false);
     }
@@ -233,15 +236,15 @@ const TrainingHistoryPanel = () => {
       const result = await response.json();
       
       if (result.success) {
-        message.success('MLflow Tracking Server created successfully');
+        message.success(t('trainingHistory.trackingServer.created'));
         setCreateTrackingServerModalVisible(false);
         createTrackingServerForm.resetFields();
       } else {
-        message.error(`Failed to create tracking server: ${result.error}`);
+        message.error(t('trainingHistory.trackingServer.createFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error creating tracking server:', error);
-      message.error('Failed to create tracking server');
+      message.error(t('trainingHistory.trackingServer.createFailed'));
     } finally {
       setCreateTrackingServerLoading(false);
     }
@@ -269,16 +272,16 @@ const TrainingHistoryPanel = () => {
       console.log('Sync response:', result);
       
       if (result.success) {
-        message.success('Successfully synced to shared MLflow server');
+        message.success(t('trainingHistory.sync.succeeded'));
         console.log('Sync successful:', result);
         syncForm.resetFields();
       } else {
-        message.error(`Sync failed: ${result.error}`);
+        message.error(t('trainingHistory.sync.failedDetail', { error: result.error }));
         console.error('Sync failed:', result);
       }
     } catch (error) {
       console.error('Error syncing to shared MLflow:', error);
-      message.error('Failed to sync to shared MLflow server');
+      message.error(t('trainingHistory.sync.failed'));
     } finally {
       setSyncLoading(false);
     }
@@ -300,20 +303,20 @@ const TrainingHistoryPanel = () => {
       const result = await response.json();
       
       if (result.success) {
-        message.success(`Connection successful! Found ${result.experiments_count} experiments.`);
+        message.success(t('trainingHistory.config.testSucceeded', { n: result.experiments_count }));
       } else {
-        message.error(`Connection failed: ${result.error}`);
+        message.error(t('trainingHistory.config.testFailedDetail', { error: result.error }));
       }
     } catch (error) {
       console.error('Error testing MLflow connection:', error);
-      message.error('Failed to test MLflow connection');
+      message.error(t('trainingHistory.config.testFailed'));
     }
   };
 
   // CSV下载功能
   const downloadCSV = () => {
     if (!trainingHistory || trainingHistory.length === 0) {
-      message.warning('No data to download');
+      message.warning(t('trainingHistory.list.noDataToDownload'));
       return;
     }
 
@@ -404,7 +407,7 @@ const TrainingHistoryPanel = () => {
     link.click();
     document.body.removeChild(link);
     
-    message.success(`Downloaded ${trainingHistory.length} training records to CSV`);
+    message.success(t('trainingHistory.list.csvDownloaded', { n: trainingHistory.length }));
   };
 
   const showRunDetails = (record) => {
@@ -431,7 +434,7 @@ const TrainingHistoryPanel = () => {
   };
 
   const formatDuration = (duration) => {
-    if (!duration) return 'N/A';
+    if (!duration) return t('common.state.notAvailable');
     
     // 解析duration字符串，例如 "0:45:30.123456"
     const parts = duration.split(':');
@@ -453,11 +456,11 @@ const TrainingHistoryPanel = () => {
   };
 
   const formatDateTime = (dateTimeStr) => {
-    if (!dateTimeStr) return 'N/A';
+    if (!dateTimeStr) return t('common.state.notAvailable');
     
     try {
       const date = new Date(dateTimeStr);
-      return date.toLocaleString();
+      return date.toLocaleString(localeTag());
     } catch (e) {
       return dateTimeStr;
     }
@@ -479,12 +482,12 @@ const TrainingHistoryPanel = () => {
   // 格式化标题，为长标题添加换行
   const getFormattedTitle = (tagKey) => {
     const titleMap = {
-      'instance_type': 'Instance\nType',
-      'replica_count': 'Replica\nCount', 
-      'proc_per_node': 'Proc Per\nNode',
-      'batch_size': 'Batch\nSize',
-      'cutoff_len': 'Cutoff\nLen',
-      'deepspeed_conf': 'Zero\nConf'
+      'instance_type': t('trainingHistory.columns.instanceType'),
+      'replica_count': t('trainingHistory.columns.replicaCount'), 
+      'proc_per_node': t('trainingHistory.columns.procPerNode'),
+      'batch_size': t('trainingHistory.columns.batchSize'),
+      'cutoff_len': t('trainingHistory.columns.cutoffLen'),
+      'deepspeed_conf': t('trainingHistory.columns.zeroConf')
     };
     
     if (titleMap[tagKey]) {
@@ -588,7 +591,7 @@ const TrainingHistoryPanel = () => {
 
   const columns = [
     {
-      title: 'Experiment',
+      title: t('trainingHistory.columns.experiment'),
       dataIndex: 'experiment_name',
       key: 'experiment_name',
       width: 120,
@@ -602,7 +605,7 @@ const TrainingHistoryPanel = () => {
     {
       title: (
         <div style={{ textAlign: 'center', lineHeight: '1.2' }}>
-          Run<br/>Name
+          <Trans i18nKey="trainingHistory.columns.runName" components={{ br: <br /> }} />
         </div>
       ),
       dataIndex: 'run_name',
@@ -616,7 +619,7 @@ const TrainingHistoryPanel = () => {
       ),
     },
     {
-      title: 'Status',
+      title: t('common.field.status'),
       dataIndex: 'status',
       key: 'status',
       width: 80,
@@ -627,7 +630,7 @@ const TrainingHistoryPanel = () => {
     {
       title: (
         <Space>
-          <ThunderboltOutlined style={{ color: '#faad14' }} />
+          <ThunderboltOutlined style={{ color: 'var(--theme-warning-text)' }} />
           Samples/s
         </Space>
       ),
@@ -641,20 +644,20 @@ const TrainingHistoryPanel = () => {
         
         // 根据样本处理速度设置不同的颜色和样式
         let textColor = '#1890ff'; // 默认蓝色
-        let backgroundColor = '#e6f7ff';
+        let backgroundColor = 'var(--theme-info-bg)';
         let borderColor = '#91d5ff';
         
         if (value >= 2.0) {
           textColor = '#389e0d'; // 深绿色 - 高效
-          backgroundColor = '#f6ffed';
+          backgroundColor = 'var(--theme-success-bg)';
           borderColor = '#b7eb8f';
         } else if (value >= 1.0) {
           textColor = '#d48806'; // 深橙色 - 中等
-          backgroundColor = '#fffbe6';
+          backgroundColor = 'var(--theme-warning-bg)';
           borderColor = '#ffd666';
         } else if (value < 0.5) {
           textColor = '#cf1322'; // 深红色 - 较慢
-          backgroundColor = '#fff2f0';
+          backgroundColor = 'var(--theme-error-bg)';
           borderColor = '#ffadd2';
         }
         
@@ -686,7 +689,7 @@ const TrainingHistoryPanel = () => {
     {
       title: (
         <div style={{ textAlign: 'center', lineHeight: '1.2' }}>
-          Start<br/>Time
+          <Trans i18nKey="trainingHistory.columns.startTime" components={{ br: <br /> }} />
         </div>
       ),
       dataIndex: 'start_time',
@@ -699,7 +702,7 @@ const TrainingHistoryPanel = () => {
       ),
     },
     {
-      title: 'Duration',
+      title: t('trainingHistory.columns.duration'),
       dataIndex: 'duration',
       key: 'duration',
       width: 80,
@@ -708,7 +711,7 @@ const TrainingHistoryPanel = () => {
       ),
     },
     {
-      title: 'Actions',
+      title: t('common.field.actions'),
       key: 'actions',
       width: 100,
       fixed: 'right',
@@ -718,7 +721,7 @@ const TrainingHistoryPanel = () => {
           onClick={() => showRunDetails(record)}
           size="small"
         >
-          Details
+          {t('common.action.details')}
         </Button>
       ),
     },
@@ -730,7 +733,7 @@ const TrainingHistoryPanel = () => {
         title={
           <Space>
             <ExperimentOutlined />
-            Training History
+            {t('trainingHistory.page.title')}
             {loading && <Spin size="small" />}
           </Space>
         }
@@ -749,14 +752,14 @@ const TrainingHistoryPanel = () => {
             <Button
               icon={<SettingOutlined />}
               onClick={showConfigModal}
-              title="Configure MLflow Settings"
+              title={t('trainingHistory.list.configTooltip')}
             >
-              Config
+              {t('trainingHistory.list.config')}
             </Button>
             <Button
               icon={<DownloadOutlined />}
               onClick={downloadCSV}
-              title="Download training history as CSV"
+              title={t('trainingHistory.list.csvTooltip')}
               disabled={!trainingHistory || trainingHistory.length === 0}
             >
               CSV
@@ -766,7 +769,7 @@ const TrainingHistoryPanel = () => {
               onClick={manualRefresh}
               loading={loading}
             >
-              Refresh
+              {t('common.action.refresh')}
             </Button>
           </Space>
         }
@@ -781,7 +784,7 @@ const TrainingHistoryPanel = () => {
             showSizeChanger: true,
             showQuickJumper: true,
             showTotal: (total, range) => 
-              `${range[0]}-${range[1]} of ${total} training runs`,
+              t('trainingHistory.list.showTotal', { from: range[0], to: range[1], total }),
           }}
           locale={{
             emptyText: (
@@ -789,10 +792,10 @@ const TrainingHistoryPanel = () => {
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description={
                   loading && !hasInitialLoad ? 
-                    "Loading training history from MLflow..." : 
+                    t('trainingHistory.list.loading') : 
                     (hasInitialLoad ? 
-                      "No training history found" : 
-                      "Loading training history from MLflow..."
+                      t('trainingHistory.list.empty') : 
+                      t('trainingHistory.list.loading')
                     )
                 }
               />
@@ -823,7 +826,7 @@ const TrainingHistoryPanel = () => {
 
       {/* 创建Tracking Server Modal */}
       <Modal
-        title="Create MLflow Tracking Server"
+        title={t('trainingHistory.trackingServer.title')}
         open={createTrackingServerModalVisible}
         onCancel={() => setCreateTrackingServerModalVisible(false)}
         footer={null}
@@ -835,18 +838,18 @@ const TrainingHistoryPanel = () => {
           onFinish={handleCreateTrackingServer}
         >
           <Form.Item
-            label="MLflow Server Name"
+            label={t('trainingHistory.trackingServer.name')}
             name="mlflowServerName"
             rules={[
-              { required: true, message: 'Please input the MLflow server name!' },
-              { pattern: /^[a-zA-Z0-9-]+$/, message: 'Only alphanumeric characters and hyphens allowed' }
+              { required: true, message: t('trainingHistory.trackingServer.nameRequired') },
+              { pattern: /^[a-zA-Z0-9-]+$/, message: t('trainingHistory.trackingServer.namePattern') }
             ]}
           >
             <Input placeholder="my-mlflow-server" />
           </Form.Item>
 
           <Form.Item
-            label="Tracking Server Size"
+            label={t('trainingHistory.trackingServer.size')}
             name="trackingServerSize"
             initialValue="Small"
           >
@@ -880,11 +883,11 @@ const TrainingHistoryPanel = () => {
           </Form.Item>
 
           <Form.Item
-            label="Artifact S3 Bucket (optional)"
+            label={t('trainingHistory.trackingServer.bucket')}
             name="artifactBucket"
-            extra="Must be in the same AWS Region as the cluster. Leave empty to use the workspace bucket when it is in the cluster's Region, otherwise the cluster's own bucket."
+            extra={t('trainingHistory.trackingServer.bucketHelp')}
             rules={[
-              { pattern: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, message: 'Not a valid S3 bucket name' }
+              { pattern: /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/, message: t('trainingHistory.trackingServer.bucketInvalid') }
             ]}
           >
             <Input placeholder="my-bucket-in-cluster-region" allowClear />
@@ -898,10 +901,10 @@ const TrainingHistoryPanel = () => {
                 loading={createTrackingServerLoading}
                 icon={<CloudServerOutlined />}
               >
-                Create Tracking Server
+                {t('trainingHistory.trackingServer.submit')}
               </Button>
               <Button onClick={() => setCreateTrackingServerModalVisible(false)}>
-                Cancel
+                {t('common.action.cancel')}
               </Button>
             </Space>
           </Form.Item>
@@ -913,14 +916,14 @@ const TrainingHistoryPanel = () => {
         title={
           <Space>
             <ExperimentOutlined />
-            Training Run Details
+            {t('trainingHistory.details.title')}
           </Space>
         }
         open={detailModalVisible}
         onCancel={() => setDetailModalVisible(false)}
         footer={[
           <Button key="close" onClick={() => setDetailModalVisible(false)}>
-            Close
+            {t('common.action.close')}
           </Button>
         ]}
         width={800}
@@ -928,25 +931,25 @@ const TrainingHistoryPanel = () => {
         {selectedRun && (
           <div>
             <Descriptions bordered column={2} size="small">
-              <Descriptions.Item label="Experiment" span={2}>
+              <Descriptions.Item label={t('trainingHistory.columns.experiment')} span={2}>
                 {selectedRun.experiment_name}
               </Descriptions.Item>
-              <Descriptions.Item label="Run Name" span={2}>
+              <Descriptions.Item label={t('trainingHistory.details.runName')} span={2}>
                 {selectedRun.run_name}
               </Descriptions.Item>
               <Descriptions.Item label="Run ID" span={2}>
                 <Text code>{selectedRun.run_id}</Text>
               </Descriptions.Item>
-              <Descriptions.Item label="Status">
+              <Descriptions.Item label={t('common.field.status')}>
                 {getStatusTag(selectedRun.status)}
               </Descriptions.Item>
-              <Descriptions.Item label="Duration">
+              <Descriptions.Item label={t('trainingHistory.columns.duration')}>
                 {formatDuration(selectedRun.duration)}
               </Descriptions.Item>
-              <Descriptions.Item label="Start Time">
+              <Descriptions.Item label={t('trainingHistory.details.startTime')}>
                 {formatDateTime(selectedRun.start_time)}
               </Descriptions.Item>
-              <Descriptions.Item label="End Time">
+              <Descriptions.Item label={t('trainingHistory.details.endTime')}>
                 {formatDateTime(selectedRun.end_time)}
               </Descriptions.Item>
             </Descriptions>
@@ -957,7 +960,7 @@ const TrainingHistoryPanel = () => {
                   header={
                     <Space>
                       <BarChartOutlined />
-                      Metrics ({Object.keys(selectedRun.metrics || {}).length})
+                      {t('trainingHistory.details.metrics', { n: Object.keys(selectedRun.metrics || {}).length })}
                     </Space>
                   } 
                   key="metrics"
@@ -971,7 +974,7 @@ const TrainingHistoryPanel = () => {
                       ))}
                     </div>
                   ) : (
-                    <Text type="secondary">No metrics recorded</Text>
+                    <Text type="secondary">{t('trainingHistory.details.noMetrics')}</Text>
                   )}
                 </Panel>
                 
@@ -979,7 +982,7 @@ const TrainingHistoryPanel = () => {
                   header={
                     <Space>
                       <SettingOutlined />
-                      Parameters ({Object.keys(selectedRun.params || {}).length})
+                      {t('trainingHistory.details.params', { n: Object.keys(selectedRun.params || {}).length })}
                     </Space>
                   } 
                   key="params"
@@ -993,7 +996,7 @@ const TrainingHistoryPanel = () => {
                       ))}
                     </div>
                   ) : (
-                    <Text type="secondary">No parameters recorded</Text>
+                    <Text type="secondary">{t('trainingHistory.details.noParams')}</Text>
                   )}
                 </Panel>
                 
@@ -1002,7 +1005,7 @@ const TrainingHistoryPanel = () => {
                     header={
                       <Space>
                         <InfoCircleOutlined />
-                        Tags ({Object.keys(selectedRun.tags).length})
+                        {t('trainingHistory.details.tags', { n: Object.keys(selectedRun.tags).length })}
                       </Space>
                     } 
                     key="tags"
@@ -1027,14 +1030,14 @@ const TrainingHistoryPanel = () => {
         title={
           <Space>
             <SettingOutlined />
-            MLflow Configuration
+            {t('trainingHistory.config.title')}
           </Space>
         }
         open={configModalVisible}
         onCancel={() => setConfigModalVisible(false)}
         footer={[
           <Button key="cancel" onClick={() => setConfigModalVisible(false)}>
-            Cancel
+            {t('common.action.cancel')}
           </Button>
         ]}
         width={800}
@@ -1046,16 +1049,16 @@ const TrainingHistoryPanel = () => {
           initialValues={mlflowConfig}
         >
           <Form.Item
-            label="MLflow Tracking Server URI for Display"
+            label={t('trainingHistory.config.uri')}
             name="tracking_uri"
             rules={[
-              { required: true, message: 'Please enter the MLflow tracking server URI' },
+              { required: true, message: t('trainingHistory.config.uriRequired') },
               { 
                 pattern: /^(https?:\/\/|arn:aws:)/,
-                message: 'URI must start with http://, https://, or arn:aws:'
+                message: t('trainingHistory.config.uriPattern')
               }
             ]}
-            extra="Enter the MLflow tracking server URI. For AWS SageMaker, use ARN format."
+            extra={t('trainingHistory.config.uriHelp')}
           >
             <Input
               placeholder=""
@@ -1063,18 +1066,18 @@ const TrainingHistoryPanel = () => {
           </Form.Item>
           
           <div style={{ 
-            backgroundColor: '#f6ffed', 
-            border: '1px solid #b7eb8f', 
+            backgroundColor: 'var(--theme-success-bg)',
+            border: '1px solid var(--theme-success-border)',
             borderRadius: '6px', 
             padding: '12px',
             marginTop: '16px'
           }}>
-            <Typography.Text strong style={{ color: '#389e0d' }}>
-              💡 Configuration Tips:
+            <Typography.Text strong style={{ color: 'var(--theme-success-text)' }}>
+              {t('trainingHistory.config.tipsTitle')}
             </Typography.Text>
-            <ul style={{ marginTop: '8px', marginBottom: '0', color: '#52c41a' }}>
-              <li><strong>AWS SageMaker MLFlow Tracking Server ARN:</strong> ARN format starting with "arn:aws:sagemaker:"</li>
-              <li><strong>Your own SageMaker MLFlow Arn or Shared Arn for Display.</strong></li>
+            <ul style={{ marginTop: '8px', marginBottom: '0', color: 'var(--theme-success-text)' }}>
+              <li><Trans i18nKey="trainingHistory.config.tipArn" components={{ strong: <strong /> }} /></li>
+              <li><strong>{t('trainingHistory.config.tipDisplay')}</strong></li>
             </ul>
           </div>
 
@@ -1082,10 +1085,10 @@ const TrainingHistoryPanel = () => {
           <div style={{ marginTop: '16px', textAlign: 'right' }}>
             <Space>
               <Button onClick={testMlflowConnection}>
-                Test Connection
+                {t('trainingHistory.config.testConnection')}
               </Button>
               <Button type="primary" onClick={() => configForm.submit()}>
-                Save
+                {t('common.action.save')}
               </Button>
             </Space>
           </div>
@@ -1094,19 +1097,19 @@ const TrainingHistoryPanel = () => {
           <div style={{ 
             marginTop: '24px',
             padding: '16px',
-            backgroundColor: '#fff7e6',
-            border: '1px solid #ffd591',
+            backgroundColor: 'var(--theme-warning-bg)',
+            border: '1px solid var(--theme-warning-border)',
             borderRadius: '8px'
           }}>
-            <Typography.Title level={5} style={{ color: '#d48806', marginBottom: '16px' }}>
+            <Typography.Title level={5} style={{ color: 'var(--theme-warning-text)', marginBottom: '16px' }}>
               <Space>
-                <SettingOutlined style={{ color: '#d48806' }} />
-                Config MLFlow Authentications for Cluster
+                <SettingOutlined style={{ color: 'var(--theme-warning-text)' }} />
+                {t('trainingHistory.auth.title')}
               </Space>
             </Typography.Title>
             
-            <Typography.Text style={{ color: '#8c5700', marginBottom: '16px', display: 'block' }}>
-              Configure Kubernetes service account and IAM roles for MLflow access in training jobs.
+            <Typography.Text style={{ color: 'var(--theme-warning-text)', marginBottom: '16px', display: 'block' }}>
+              {t('trainingHistory.auth.description')}
             </Typography.Text>
             
             <Button 
@@ -1120,7 +1123,7 @@ const TrainingHistoryPanel = () => {
             >
               <Space>
                 <SettingOutlined />
-                Configure Authentication
+                {t('trainingHistory.auth.submit')}
               </Space>
             </Button>
           </div>
@@ -1129,14 +1132,14 @@ const TrainingHistoryPanel = () => {
           <div style={{ 
             marginTop: '24px',
             padding: '16px',
-            backgroundColor: '#f0f8ff',
-            border: '1px solid #d6e4ff',
+            backgroundColor: 'var(--theme-info-bg)',
+            border: '1px solid var(--theme-info-border)',
             borderRadius: '8px'
           }}>
-            <Typography.Title level={5} style={{ color: '#1890ff', marginBottom: '16px' }}>
+            <Typography.Title level={5} style={{ color: 'var(--theme-info-text)', marginBottom: '16px' }}>
               <Space>
-                <ThunderboltOutlined style={{ color: '#1890ff' }} />
-                Cross-Account MLflow Sync
+                <ThunderboltOutlined style={{ color: 'var(--theme-info-text)' }} />
+                {t('trainingHistory.sync.title')}
               </Space>
             </Typography.Title>
             
@@ -1149,10 +1152,10 @@ const TrainingHistoryPanel = () => {
               }}
             >
               <Form.Item
-                label="Sync Configuration JSON"
+                label={t('trainingHistory.sync.config')}
                 name="sync_config"
                 rules={[
-                  { required: true, message: 'Please enter the sync configuration JSON' },
+                  { required: true, message: t('trainingHistory.sync.configRequired') },
                   {
                     validator: (_, value) => {
                       if (!value) return Promise.resolve();
@@ -1161,22 +1164,22 @@ const TrainingHistoryPanel = () => {
                         const requiredFields = ['contributor_name', 'source_mlflow_arn', 'shared_account_id', 'shared_aws_region', 'cross_account_role_arn', 'shared_mlflow_arn'];
                         const missingFields = requiredFields.filter(field => !parsed[field]);
                         if (missingFields.length > 0) {
-                          return Promise.reject(new Error(`Missing required fields: ${missingFields.join(', ')}`));
+                          return Promise.reject(new Error(t('trainingHistory.sync.missingFields', { fields: missingFields.join(', ') })));
                         }
                         
                         // 验证source和destination ARN不能相同
                         if (parsed.source_mlflow_arn === parsed.shared_mlflow_arn) {
-                          return Promise.reject(new Error('Source MLflow ARN and Shared MLflow ARN cannot be the same. Please ensure you are syncing to a different MLflow server.'));
+                          return Promise.reject(new Error(t('trainingHistory.sync.sameArn')));
                         }
                         
                         return Promise.resolve();
                       } catch (e) {
-                        return Promise.reject(new Error('Invalid JSON format'));
+                        return Promise.reject(new Error(t('trainingHistory.sync.invalidJson')));
                       }
                     }
                   }
                 ]}
-                extra="JSON configuration for cross-account sync"
+                extra={t('trainingHistory.sync.configHelp')}
               >
                 <Input.TextArea
                   rows={8}
@@ -1193,12 +1196,12 @@ const TrainingHistoryPanel = () => {
               </Form.Item>
 
               <Form.Item
-                label="Experiment Name"
+                label={t('trainingHistory.sync.experimentName')}
                 name="experiment_name"
                 rules={[
-                  { required: true, message: 'Please enter the experiment name to sync' }
+                  { required: true, message: t('trainingHistory.sync.experimentRequired') }
                 ]}
-                extra="The experiment name from your MLflow server to sync (e.g., hz-lmf-ds3-bs, torchrecipe-4)"
+                extra={t('trainingHistory.sync.experimentHelp')}
               >
                 <Input placeholder="hz-lmf-ds3-bs" />
               </Form.Item>
@@ -1221,7 +1224,7 @@ const TrainingHistoryPanel = () => {
                 >
                   <Space>
                     <ThunderboltOutlined />
-                    Sync to Shared MLFlow Server
+                    {t('trainingHistory.sync.submit')}
                   </Space>
                 </Button>
               </Form.Item>

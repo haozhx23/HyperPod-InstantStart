@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Modal, Button, Tag, Space, Switch, message } from 'antd';
 import { PlayCircleOutlined, StopOutlined, ClearOutlined, DownloadOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import i18n, { localeTag } from '../i18n';
 import { getAuthToken } from './AuthGate';
 
 const MAX_LINES = 1000;
 const JOB_NAME_PREFIX = 'app-status'; // pseudo job name for log stream key
 
 const PodLogModal = ({ podName, namespace, visible, onClose }) => {
+  const { t } = useTranslation();
   const [ws, setWs] = useState(null);
   const [connected, setConnected] = useState(false);
   const [streaming, setStreaming] = useState(false);
@@ -51,7 +54,7 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
             break;
           case 'log_error':
             if (data.podName === podName) {
-              setLogs(prev => [...prev, { timestamp: data.timestamp, data: `Error: ${data.error}`, type: 'error' }]);
+              setLogs(prev => [...prev, { timestamp: data.timestamp, data: i18n.t('monitoring.logs.errorLine', { error: data.error }), type: 'error' }]);
             }
             break;
           case 'log_stream_closed':
@@ -88,9 +91,9 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'start_log_stream', jobName: JOB_NAME_PREFIX, podName, namespace }));
       setStreaming(true);
-      message.success(`Started log streaming for ${podName}`);
+      message.success(t('monitoring.logs.streamStarted', { pod: podName }));
     }
-  }, [podName, namespace]);
+  }, [podName, namespace, t]);
 
   const stopStream = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -107,7 +110,7 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
   }, [connected, visible, podName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleDownload = () => {
-    const text = logs.map(l => `${new Date(l.timestamp).toLocaleTimeString()} ${l.data}`).join('\n');
+    const text = logs.map(l => `${new Date(l.timestamp).toLocaleTimeString(localeTag())} ${l.data}`).join('\n');
     const blob = new Blob([text], { type: 'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -127,10 +130,10 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
     <Modal
       title={
         <Space>
-          <span>Pod Logs</span>
+          <span>{t('monitoring.podLogs.title')}</span>
           <Tag color="blue" style={{ fontFamily: 'monospace' }}>{podName}</Tag>
-          {streaming && <Tag color="green">Live</Tag>}
-          {!connected && <Tag color="red">Disconnected</Tag>}
+          {streaming && <Tag color="green">{t('monitoring.podLogs.live')}</Tag>}
+          {!connected && <Tag color="red">{t('shell.connection.disconnected')}</Tag>}
         </Space>
       }
       open={visible}
@@ -150,14 +153,14 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
             onClick={streaming ? stopStream : startStream}
             disabled={!connected}
           >
-            {streaming ? 'Stop' : 'Start'}
+            {streaming ? t('monitoring.podLogs.stop') : t('monitoring.podLogs.start')}
           </Button>
-          <Button size="small" icon={<ClearOutlined />} onClick={() => setLogs([])}>Clear</Button>
-          <Button size="small" icon={<DownloadOutlined />} onClick={handleDownload} disabled={logs.length === 0}>Download</Button>
+          <Button size="small" icon={<ClearOutlined />} onClick={() => setLogs([])}>{t('monitoring.podLogs.clear')}</Button>
+          <Button size="small" icon={<DownloadOutlined />} onClick={handleDownload} disabled={logs.length === 0}>{t('common.action.download')}</Button>
         </Space>
         <Space>
-          <span style={{ fontSize: 12, color: '#999' }}>{logs.length} lines</span>
-          <span style={{ fontSize: 12, color: '#666' }}>Auto-scroll:</span>
+          <span style={{ fontSize: 12, color: 'var(--theme-text-muted)' }}>{t('monitoring.logs.lineCount', { n: logs.length })}</span>
+          <span style={{ fontSize: 12, color: 'var(--theme-text-secondary)' }}>{t('monitoring.logs.autoScroll')}</span>
           <Switch size="small" checked={autoScroll} onChange={setAutoScroll} />
         </Space>
       </div>
@@ -169,25 +172,25 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
         style={{
           height: '55vh',
           overflow: 'auto',
-          backgroundColor: '#fafafa',
-          color: '#333',
+          backgroundColor: 'var(--theme-bg-code)',
+          color: 'var(--theme-code-text)',
           padding: '12px',
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
           fontSize: '12px',
           lineHeight: '1.5',
           borderRadius: 4,
-          border: '1px solid #e8e8e8',
+          border: '1px solid var(--theme-border)',
         }}
       >
         {logs.length === 0 ? (
-          <div style={{ color: '#999', textAlign: 'center', padding: 40 }}>
-            {streaming ? 'Waiting for logs...' : 'Click "Start" to begin streaming logs.'}
+          <div style={{ color: 'var(--theme-text-muted)', textAlign: 'center', padding: 40 }}>
+            {streaming ? t('monitoring.podLogs.waiting') : t('monitoring.podLogs.startHint')}
           </div>
         ) : (
           logs.map((log, i) => (
             <div key={i} style={{ marginBottom: 1 }}>
-              <span style={{ color: '#999', fontSize: 10 }}>{new Date(log.timestamp).toLocaleTimeString()}</span>
-              <span style={{ color: log.type === 'error' ? '#ff4d4f' : '#333', marginLeft: 8, whiteSpace: 'pre-wrap' }}>{log.data}</span>
+              <span style={{ color: 'var(--theme-text-muted)', fontSize: 10 }}>{new Date(log.timestamp).toLocaleTimeString(localeTag())}</span>
+              <span style={{ color: log.type === 'error' ? '#ff7875' : 'var(--theme-code-text)', marginLeft: 8, whiteSpace: 'pre-wrap' }}>{log.data}</span>
             </div>
           ))
         )}

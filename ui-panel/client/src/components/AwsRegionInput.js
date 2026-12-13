@@ -1,5 +1,6 @@
 import React from 'react';
 import { AutoComplete } from 'antd';
+import { useTranslation } from 'react-i18next';
 
 // 与后端 server/utils/validateInput.js 的 isAwsRegion 同一形状：拒绝 AZ 名（us-west-2c）和大写。
 export const AWS_REGION_PATTERN = /^[a-z]{2,4}(-[a-z]+)+-\d{1,2}$/;
@@ -13,22 +14,25 @@ const SUGGESTED_REGIONS = [
   'ap-southeast-1', 'ap-southeast-2',
 ];
 
-export const awsRegionRules = (requiredMessage = 'Please enter AWS region') => [
+export const awsRegionRules = (t, requiredMessage = t('cluster.region.required')) => [
   { required: true, message: requiredMessage },
-  { pattern: AWS_REGION_PATTERN, message: 'Not a valid AWS Region (e.g. us-east-1, not an Availability Zone)' },
+  { pattern: AWS_REGION_PATTERN, message: t('cluster.region.invalid') },
 ];
 
 /**
  * AWS region 输入：带建议列表的 AutoComplete，可以手输列表外的 region。
  * 作为 Form.Item 的直接子元素使用，value / onChange 由 Form.Item 注入。
  */
-const AwsRegionInput = (props) => (
-  <AutoComplete
-    options={SUGGESTED_REGIONS.map(r => ({ value: r }))}
-    filterOption={(input, option) => option.value.includes((input || '').trim())}
-    placeholder="e.g. us-east-1"
-    {...props}
-  />
-);
+const AwsRegionInput = (props) => {
+  const { t } = useTranslation();
+  return (
+    <AutoComplete
+      options={SUGGESTED_REGIONS.map(r => ({ value: r }))}
+      filterOption={(input, option) => option.value.includes((input || '').trim())}
+      placeholder={t('cluster.region.placeholder')}
+      {...props}
+    />
+  );
+};
 
 export default AwsRegionInput;

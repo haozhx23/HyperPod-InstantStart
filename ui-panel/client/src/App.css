@@ -11,7 +11,7 @@
 
 .app-content {
   padding: 16px;
-  background: #f0f2f5;
+  background: var(--theme-bg-layout);
   min-height: calc(100vh - 64px);
 }
 
@@ -97,11 +97,12 @@
 
 /* 代码块样式 */
 .ant-typography code {
-  background: #f6f8fa;
-  border: 1px solid #e1e4e8;
+  background: var(--theme-bg-code);
+  border: 1px solid var(--theme-border);
   border-radius: 3px;
   padding: 2px 4px;
   font-size: 12px;
+  color: var(--theme-code-text);
 }
 
 /* WebSocket连接状态指示器 */
@@ -119,17 +120,17 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: var(--theme-scrollbar-track);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
+  background: var(--theme-scrollbar-thumb);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #a8a8a8;
+  background: var(--theme-text-muted);
 }
 
 /* 加载动画 */
@@ -144,7 +145,7 @@
 .empty-state {
   text-align: center;
   padding: 40px 20px;
-  color: #999;
+  color: var(--theme-text-muted);
 }
 
 .empty-state .anticon {
@@ -177,11 +178,11 @@
 
 /* 深色模式 - 由 ThemeProvider 统一控制，见 dynamic-theme.css */
 [data-theme-mode="dark"] .app-content {
-  background: #141414;
+  background: var(--theme-bg-layout);
 }
 
 [data-theme-mode="dark"] .ant-typography code {
-  background: #2a2a2a;
-  border-color: #3a3a3a;
-  color: rgba(255, 255, 255, 0.88);
+  background: var(--theme-bg-code);
+  border-color: var(--theme-border);
+  color: var(--theme-code-text);
 }

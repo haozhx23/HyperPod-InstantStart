@@ -32,12 +32,14 @@ import {
   DatabaseOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { TextArea } = Input;
 const { Option, OptGroup } = Select;
 
 
 const ConfigPanel = () => {
+  const { t } = useTranslation();
   const deploymentStatus = useSelector(selectDeploymentStatus);
   const dispatch = useDispatch();
   const [deploymentForm] = Form.useForm();
@@ -53,18 +55,15 @@ const ConfigPanel = () => {
   const [instanceTypesLoading, setInstanceTypesLoading] = useState(false);
 
   // Docker镜像预设选项 - 使用useMemo避免重新创建导致焦点丢失
+  // 固定版本号而不用 latest：latest 会随上游发布漂移（SGLang 1.0 曾让 latest 去掉了旧 router）
   const dockerImageOptions = useMemo(() => [
     {
-      value: 'vllm/vllm-openai:latest',
-      label: 'vllm/vllm-openai:latest'
+      value: 'vllm/vllm-openai:v0.35.0',
+      label: 'vllm/vllm-openai:v0.35.0'
     },
     {
-      value: 'lmsysorg/sglang:latest',
-      label: 'lmsysorg/sglang:latest'
-    },
-    {
-      value: 'vllm/vllm-openai:gptoss',
-      label: 'vllm/vllm-openai:gptoss'
+      value: 'lmsysorg/sglang:v1.0.0',
+      label: 'lmsysorg/sglang:v1.0.0'
     }
   ], []);
 
@@ -75,19 +74,14 @@ const ConfigPanel = () => {
     }
     
     if (dockerImage.includes('sglang')) {
-      return `python3 -m sglang.launch_server \\
+      // --kv-events-config：SGL 路由的 cache_aware 策略靠引擎发布的 KV 事件做前缀匹配，SGLang 默认不发布
+      return `sglang serve \\
 --model-path Qwen/Qwen3-0.6B \\
 --tp-size 1 \\
 --host 0.0.0.0 \\
 --port 8000 \\
---trust-remote-code`;
-    } else if (dockerImage.includes('gptoss')) {
-      return `vllm serve \\
-/s3/openai/gpt-oss-120b \\
---tensor-parallel-size 2 \\
---host 0.0.0.0 \\
---port 8000 \\
---trust-remote-code`;
+--trust-remote-code \\
+--kv-events-config '{"publisher":"zmq","endpoint":"tcp://*:5557"}'`;
     } else {
       // 默认VLLM serve命令
       return `vllm serve \\
@@ -140,7 +134,7 @@ const ConfigPanel = () => {
       <OptGroup label="HyperPod (ml.*)">
         {instanceTypes.hyperpod.map(type => (
           <Option key={`hp-${type.type}`} value={type.type}>
-            {type.type} ({type.group}) [{type.count} nodes]
+            {t('common.instanceTypeOption', { type: type.type, group: type.group, count: type.count })}
           </Option>
         ))}
       </OptGroup>
@@ -155,7 +149,7 @@ const ConfigPanel = () => {
         {/* EKS NodeGroup 实例 */}
         {instanceTypes.eksNodeGroup.map(type => (
           <Option key={`eks-${type.type}-${type.nodeGroup}`} value={type.type}>
-            {type.type} (NodeGroup: {type.nodeGroup}) [{type.count} nodes]
+            {t('inference.instanceType.nodeGroupOption', { type: type.type, nodeGroup: type.nodeGroup, count: type.count })}
           </Option>
         ))}
         {/* Karpenter 实例 - 使用唯一的key和value来避免相同机型选择冲突 */}
@@ -166,7 +160,7 @@ const ConfigPanel = () => {
         ))}
       </OptGroup>
     </>
-  ), [instanceTypes]);
+  ), [instanceTypes, t]);
 
   // 校验Container Entry命令格式
   const validateDeploymentCommand = (_, value) => {
@@ -182,7 +176,7 @@ const ConfigPanel = () => {
       .trim();
 
     if (!cleanCommand) {
-      return Promise.reject(new Error('Please input a valid command!'));
+      return Promise.reject(new Error(t('inference.config.invalidCommand')));
     }
 
     return Promise.resolve();
@@ -237,18 +231,18 @@ const ConfigPanel = () => {
       console.log('API response:', result);
 
       if (result.success) {
-        message.success(`Container deployment successful: ${result.deploymentTag}`);
+        message.success(t('inference.config.deploySuccess', { tag: result.deploymentTag }));
         // 触发刷新事件
         resourceEventBus.emit('model-deploy', {
           deploymentTag: result.deploymentTag,
           deploymentType: 'container'
         });
       } else {
-        message.error(`Deployment failed: ${result.error}`);
+        message.error(t('inference.config.deployFailed', { error: result.error }));
       }
     } catch (error) {
       console.error('Error in handleSubmit:', error);
-      message.error('Failed to deploy container');
+      message.error(t('inference.config.deployRequestFailed'));
     } finally {
       setLoading(false);
     }
@@ -263,7 +257,7 @@ const ConfigPanel = () => {
     if (status === 'success') {
       return (
         <Alert
-          message="Deployment Successful"
+          message={t('inference.config.alertSuccess')}
           description={message}
           type="success"
           icon={<CheckCircleOutlined />}
@@ -276,7 +270,7 @@ const ConfigPanel = () => {
     } else if (status === 'error') {
       return (
         <Alert
-          message="Deployment Failed"
+          message={t('inference.config.alertFailed')}
           description={message}
           type="error"
           icon={<ExclamationCircleOutlined />}
@@ -319,20 +313,20 @@ const ConfigPanel = () => {
             label={
               <Space>
                 <TagOutlined />
-                Deployment Name
-                <Tooltip title="用于Kubernetes资源命名的标识符">
+                {t('inference.config.deploymentName')}
+                <Tooltip title={t('inference.config.deploymentNameTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="deploymentName"
             rules={[
-              { required: true, message: 'Please input deployment name!' },
-              { pattern: /^[a-z0-9-]+$/, message: 'Only lowercase letters, numbers and hyphens allowed' }
+              { required: true, message: t('inference.config.deploymentNameRequired') },
+              { pattern: /^[a-z0-9-]+$/, message: t('inference.validation.lowercaseName') }
             ]}
           >
             <Input 
-              placeholder="e.g., qwen3-chat, llama2-7b"
+              placeholder={t('common.example', { value: 'qwen3-chat, llama2-7b' })}
               style={{ fontFamily: 'monospace' }}
             />
           </Form.Item>
@@ -342,23 +336,23 @@ const ConfigPanel = () => {
             label={
               <Space>
                 <ThunderboltOutlined />
-                Replicas
-                <Tooltip title="Number of pod replicas to deploy">
+                {t('common.field.replicas')}
+                <Tooltip title={t('inference.config.replicasTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="replicas"
             rules={[
-              { required: true, message: 'Please input replica count!' },
-              { type: 'number', min: 1, max: 10, message: 'Replicas must be between 1 and 10' }
+              { required: true, message: t('inference.config.replicasRequired') },
+              { type: 'number', min: 1, max: 10, message: t('inference.config.replicasRange') }
             ]}
           >
             <InputNumber 
               min={1} 
               max={10} 
               style={{ width: '100%' }}
-              placeholder="Number of replicas"
+              placeholder={t('inference.config.replicasPlaceholder')}
             />
           </Form.Item>
         </Col>
@@ -369,23 +363,23 @@ const ConfigPanel = () => {
           <Form.Item
             label={
               <Space>
-                GPU Count (per replica)
-                <Tooltip title="Number of GPUs allocated per replica. Set to 0 for CPU-only deployment">
+                {t('inference.config.gpuCount')}
+                <Tooltip title={t('inference.config.gpuCountTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="gpuCount"
             rules={[
-              { required: true, message: 'Please input GPU count!' },
-              { type: 'number', min: 0, max: 8, message: 'GPU count must be between 0 and 8' }
+              { required: true, message: t('inference.config.gpuCountRequired') },
+              { type: 'number', min: 0, max: 8, message: t('inference.config.gpuCountRange') }
             ]}
           >
             <InputNumber
               min={0}
               max={8}
               style={{ width: '100%' }}
-              placeholder="Number of GPUs per replica"
+              placeholder={t('inference.config.gpuCountPlaceholder')}
             />
           </Form.Item>
         </Col>
@@ -393,51 +387,51 @@ const ConfigPanel = () => {
           <Form.Item
             label={
               <Space>
-                GPU Memory (HAMi)
-                <Tooltip title="GPU memory in MB. -1 to use full GPU without HAMi">
+                {t('inference.config.gpuMemory')}
+                <Tooltip title={t('inference.config.gpuMemoryTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="gpuMemory"
             rules={[
-              { required: true, message: 'Please input GPU memory!' },
-              { type: 'number', min: -1, message: 'GPU memory must be -1 or positive' }
+              { required: true, message: t('inference.config.gpuMemoryRequired') },
+              { type: 'number', min: -1, message: t('inference.config.gpuMemoryRange') }
             ]}
           >
             <InputNumber 
               min={-1}
               addonAfter="MB"
               style={{ width: '100%' }}
-              placeholder="-1 (ignore HAMi)"
+              placeholder={t('inference.config.gpuMemoryPlaceholder')}
             />
           </Form.Item>
         </Col>
         <Col span={6}>
           <Form.Item
-            label="CPU Request"
+            label={t('inference.config.cpuRequest')}
             name="cpuRequest"
             rules={[
-              { required: true, message: 'Please input CPU request!' },
-              { type: 'number', min: -1, max: 32, message: 'CPU must be between -1 and 32 cores (-1 = no limit)' }
+              { required: true, message: t('inference.config.cpuRequestRequired') },
+              { type: 'number', min: -1, max: 32, message: t('inference.config.cpuRequestRange') }
             ]}
           >
             <InputNumber
               min={-1}
               max={32}
-              addonAfter="cores"
+              addonAfter={t('inference.config.cores')}
               style={{ width: '100%' }}
-              placeholder="-1 (no limit)"
+              placeholder={t('inference.config.noLimitPlaceholder')}
             />
           </Form.Item>
         </Col>
         <Col span={6}>
           <Form.Item
-            label="Memory Request"
+            label={t('inference.config.memoryRequest')}
             name="memoryRequest"
             rules={[
-              { required: true, message: 'Please input memory request!' },
-              { type: 'number', min: -1, max: 512, message: 'Memory must be between -1 and 512 Gi (-1 = no limit)' }
+              { required: true, message: t('inference.config.memoryRequestRequired') },
+              { type: 'number', min: -1, max: 512, message: t('inference.config.memoryRequestRange') }
             ]}
           >
             <InputNumber
@@ -445,7 +439,7 @@ const ConfigPanel = () => {
               max={512}
               addonAfter="Gi"
               style={{ width: '100%' }}
-              placeholder="-1 (no limit)"
+              placeholder={t('inference.config.noLimitPlaceholder')}
             />
           </Form.Item>
         </Col>
@@ -456,8 +450,8 @@ const ConfigPanel = () => {
           <Form.Item
             label={
               <Space>
-                Instance Types
-                <Tooltip title="Select one or more instance types for hybrid scheduling">
+                {t('inference.config.instanceTypes')}
+                <Tooltip title={t('inference.config.instanceTypesTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
@@ -471,11 +465,11 @@ const ConfigPanel = () => {
                 rules={[
                   {
                     required: true,
-                    message: 'Please select at least one instance type!',
+                    message: t('inference.config.instanceTypesRequired'),
                     validator: (_, value) => {
                       const processed = processInstanceTypes(value);
                       if (!processed || processed.length === 0) {
-                        return Promise.reject(new Error('Please select at least one instance type!'));
+                        return Promise.reject(new Error(t('inference.config.instanceTypesRequired')));
                       }
                       return Promise.resolve();
                     }
@@ -484,11 +478,11 @@ const ConfigPanel = () => {
               >
                 <Select
                   mode="multiple"
-                  placeholder="Select instance types"
+                  placeholder={t('inference.config.instanceTypesPlaceholder')}
                   loading={instanceTypesLoading}
                   style={{ fontFamily: 'monospace', flex: 1 }}
                   allowClear
-                  notFoundContent={instanceTypesLoading ? 'Loading...' : 'No instance types available'}
+                  notFoundContent={instanceTypesLoading ? t('common.state.loading') : t('inference.config.noInstanceTypes')}
                 >
                   {instanceTypeOptions}
                 </Select>
@@ -497,7 +491,7 @@ const ConfigPanel = () => {
                 icon={<ReloadOutlined />}
                 loading={instanceTypesLoading}
                 onClick={fetchInstanceTypes}
-                title="Refresh instance types"
+                title={t('inference.config.refreshInstanceTypes')}
               />
             </Space.Compact>
           </Form.Item>
@@ -510,18 +504,18 @@ const ConfigPanel = () => {
             label={
               <Space>
                 <DockerOutlined />
-                Docker Image
-                <Tooltip title="Select preset image or input custom image address">
+                {t('inference.config.dockerImage')}
+                <Tooltip title={t('inference.config.dockerImageTooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="dockerImage"
-            rules={[{ required: true, message: 'Please select or input docker image!' }]}
+            rules={[{ required: true, message: t('inference.config.dockerImageRequired') }]}
           >
             <AutoComplete
               options={dockerImageOptions}
-              placeholder="Select Docker image to auto-generate command, or input your own image repo"
+              placeholder={t('inference.config.dockerImagePlaceholder')}
               style={{ fontFamily: 'monospace' }}
               onChange={handleDockerImageChange}
               filterOption={false}
@@ -534,12 +528,12 @@ const ConfigPanel = () => {
             label={
               <Space>
                 <GlobalOutlined />
-                Port
+                {t('common.field.port')}
               </Space>
             }
             name="port"
             initialValue={8000}
-            rules={[{ required: true, message: 'Please input port!' }]}
+            rules={[{ required: true, message: t('inference.config.portRequired') }]}
           >
             <InputNumber min={1} max={65535} style={{ width: '100%' }} />
           </Form.Item>
@@ -550,8 +544,8 @@ const ConfigPanel = () => {
         label={
           <Space>
             <CodeOutlined />
-            EntryPoint Command (Optional)
-            <Tooltip title="Leave empty to use container's default ENTRYPOINT/CMD. Or specify custom command, e.g. python3 -m project.main --model HuggingfaceID">
+            {t('inference.config.entryCommand')}
+            <Tooltip title={t('inference.config.entryCommandTooltip')}>
               <InfoCircleOutlined />
             </Tooltip>
           </Space>
@@ -561,7 +555,7 @@ const ConfigPanel = () => {
       >
         <TextArea
           rows={8}
-          placeholder="Leave empty to use container's default ENTRYPOINT/CMD, or enter custom command..."
+          placeholder={t('inference.config.entryCommandPlaceholder')}
           style={{ fontFamily: 'monospace', fontSize: '12px' }}
         />
       </Form.Item>
@@ -572,22 +566,22 @@ const ConfigPanel = () => {
           <Form.Item
             label={
               <Space>
-                Service Type
-                <Tooltip title="Select the service exposure type">
+                {t('inference.serviceType.label')}
+                <Tooltip title={t('inference.serviceType.tooltip')}>
                   <InfoCircleOutlined />
                 </Tooltip>
               </Space>
             }
             name="serviceType"
             rules={[
-              { required: true, message: 'Please select service type!' }
+              { required: true, message: t('inference.serviceType.required') }
             ]}
           >
             <Radio.Group>
               <Radio value="external">
                 <Space>
                   <GlobalOutlined />
-                  External Access
+                  {t('inference.serviceType.external')}
                 </Space>
               </Radio>
               <Radio value="clusterip">
@@ -599,7 +593,7 @@ const ConfigPanel = () => {
               <Radio value="modelpool">
                 <Space>
                   <DatabaseOutlined />
-                  Model Pool
+                  {t('inference.serviceType.modelPool')}
                 </Space>
               </Radio>
             </Radio.Group>
@@ -610,15 +604,15 @@ const ConfigPanel = () => {
         </Col>
       </Row>
 
-      <div style={{ marginBottom: 16, padding: 12, backgroundColor: '#f0f9ff', borderRadius: 6 }}>
-        <div style={{ fontSize: '12px', color: '#0369a1', marginBottom: 8 }}>
-          <strong>Container Deployment Instructions:</strong>
+      <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-info-bg)', borderRadius: 6 }}>
+        <div style={{ fontSize: '12px', color: 'var(--theme-info-text)', marginBottom: 8 }}>
+          <strong>{t('inference.config.instructionsTitle')}</strong>
         </div>
-        <div style={{ fontSize: '11px', color: '#0c4a6e' }}>
-          • Supports any EntryPoint and parameters, e.g. python3 -m project.main --model HuggingfaceID<br/>
-          • Supports vLLM, SGLang and any custom containers<br/>
-          • GPU count per model replica must match parameters like tp/pp<br/>
-          • Ensure commands are executable in container environment
+        <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)' }}>
+          • {t('inference.config.instructionEntryPoint')}<br/>
+          • {t('inference.config.instructionEngines')}<br/>
+          • {t('inference.config.instructionGpuMatch')}<br/>
+          • {t('inference.config.instructionExecutable')}
         </div>
       </div>
 
@@ -633,7 +627,7 @@ const ConfigPanel = () => {
           block
           className="deploy-btn"
         >
-          {loading ? 'Deploying Model...' : 'Deploy Model'}
+          {loading ? t('inference.config.deploying') : t('inference.config.deploy')}
         </Button>
       </Form.Item>
     </Form>

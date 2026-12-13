@@ -740,9 +740,10 @@ function broadcastStatusUpdate() {
 // updateCreatingClustersStatus 定义在 eksCreationManager.js 且从未被导入到本文件作用域，
 // 每次触发都抛 ReferenceError 并被 catch 吞掉，实际从未生效。2026-09-20 移除。
 //
-// 不要重新加回来：creating-clusters.json 是 readFileSync → 改 → writeFileSync，没有任何
-// 锁；再加一个并发 writer 会和 HTTP handler 抢写、丢更新。EKS 完成只需要登记 metadata
-// （幂等、廉价），放在读路径上是安全的。
+// 不要重新加回来：第二个 writer 会与读路径并发。现在 creating-clusters.json
+// 的读写统一走 utils/clusterStateStore.js（按文件锁 + 原子 rename），读路径也必须复用
+// 同一个 store，不能绕开它自行读写。EKS 完成只需要登记 metadata（幂等、廉价），
+// 放在读路径上是安全的。
 //
 // 下面的 HyperPod 定时器是另一回事，必须保留：它触发 registerCompletedHyperPod()，会跑
 // helm 安装依赖，分钟级、不可重入、且不能依赖浏览器是否开着。
@@ -1192,6 +1193,17 @@ managedScalingRoutes.initialize({ broadcast });
 app.use('/api', managedScalingRoutes.router);
 console.log('Managed scaling routes loaded');
 
+// HyperPod Inference（/api/hpi/*）：Deploy / Endpoints / Traffic 三个 route 文件，
+// 页面与接口说明见 developer-docs/INFERENCE_MODULE.md
+const hpiDeployRoutes = require('./routes/hpiDeploy');
+const hpiEndpointsRoutes = require('./routes/hpiEndpoints');
+const hpiTrafficRoutes = require('./routes/hpiTraffic');
+for (const r of [hpiDeployRoutes, hpiEndpointsRoutes, hpiTrafficRoutes]) {
+  r.initialize({ broadcast, clusterManager, s3StorageManager });
+  app.use('/api', r.router);
+}
+console.log('HyperPod Inference routes loaded');
+
 // 集群可用实例类型路由（/api/cluster/cluster-available-instance）— public 路由（内含一个随功能剥离的分支）（Phase 3 波N）
 const availableInstanceRoutes = require('./routes/availableInstance');
 app.use('/api', availableInstanceRoutes.router);
@@ -1239,6 +1251,8 @@ if (fs.existsSync(indexHtmlPath)) {
     if (req.path.startsWith('/api/')) {
       return res.status(404).json({ error: 'API endpoint not found' });
     }
+    // Static middleware already served existing assets. Expired download links must return 404.
+    if (req.path.startsWith('/assets/')) return res.sendStatus(404);
     res.sendFile(indexHtmlPath);
   });
 }

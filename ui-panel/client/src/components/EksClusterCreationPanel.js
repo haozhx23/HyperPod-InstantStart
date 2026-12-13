@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import AwsRegionInput, { AWS_REGION_PATTERN, awsRegionRules } from './AwsRegionInput';
 import {
@@ -26,6 +27,7 @@ import {
 const { Text } = Typography;
 
 const EksClusterCreationPanel = () => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [creationStatus, setCreationStatus] = useState(null);
@@ -64,7 +66,7 @@ const EksClusterCreationPanel = () => {
             stackId: clusterInfo.stackId,
             region: clusterInfo.region,
             currentStackStatus: clusterInfo.currentStackStatus,
-            logs: 'Restored creation status...'
+            logs: t('cluster.create.logRestored')
           };
           
           setCreationStatus(restoredStatus);
@@ -130,7 +132,7 @@ const EksClusterCreationPanel = () => {
         // 不在creating-clusters中 = 真正完成
         console.log('✅ Cluster not in creating-clusters, fully completed');
         setCreationStatus(prev => ({ ...prev, status: 'COMPLETED' }));
-        message.success(`Cluster ${clusterTag} created successfully! Configure dependencies in Cluster Information.`);
+        message.success(t('cluster.create.createdSuccess', { name: clusterTag }));
       }
 
     } catch (error) {
@@ -166,13 +168,13 @@ const EksClusterCreationPanel = () => {
       
       const result = await response.json();
       if (result.success) {
-        message.success('Cluster creation cancelled successfully');
+        message.success(t('cluster.create.cancelSuccess'));
         setCreationStatus(null); // 清理UI状态
       } else {
-        message.error(result.error || 'Failed to cancel cluster creation');
+        message.error(result.error || t('cluster.create.cancelFailed'));
       }
     } catch (error) {
-      message.error('Failed to cancel cluster creation');
+      message.error(t('cluster.create.cancelFailed'));
     }
   };
 
@@ -216,13 +218,13 @@ const EksClusterCreationPanel = () => {
           eksPrivateSubnet1Cidr: result.eksPrivateSubnet1Cidr,
           eksPrivateSubnet2Cidr: result.eksPrivateSubnet2Cidr
         });
-        message.success('CIDR configuration generated successfully');
+        message.success(t('cluster.create.cidrGenerated'));
       } else {
         throw new Error(result.error);
       }
     } catch (error) {
       console.error('Failed to generate CIDR config:', error);
-      message.error(`Failed to generate CIDR: ${error.message}`);
+      message.error(t('cluster.create.cidrFailed', { error: error.message }));
     } finally {
       setCidrLoading(false);
     }
@@ -261,21 +263,21 @@ const EksClusterCreationPanel = () => {
       const result = await response.json();
       
       if (result.success) {
-        message.success('Cluster creation started successfully!');
+        message.success(t('cluster.create.started'));
         setCreationStatus({
           status: 'IN_PROGRESS',
           clusterTag: values.clusterTag,
           stackName: result.stackName,
           stackId: result.stackId,
           region: values.awsRegion,
-          logs: 'CloudFormation stack creation initiated...'
+          logs: t('cluster.create.logStackInitiated')
         });
       } else {
         throw new Error(result.error);
       }
     } catch (error) {
       console.error('Failed to create cluster:', error);
-      message.error(`Failed to create cluster: ${error.message}`);
+      message.error(t('cluster.create.failed', { error: error.message }));
       setLoading(false);
     }
   };
@@ -295,11 +297,11 @@ const EksClusterCreationPanel = () => {
         // 自动生成 CIDR 配置
         await generateCidrConfig(result.region);
       } else {
-        message.error('Failed to get AWS region: ' + (result.error || 'Unknown error'));
+        message.error(t('cluster.create.regionFailed', { error: result.error || t('common.error.unknown') }));
       }
     } catch (error) {
       console.error('Failed to fetch current region:', error);
-      message.error('Failed to fetch AWS region. Please configure AWS CLI.');
+      message.error(t('cluster.create.regionFetchFailed'));
     } finally {
       setMetadataLoading(false);
     }
@@ -367,8 +369,8 @@ const EksClusterCreationPanel = () => {
                 <Col span={12}>
                   <Form.Item
                     name="clusterTag"
-                    label="Cluster Tag"
-                    rules={[{ required: true, message: 'Please enter cluster tag' }]}
+                    label={t('cluster.create.clusterTag')}
+                    rules={[{ required: true, message: t('cluster.create.clusterTagRequired') }]}
                   >
                     <Input placeholder="hypd-instrt-0914" />
                   </Form.Item>
@@ -376,12 +378,12 @@ const EksClusterCreationPanel = () => {
                 <Col span={12}>
                   <Form.Item
                     name="awsRegion"
-                    label={<span>AWS Region {metadataLoading ? <Spin size="small" /> : null}</span>}
-                    rules={awsRegionRules()}
-                    extra="Defaults to the panel host's Region; the cluster can be created in another Region."
+                    label={<span>{t('cluster.region.label')} {metadataLoading ? <Spin size="small" /> : null}</span>}
+                    rules={awsRegionRules(t)}
+                    extra={t('cluster.create.awsRegionExtra')}
                   >
                     <AwsRegionInput
-                      placeholder={metadataLoading ? "Loading metadata..." : "e.g. us-east-1"}
+                      placeholder={metadataLoading ? t('cluster.create.loadingMetadata') : t('cluster.region.placeholder')}
                       // region 改变后需按新 region 重新生成 CIDR(避开该 region 已用网段)；
                       // 从下拉里选中时不一定触发 blur，所以 onSelect 也要处理
                       onSelect={(r) => { if (AWS_REGION_PATTERN.test(r)) generateCidrConfig(r); }}
@@ -399,14 +401,14 @@ const EksClusterCreationPanel = () => {
                 style={{ marginTop: 16 }}
                 items={[{
                   key: 'cidr',
-                  label: 'CIDR Config (Optional)',
+                  label: t('cluster.create.cidrConfig'),
                   children: (
-                    <Spin spinning={cidrLoading} tip="Generating CIDR configuration...">
+                    <Spin spinning={cidrLoading} tip={t('cluster.create.cidrGenerating')}>
                       <Space direction="vertical" style={{ width: '100%' }} size="middle">
                         <Form.Item 
                           label="VPC CIDR" 
                           name="vpcCidr"
-                          rules={[{ required: true, message: 'VPC CIDR is required' }]}
+                          rules={[{ required: true, message: t('cluster.create.vpcCidrRequired') }]}
                         >
                           <Input placeholder="10.90.0.0/16" />
                         </Form.Item>
@@ -414,18 +416,18 @@ const EksClusterCreationPanel = () => {
                         <Row gutter={16}>
                           <Col span={12}>
                             <Form.Item 
-                              label="Public Subnet 1" 
+                              label={t('cluster.create.publicSubnet1')} 
                               name="publicSubnet1Cidr"
-                              rules={[{ required: true, message: 'Required' }]}
+                              rules={[{ required: true, message: t('cluster.create.required') }]}
                             >
                               <Input placeholder="10.90.10.0/24" />
                             </Form.Item>
                           </Col>
                           <Col span={12}>
                             <Form.Item 
-                              label="Public Subnet 2" 
+                              label={t('cluster.create.publicSubnet2')} 
                               name="publicSubnet2Cidr"
-                              rules={[{ required: true, message: 'Required' }]}
+                              rules={[{ required: true, message: t('cluster.create.required') }]}
                             >
                               <Input placeholder="10.90.11.0/24" />
                             </Form.Item>
@@ -435,18 +437,18 @@ const EksClusterCreationPanel = () => {
                         <Row gutter={16}>
                           <Col span={12}>
                             <Form.Item 
-                              label="EKS Private Subnet 1" 
+                              label={t('cluster.create.eksPrivateSubnet1')} 
                               name="eksPrivateSubnet1Cidr"
-                              rules={[{ required: true, message: 'Required' }]}
+                              rules={[{ required: true, message: t('cluster.create.required') }]}
                             >
                               <Input placeholder="10.90.7.0/24" />
                             </Form.Item>
                           </Col>
                           <Col span={12}>
                             <Form.Item 
-                              label="EKS Private Subnet 2" 
+                              label={t('cluster.create.eksPrivateSubnet2')} 
                               name="eksPrivateSubnet2Cidr"
-                              rules={[{ required: true, message: 'Required' }]}
+                              rules={[{ required: true, message: t('cluster.create.required') }]}
                             >
                               <Input placeholder="10.90.8.0/24" />
                             </Form.Item>
@@ -470,7 +472,7 @@ const EksClusterCreationPanel = () => {
                       icon={<PlayCircleOutlined />}
                       block
                     >
-                      {!creationStatus ? 'Create Cluster (~15 min)' : 'Create Cluster'}
+                      {!creationStatus ? t('cluster.create.createWithEstimate') : t('cluster.create.createButton')}
                     </Button>
                   </Col>
                   <Col>
@@ -481,7 +483,7 @@ const EksClusterCreationPanel = () => {
                       });
                       fetchCurrentRegion();
                     }}>
-                      Reset
+                      {t('common.action.reset')}
                     </Button>
                   </Col>
                 </Row>
@@ -492,16 +494,16 @@ const EksClusterCreationPanel = () => {
       {/* 右侧：创建进度 */}
       <Col span={14}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <Text strong>Creation Progress</Text>
+          <Text strong>{t('cluster.create.progress')}</Text>
           <Space>
             <Button
               size="small"
               icon={<ReloadOutlined />}
               loading={statusLoading}
               onClick={handleManualRefresh}
-              title="Refresh Status"
+              title={t('cluster.refresh.button')}
             >
-              Refresh
+              {t('common.action.refresh')}
             </Button>
             {creationStatus && creationStatus.status !== 'COMPLETED' && (
               <Button
@@ -509,7 +511,7 @@ const EksClusterCreationPanel = () => {
                 danger
                 onClick={cancelCreation}
               >
-                Cancel Creation
+                {t('cluster.create.cancelCreation')}
               </Button>
             )}
           </Space>
@@ -523,29 +525,29 @@ const EksClusterCreationPanel = () => {
                   current={getCurrentStep()}
                   items={[
                     {
-                      title: 'Validating Parameters',
+                      title: t('cluster.create.stepValidate'),
                       status: 'finish',
-                      description: 'Cluster configuration validated'
+                      description: t('cluster.create.stepValidateDone')
                     },
                     {
-                      title: 'Creating CloudFormation Stack',
+                      title: t('cluster.create.stepStack'),
                       status: creationStatus.status === 'IN_PROGRESS' ? 'process' : 
                              (getCurrentStep() > 1 ? 'finish' : 'wait'),
-                      description: `Stack: ${creationStatus.stackName}`
+                      description: t('cluster.create.stepStackDesc', { name: creationStatus.stackName })
                     },
                     {
-                      title: 'Cluster Created',
+                      title: t('cluster.create.stepCreated'),
                       status: creationStatus.status === 'COMPLETED' ? 'finish' : 'wait',
-                      description: 'EKS cluster ready. Configure dependencies in Cluster Information.'
+                      description: t('cluster.create.stepCreatedDesc')
                     }
                   ]}
                 />
 
                 {creationStatus.logs && (
                   <div style={{ marginTop: 16 }}>
-                    <Text strong>CloudFormation Events:</Text>
+                    <Text strong>{t('cluster.create.cfnEvents')}</Text>
                     <div style={{ 
-                      background: '#f5f5f5', 
+                      background: 'var(--theme-bg-stat)',
                       padding: 12, 
                       marginTop: 8, 
                       borderRadius: 4,
@@ -571,25 +573,25 @@ const EksClusterCreationPanel = () => {
                   status="wait"
                   items={[
                     {
-                      title: 'Validating Parameters',
+                      title: t('cluster.create.stepValidate'),
                       status: 'wait',
-                      description: 'Ready to validate cluster configuration'
+                      description: t('cluster.create.stepValidateWait')
                     },
                     {
-                      title: 'Creating CloudFormation Stack',
+                      title: t('cluster.create.stepStack'),
                       status: 'wait',
-                      description: 'Ready to create infrastructure'
+                      description: t('cluster.create.stepStackWait')
                     },
                     {
-                      title: 'Cluster Created',
+                      title: t('cluster.create.stepCreated'),
                       status: 'wait',
-                      description: 'Ready to register cluster'
+                      description: t('cluster.create.stepCreatedWait')
                     }
                   ]}
                 />
                 
-                <div style={{ marginTop: 24, textAlign: 'center', color: '#999' }}>
-                  <Text type="secondary">Ready to create cluster</Text>
+                <div style={{ marginTop: 24, textAlign: 'center', color: 'var(--theme-text-muted)' }}>
+                  <Text type="secondary">{t('cluster.create.ready')}</Text>
                 </div>
               </>
             )}

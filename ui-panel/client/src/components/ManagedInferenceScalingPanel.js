@@ -28,11 +28,13 @@ import {
   EyeOutlined,
   CopyOutlined
 } from '@ant-design/icons';
+import { useTranslation, Trans } from 'react-i18next';
 
 const { Text, Paragraph } = Typography;
 const { TextArea } = Input;
 
 const ManagedInferenceScalingPanel = () => {
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [ampWorkspaceUrl, setAmpWorkspaceUrl] = useState(null);
@@ -119,14 +121,14 @@ const ManagedInferenceScalingPanel = () => {
       });
       const data = await response.json();
       if (data.success) {
-        message.success('KEDA ScaledObject deployed successfully');
+        message.success(t('managedInference.scaling.deployed'));
         form.resetFields();
       } else {
-        message.error(data.error || 'Failed to deploy');
+        message.error(data.error || t('managedInference.scaling.deployFailed'));
       }
     } catch (error) {
       console.error('Error deploying scaling:', error);
-      message.error('Failed to deploy scaling configuration');
+      message.error(t('managedInference.scaling.deployConfigFailed'));
     } finally {
       setLoading(false);
     }
@@ -135,7 +137,7 @@ const ManagedInferenceScalingPanel = () => {
   // Browse available metrics
   const handleBrowseMetrics = async () => {
     if (!selectedDeployment) {
-      message.warning('Please select a deployment first');
+      message.warning(t('managedInference.scaling.selectDeploymentFirst'));
       return;
     }
 
@@ -169,11 +171,11 @@ const ManagedInferenceScalingPanel = () => {
           [selectedDeployment]: metrics
         }));
       } else {
-        message.error('Failed to fetch metrics');
+        message.error(t('managedInference.scaling.metricsFetchFailed'));
       }
     } catch (error) {
       console.error('Error fetching metrics:', error);
-      message.error('Failed to fetch metrics');
+      message.error(t('managedInference.scaling.metricsFetchFailed'));
     } finally {
       setMetricsLoading(false);
     }
@@ -192,15 +194,15 @@ const ManagedInferenceScalingPanel = () => {
       document.execCommand('copy');
       document.body.removeChild(t);
     }
-    message.success('Copied to clipboard');
+    message.success(t('managedInference.scaling.copied'));
   };
 
   return (
     <div style={{ padding: '24px' }}>
       <Alert
         type="info"
-        message="Managed Scaling (KEDA)"
-        description="Configure KEDA auto-scaling for Inference Operator deployments based on Amazon Managed Prometheus (AMP) metrics."
+        message={t('managedInference.scaling.intro.title')}
+        description={t('managedInference.scaling.intro.description')}
         showIcon
         style={{ marginBottom: 24 }}
       />
@@ -209,7 +211,7 @@ const ManagedInferenceScalingPanel = () => {
         title={
           <Space>
             <ThunderboltFilled />
-            <Text strong>Auto-Scaling Configuration</Text>
+            <Text strong>{t('managedInference.scaling.form.title')}</Text>
           </Space>
         }
       >
@@ -230,29 +232,28 @@ const ManagedInferenceScalingPanel = () => {
             promActivationTargetValue: 2
           }}
         >
-          <Card size="small" style={{ marginBottom: 16, backgroundColor: '#e6f7ff' }}>
+          <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-info-bg)' }}>
             <Paragraph style={{ marginBottom: 0, fontSize: '13px' }}>
-              <strong>Note:</strong> This configuration will be applied to your next Managed Inference deployment.
-              The DEPLOYMENT_NAME placeholder will be automatically replaced with your actual deployment name.
+              <Trans i18nKey="managedInference.scaling.form.note" components={{ b: <strong /> }} />
             </Paragraph>
           </Card>
 
           {/* Target Configuration */}
-          <Divider orientation="left">Target Configuration</Divider>
+          <Divider orientation="left">{t('managedInference.scaling.target.section')}</Divider>
           <Space.Compact style={{ width: '100%' }}>
             <Form.Item
-              label="Deployment Name"
+              label={t('managedInference.scaling.target.deploymentName')}
               name="deploymentName"
-              rules={[{ required: true, message: 'Required' }]}
-              tooltip="Select HyperPod Inference Operator deployment to scale"
+              rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+              tooltip={t('managedInference.scaling.target.deploymentNameTooltip')}
               style={{ flex: 1, marginBottom: 0 }}
             >
               <Select
-                placeholder="Select inference deployment"
+                placeholder={t('managedInference.scaling.target.deploymentPlaceholder')}
                 loading={deploymentsLoading}
                 notFoundContent={
                   deploymentsLoading ? <Spin size="small" /> : 
-                  <Text type="secondary">No HyperPod Inference Operator deployments found</Text>
+                  <Text type="secondary">{t('managedInference.scaling.target.noDeployments')}</Text>
                 }
                 showSearch
                 filterOption={(input, option) =>
@@ -269,30 +270,30 @@ const ManagedInferenceScalingPanel = () => {
               icon={<ReloadOutlined />}
               loading={deploymentsLoading}
               onClick={fetchInferenceDeployments}
-              title="Refresh deployments"
+              title={t('managedInference.scaling.target.refreshDeployments')}
               style={{ marginTop: 30 }}
             />
           </Space.Compact>
 
           {/* Replica Configuration */}
-          <Divider orientation="left">Replica Configuration</Divider>
+          <Divider orientation="left">{t('managedInference.scaling.replica.section')}</Divider>
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                label="Min Replicas"
+                label={t('managedInference.scaling.replica.min')}
                 name="minReplicaCount"
-                rules={[{ required: true, message: 'Required' }]}
-                tooltip="Minimum number of replicas (can be 0 for scale-to-zero)"
+                rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+                tooltip={t('managedInference.scaling.replica.minTooltip')}
               >
                 <InputNumber min={0} max={100} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item
-                label="Max Replicas"
+                label={t('managedInference.scaling.replica.max')}
                 name="maxReplicaCount"
-                rules={[{ required: true, message: 'Required' }]}
-                tooltip="Maximum number of replicas"
+                rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+                tooltip={t('managedInference.scaling.replica.maxTooltip')}
               >
                 <InputNumber min={1} max={100} style={{ width: '100%' }} />
               </Form.Item>
@@ -300,22 +301,22 @@ const ManagedInferenceScalingPanel = () => {
           </Row>
 
           {/* Polling Configuration */}
-          <Divider orientation="left">Polling Configuration</Divider>
+          <Divider orientation="left">{t('managedInference.scaling.polling.section')}</Divider>
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                label="Polling Interval (s)"
+                label={t('managedInference.scaling.polling.interval')}
                 name="pollingInterval"
-                tooltip="How often KEDA queries Prometheus metrics"
+                tooltip={t('managedInference.scaling.polling.intervalTooltip')}
               >
                 <InputNumber min={1} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item
-                label="Cooldown Period (s)"
+                label={t('managedInference.scaling.polling.cooldown')}
                 name="cooldownPeriod"
-                tooltip="Wait time before scaling down from 1 to 0"
+                tooltip={t('managedInference.scaling.polling.cooldownTooltip')}
               >
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
@@ -325,18 +326,18 @@ const ManagedInferenceScalingPanel = () => {
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                label="Scale Down Stabilization (s)"
+                label={t('managedInference.scaling.polling.scaleDownStabilization')}
                 name="scaleDownStabilizationTime"
-                tooltip="Stabilization window for scale down decisions"
+                tooltip={t('managedInference.scaling.polling.scaleDownStabilizationTooltip')}
               >
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item
-                label="Scale Up Stabilization (s)"
+                label={t('managedInference.scaling.polling.scaleUpStabilization')}
                 name="scaleUpStabilizationTime"
-                tooltip="Stabilization window for scale up decisions"
+                tooltip={t('managedInference.scaling.polling.scaleUpStabilizationTooltip')}
               >
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
@@ -344,23 +345,23 @@ const ManagedInferenceScalingPanel = () => {
           </Row>
 
           {/* Prometheus Trigger */}
-          <Divider orientation="left">Prometheus Trigger</Divider>
+          <Divider orientation="left">{t('managedInference.scaling.prometheus.section')}</Divider>
 
           {ampLoading ? (
             <Alert
-              message="Checking for Amazon Managed Prometheus..."
+              message={t('managedInference.scaling.prometheus.ampChecking')}
               type="info"
               showIcon
               style={{ marginBottom: 16 }}
             />
           ) : ampWorkspaceUrl ? (
             <Alert
-              message="Amazon Managed Prometheus (AMP) Detected"
+              message={t('managedInference.scaling.prometheus.ampDetected')}
               description={
                 <div style={{ fontSize: '12px' }}>
-                  <strong>Using AMP from HyperPod Observability</strong>
+                  <strong>{t('managedInference.scaling.prometheus.ampFromObservability')}</strong>
                   <br />
-                  Workspace URL has been auto-filled below.
+                  {t('managedInference.scaling.prometheus.ampAutoFilled')}
                 </div>
               }
               type="success"
@@ -369,8 +370,8 @@ const ManagedInferenceScalingPanel = () => {
             />
           ) : (
             <Alert
-              message="Amazon Managed Prometheus NOT Found"
-              description="Use HyperPod Console to install."
+              message={t('managedInference.scaling.prometheus.ampNotFound')}
+              description={t('managedInference.scaling.prometheus.ampInstallHint')}
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
@@ -378,10 +379,10 @@ const ManagedInferenceScalingPanel = () => {
           )}
 
           <Form.Item
-            label="Server Address"
+            label={t('managedInference.scaling.prometheus.serverAddress')}
             name="promServerAddress"
-            rules={[{ required: true, message: 'Required' }]}
-            tooltip="AMP workspace URL (without /api/v1/query path)"
+            rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+            tooltip={t('managedInference.scaling.prometheus.serverAddressTooltip')}
           >
             <Input 
               placeholder="https://aps-workspaces.us-west-2.amazonaws.com/workspaces/ws-xxx" 
@@ -389,10 +390,10 @@ const ManagedInferenceScalingPanel = () => {
           </Form.Item>
 
           <Form.Item
-            label="PromQL Query"
+            label={t('managedInference.scaling.prometheus.query')}
             name="promQuery"
-            rules={[{ required: true, message: 'Required' }]}
-            tooltip="PromQL query that returns a scalar value. DEPLOYMENT_NAME will be auto-replaced."
+            rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+            tooltip={t('managedInference.scaling.prometheus.queryTooltip')}
           >
             <TextArea
               rows={3}
@@ -408,16 +409,16 @@ const ManagedInferenceScalingPanel = () => {
               onClick={handleBrowseMetrics}
               disabled={!selectedDeployment}
             >
-              Browse Available Metrics
+              {t('managedInference.scaling.prometheus.browseMetrics')}
             </Button>
             {!selectedDeployment && (
               <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-                Select a deployment first
+                {t('managedInference.scaling.prometheus.browseNeedsDeployment')}
               </Text>
             )}
             {selectedDeployment && (
               <Text type="secondary" style={{ marginLeft: 8, fontSize: 12 }}>
-                💡 Click copy button to get query template. DEPLOYMENT_NAME will be auto-replaced.
+                {t('managedInference.scaling.prometheus.browseHint')}
               </Text>
             )}
           </div>
@@ -425,19 +426,19 @@ const ManagedInferenceScalingPanel = () => {
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                label="Target Value"
+                label={t('managedInference.scaling.prometheus.targetValue')}
                 name="promTargetValue"
-                rules={[{ required: true, message: 'Required' }]}
-                tooltip="Scale when metric value exceeds this threshold"
+                rules={[{ required: true, message: t('managedInference.scaling.required') }]}
+                tooltip={t('managedInference.scaling.prometheus.targetValueTooltip')}
               >
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item
-                label="Activation Target"
+                label={t('managedInference.scaling.prometheus.activationTarget')}
                 name="promActivationTargetValue"
-                tooltip="Value to scale from 0 to 1 replica"
+                tooltip={t('managedInference.scaling.prometheus.activationTargetTooltip')}
               >
                 <InputNumber min={0} style={{ width: '100%' }} />
               </Form.Item>
@@ -456,35 +457,35 @@ const ManagedInferenceScalingPanel = () => {
           block
           onClick={() => form.submit()}
         >
-          Apply Scaler
+          {t('managedInference.scaling.form.apply')}
         </Button>
       </div>
 
       <Modal
-        title="KEDA ScaledObject YAML Preview"
+        title={t('managedInference.scaling.preview.title')}
         open={previewVisible}
         onCancel={() => setPreviewVisible(false)}
         width={800}
         footer={[
           <Button key="close" onClick={() => setPreviewVisible(false)}>
-            Close
+            {t('common.action.close')}
           </Button>
         ]}
       >
-        <pre style={{ backgroundColor: '#f5f5f5', padding: 16, borderRadius: 4, maxHeight: 600, overflow: 'auto' }}>
+        <pre style={{ backgroundColor: 'var(--theme-bg-code)', color: 'var(--theme-code-text)', padding: 16, borderRadius: 4, maxHeight: 600, overflow: 'auto' }}>
           {yamlPreview}
         </pre>
       </Modal>
 
       {/* Metrics Browser Modal */}
       <Modal
-        title="Available Metrics"
+        title={t('managedInference.scaling.metrics.title')}
         open={metricsModalVisible}
         onCancel={() => setMetricsModalVisible(false)}
         width={900}
         footer={[
           <Button key="close" onClick={() => setMetricsModalVisible(false)}>
-            Close
+            {t('common.action.close')}
           </Button>
         ]}
       >
@@ -495,20 +496,19 @@ const ManagedInferenceScalingPanel = () => {
                 key: 'business',
                 label: (
                   <span>
-                    <RocketOutlined /> Inference Operator Metrics
+                    <RocketOutlined /> {t('managedInference.scaling.metrics.operatorTab')}
                     <Tag color="blue" style={{ marginLeft: 8 }}>{availableMetrics.business.length}</Tag>
                   </span>
                 ),
                 children: (
                   <div>
                     <Paragraph type="secondary" style={{ fontSize: 12 }}>
-                      These metrics are exposed by the sidecar container (port 9113) and pushed to AMP.
-                      They track request-level performance.
+                      {t('managedInference.scaling.metrics.operatorDescription')}
                     </Paragraph>
                     {availableMetrics.business.length === 0 ? (
-                      <Alert type="warning" message="No metrics found" showIcon />
+                      <Alert type="warning" message={t('managedInference.scaling.metrics.none')} showIcon />
                     ) : (
-                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4, padding: 8 }}>
+                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 4, padding: 8 }}>
                         {availableMetrics.business.map(metric => (
                           <div
                             key={metric}
@@ -517,14 +517,14 @@ const ManagedInferenceScalingPanel = () => {
                               justifyContent: 'space-between',
                               alignItems: 'center',
                               padding: '6px 8px',
-                              backgroundColor: '#fafafa',
+                              backgroundColor: 'var(--theme-bg-subtle)',
                               borderRadius: 4,
                               fontSize: 13,
                               marginBottom: 4
                             }}
                           >
                             <code style={{ flex: 1 }}>{metric}</code>
-                            <Tooltip title="Copy query template">
+                            <Tooltip title={t('managedInference.scaling.metrics.copyTemplate')}>
                               <Button
                                 type="text"
                                 size="small"
@@ -543,8 +543,8 @@ const ManagedInferenceScalingPanel = () => {
               {
                 key: 'vllm',
                 label: (
-                  <span style={{ color: '#8c8c8c' }}>
-                    <CodeOutlined /> vLLM Engine Metrics
+                  <span style={{ color: 'var(--theme-text-muted)' }}>
+                    <CodeOutlined /> {t('managedInference.scaling.metrics.vllmTab')}
                     <Tag color="default" style={{ marginLeft: 8 }}>{availableMetrics.vllm.length}</Tag>
                   </span>
                 ),
@@ -552,25 +552,25 @@ const ManagedInferenceScalingPanel = () => {
                   <div>
                     <Alert
                       type="warning"
-                      message="Local Metrics Only - Not Available in AMP"
-                      description="These metrics are exposed by the vLLM container (port 8000) but are NOT pushed to AMP. They cannot be used for KEDA auto-scaling. Use for debugging and analysis only."
+                      message={t('managedInference.scaling.metrics.vllmLocalOnly')}
+                      description={t('managedInference.scaling.metrics.vllmLocalOnlyDescription')}
                       showIcon
                       style={{ marginBottom: 12 }}
                     />
                     {availableMetrics.vllm.length === 0 ? (
-                      <Alert type="warning" message="No metrics found" showIcon />
+                      <Alert type="warning" message={t('managedInference.scaling.metrics.none')} showIcon />
                     ) : (
-                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid #f0f0f0', borderRadius: 4, padding: 8 }}>
+                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 4, padding: 8 }}>
                         {availableMetrics.vllm.map(metric => (
                           <div
                             key={metric}
                             style={{
                               padding: '6px 8px',
-                              backgroundColor: '#fafafa',
+                              backgroundColor: 'var(--theme-bg-subtle)',
                               borderRadius: 4,
                               fontSize: 13,
                               marginBottom: 4,
-                              color: '#8c8c8c'
+                              color: 'var(--theme-text-muted)'
                             }}
                           >
                             <code>{metric}</code>

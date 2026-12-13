@@ -1,4 +1,5 @@
 import { notification } from 'antd';
+import i18n from '../i18n';
 import { setPodsServices } from '../store/slices/appStatusSlice';
 import { setDeploymentStatus } from '../store/slices/webSocketSlice';
 
@@ -12,6 +13,8 @@ import { setDeploymentStatus } from '../store/slices/webSocketSlice';
 //                        //   其调用点改为 operationRefresh.refreshAll()）
 // }
 // Each case preserves the exact text, call order, and refresh trigger semantics
+// (text the frontend composes is now an i18n key; data.message is the backend's
+// text and is shown as sent)
 // of the original inline switch. Do not change behavior here without a matching
 // Plan update — this file is the "reference implementation" of pre-refactor WS.
 export function handleWsMessage(data, ctx) {
@@ -137,29 +140,29 @@ export function handleWsMessage(data, ctx) {
       break;
 
     case 'hyperpod_deletion_completed':
-      message.success('HyperPod cluster deleted successfully');
+      message.success(i18n.t('shell.ws.hyperpodDeleted'));
       operationRefresh.triggerOperationRefresh('hyperpod-delete', data);
       break;
 
     case 'hyperpod_deletion_failed':
-      message.error('HyperPod deletion failed');
+      message.error(i18n.t('shell.ws.hyperpodDeleteFailed'));
       operationRefresh.triggerOperationRefresh('hyperpod-delete', data);
       break;
 
     case 'karpenter_installation_completed':
-      message.success('Karpenter installation completed successfully');
+      message.success(i18n.t('shell.ws.karpenterInstalled'));
       break;
 
     case 'karpenter_installation_failed':
-      message.error('Karpenter installation failed');
+      message.error(i18n.t('shell.ws.karpenterInstallFailed'));
       break;
 
     case 'karpenter_uninstallation_completed':
-      message.success('Karpenter uninstallation completed successfully');
+      message.success(i18n.t('shell.ws.karpenterUninstalled'));
       break;
 
     case 'karpenter_uninstallation_failed':
-      message.error('Karpenter uninstallation failed');
+      message.error(i18n.t('shell.ws.karpenterUninstallFailed'));
       break;
 
     case 'undeployment':
@@ -173,10 +176,10 @@ export function handleWsMessage(data, ctx) {
 
     case 'sglang_router_deletion':
       if (data.status === 'success') {
-        message.success(`Router "${data.deploymentName}" deleted successfully`);
+        message.success(i18n.t('shell.ws.routerDeleted', { name: data.deploymentName }));
         operationRefresh.triggerOperationRefresh('router-delete', data);
       } else {
-        message.error(`Failed to delete Router: ${data.error}`);
+        message.error(i18n.t('shell.ws.routerDeleteFailed', { error: data.error }));
       }
       break;
 

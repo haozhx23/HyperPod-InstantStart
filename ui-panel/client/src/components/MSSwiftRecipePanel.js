@@ -4,6 +4,7 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import {
   Form,
   Input,
@@ -36,6 +37,7 @@ const { Text } = Typography;
 
 const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'nprocPerNode', efa: 'efaCount' });
@@ -129,7 +131,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
             refreshInstanceTypes?.(),
           ]);
         }}
-        reloadTooltip="Reload Configuration, Commands and Instance Types"
+        reloadTooltip={t('training.msswift.reloadTooltip')}
       />
       {getStatusAlert()}
 
@@ -145,13 +147,13 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <ExperimentOutlined />
-                  <Text strong>Job Name</Text>
+                  <Text strong>{t('training.recipe.field.jobName')}</Text>
                 </Space>
               }
               name="trainingJobName"
               rules={[
-                { required: true, message: 'Please input training job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.trainingJobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
               <Input placeholder="msswift-1" />
@@ -162,14 +164,14 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <CloudServerOutlined />
-                  <Text strong>Instance Type</Text>
+                  <Text strong>{t('common.field.instanceType')}</Text>
                 </Space>
               }
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -192,13 +194,13 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
           label={
             <Space>
               <DatabaseOutlined />
-              <Text strong>Docker Image</Text>
+              <Text strong>{t('training.recipe.field.dockerImage')}</Text>
             </Space>
           }
           name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
-          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118" />
+          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211" />
         </Form.Item>
 
         {/* 资源配置 */}
@@ -208,11 +210,11 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of EFAs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestEfasPerNode')}</Text>
                 </Space>
               }
               name="efaCount"
-              rules={[{ required: true, message: 'Please input EFA count!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.efaCountRequired') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
@@ -222,11 +224,11 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of GPUs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestGpusPerNode')}</Text>
                 </Space>
               }
               name="nprocPerNode"
-              rules={[{ required: true, message: 'Please input number of processes/gpus per node!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.gpusPerNodeRequired') }]}
             >
               <InputNumber min={1} max={64} style={{ width: '100%' }} />
             </Form.Item>
@@ -236,11 +238,11 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Request Num of Nodes</Text>
+                  <Text strong>{t('training.recipe.field.requestNodes')}</Text>
                 </Space>
               }
               name="replicas"
-              rules={[{ required: true, message: 'Please input replicas/the amount nodes!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.replicasRequired') }]}
             >
               <InputNumber min={1} max={100} style={{ width: '100%' }} />
             </Form.Item>
@@ -254,14 +256,14 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <CodeOutlined />
-                  <Text strong>MS-Swift Project</Text>
-                  <Tooltip title="MS-Swift repo exists in this path">
+                  <Text strong>{t('training.msswift.project')}</Text>
+                  <Tooltip title={t('training.msswift.projectTooltip')}>
                     <QuestionCircleOutlined style={{ color: '#1890ff' }} />
                   </Tooltip>
                 </Space>
               }
               name="msswiftRecipeRunPath"
-              rules={[{ required: true, message: 'Please input MS-Swift recipe run path!' }]}
+              rules={[{ required: true, message: t('training.msswift.projectRequired') }]}
             >
               <Input placeholder="/s3/train-recipes/ms-swift-project/" />
             </Form.Item>
@@ -271,14 +273,14 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <CodeOutlined />
-                  <Text strong>MS-Swift Command Type</Text>
+                  <Text strong>{t('training.msswift.commandType')}</Text>
                 </Space>
               }
               name="msswiftCommandType"
-              rules={[{ required: true, message: 'Please select or input command type!' }]}
+              rules={[{ required: true, message: t('training.msswift.commandTypeRequired') }]}
             >
               <AutoComplete
-                placeholder="Select or type command type"
+                placeholder={t('training.msswift.commandTypePlaceholder')}
                 options={commandOptions}
                 filterOption={(inputValue, option) =>
                   option.label.toLowerCase().indexOf(inputValue.toLowerCase()) >= 0
@@ -291,15 +293,15 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <CodeOutlined />
-                  <Text strong>MS-Swift Config File Name</Text>
+                  <Text strong>{t('training.msswift.configFile')}</Text>
                 </Space>
               }
               name="msswiftRecipeYamlFile"
               rules={[
-                { required: true, message: 'Please input config file name!' }
+                { required: true, message: t('training.msswift.configFileRequired') }
               ]}
             >
-              <Input placeholder="qwen06b_full_sft_template.yaml" />
+              <Input placeholder="sample1-sft.json" />
             </Form.Item>
           </Col>
         </Row>
@@ -332,7 +334,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
             header={
               <Space>
                 <SettingOutlined />
-                <Text strong>Advanced Settings</Text>
+                <Text strong>{t('training.recipe.field.advancedSettings')}</Text>
               </Space>
             } 
             key="logMonitoring"
@@ -341,11 +343,11 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
               label={
                 <Space>
                   <DatabaseOutlined />
-                  <Text strong>Log Monitoring Configuration (Optional)</Text>
+                  <Text strong>{t('training.recipe.field.logMonitoringConfig')}</Text>
                 </Space>
               }
               name="logMonitoringConfig"
-              extra="YAML format configuration for log monitoring"
+              extra={t('training.recipe.field.logMonitoringConfigExtra')}
             >
               <TextArea
                 rows={6}
@@ -375,7 +377,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
             className="training-btn"
             block
           >
-            Launch HyperPod Training
+            {t('training.recipe.launch.hyperpodTraining')}
           </Button>
         </Form.Item>
       </Form>

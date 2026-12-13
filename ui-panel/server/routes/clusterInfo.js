@@ -124,22 +124,10 @@ router.get('/cluster/s3-buckets', async (req, res) => {
 
     // 使用 s3StorageManager 获取模型存储的 S3 bucket（从 S3 CSI PV/PVC 中检测）
     try {
-      const storageResult = await s3StorageManager.getStorages();
-
-      if (storageResult.success && storageResult.storages.length > 0) {
-        // 优先选择名为 's3-claim' 的存储（通常是主要的模型存储）
-        let selectedStorage = storageResult.storages.find(s => s.pvcName === 's3-claim');
-
-        // 如果没有 s3-claim，使用第一个存储
-        if (!selectedStorage) {
-          selectedStorage = storageResult.storages[0];
-        }
-
-        clusterBucket = {
-          name: selectedStorage.bucketName,
-          region: selectedStorage.region || getEffectiveRegion(activeCluster)
-        };
-        console.log(`Got S3 model storage bucket from s3StorageManager: ${selectedStorage.bucketName} (PVC: ${selectedStorage.pvcName})`);
+      const storage = await s3StorageManager.getModelStorage(getEffectiveRegion(activeCluster));
+      if (storage) {
+        clusterBucket = { name: storage.name, region: storage.region };
+        console.log(`Got S3 model storage bucket from s3StorageManager: ${storage.name} (PVC: ${storage.pvc})`);
       }
     } catch (error) {
       console.warn('Failed to get S3 bucket from s3StorageManager:', error.message);

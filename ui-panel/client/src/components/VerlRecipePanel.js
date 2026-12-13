@@ -4,6 +4,7 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import {
   Form,
   Input,
@@ -31,6 +32,7 @@ const { Text } = Typography;
 
 const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'gpuPerNode', efa: 'efaPerNode' });
@@ -78,7 +80,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
           await loadConfig().catch(() => {});
           await refreshInstanceTypes?.();
         }}
-        reloadTooltip="Reload Configuration and Refresh Instance Types"
+        reloadTooltip={t('training.recipe.actions.reloadWithInstanceTypes')}
       />
       {getStatusAlert()}
 
@@ -89,7 +91,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
         initialValues={{
           jobName: 'verl-training-a1',
           instanceType: '',
-          entryPointPath: '/s3/train-recipes/verl-project/src/qwen-3b-grpo-kuberay.sh',
+          entryPointPath: '/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh',
           dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-verl-torch210-pub:v1118',
           workerReplicas: 1,
           gpuPerNode: 4,
@@ -104,13 +106,13 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <RocketOutlined />
-                  <Text strong>Job Name</Text>
+                  <Text strong>{t('training.recipe.field.jobName')}</Text>
                 </Space>
               }
               name="jobName"
               rules={[
-                { required: true, message: 'Please input job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.jobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
               <Input placeholder="verl-training-a1" />
@@ -121,14 +123,14 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <CloudServerOutlined />
-                  <Text strong>Instance Type</Text>
+                  <Text strong>{t('common.field.instanceType')}</Text>
                 </Space>
               }
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -152,11 +154,11 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
           label={
             <Space>
               <DatabaseOutlined />
-              <Text strong>Docker Image</Text>
+              <Text strong>{t('training.recipe.field.dockerImage')}</Text>
             </Space>
           }
           name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
           <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-verl-torch210-pub:v1118" />
         </Form.Item>
@@ -166,11 +168,11 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
           label={
             <Space>
               <DatabaseOutlined />
-              <Text strong>Storage Mounts</Text>
+              <Text strong>{t('verl.field.storageMounts')}</Text>
             </Space>
           }
           name="mounts"
-          extra="S3 mounts at /s3, FSx at /fsx. Select what to mount into head & worker pods."
+          extra={t('verl.field.storageMountsExtra')}
         >
           <Checkbox.Group
             options={[
@@ -185,13 +187,13 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
           label={
             <Space>
               <CodeOutlined />
-              <Text strong>Entry Point Script Path</Text>
+              <Text strong>{t('verl.field.entryPointPath')}</Text>
             </Space>
           }
           name="entryPointPath"
-          rules={[{ required: true, message: 'Please input entry point path!' }]}
+          rules={[{ required: true, message: t('verl.validation.entryPointPathRequired') }]}
         >
-          <Input placeholder="/s3/train-recipes/verl-project/src/qwen-3b-grpo-kuberay.sh" />
+          <Input placeholder="/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh" />
         </Form.Item>
 
         {/* 资源配置 */}
@@ -201,12 +203,12 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Num Node for Header</Text>
+                  <Text strong>{t('verl.field.headNodes')}</Text>
                 </Space>
               }
-              extra="at least 1 header replica is required"
+              extra={t('verl.field.headNodesExtra')}
             >
-              <InputNumber value={1} disabled style={{ width: '100%', color: '#999' }} />
+              <InputNumber value={1} disabled style={{ width: '100%', color: 'var(--theme-text-muted)' }} />
             </Form.Item>
           </Col>
           <Col span={6}>
@@ -214,12 +216,12 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <ThunderboltOutlined />
-                  <Text strong>Num Nodes for Worker</Text>
+                  <Text strong>{t('verl.field.workerNodes')}</Text>
                 </Space>
               }
               name="workerReplicas"
-              rules={[{ required: true, message: 'Please input worker replicas!' }]}
-              extra="0-N workers (0 means head and worker on one single node)"
+              rules={[{ required: true, message: t('verl.validation.workerReplicasRequired') }]}
+              extra={t('verl.field.workerNodesExtra')}
             >
               <InputNumber min={0} max={100} style={{ width: '100%' }} />
             </Form.Item>
@@ -229,11 +231,11 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of GPUs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestGpusPerNode')}</Text>
                 </Space>
               }
               name="gpuPerNode"
-              rules={[{ required: true, message: 'Please input GPU count!' }]}
+              rules={[{ required: true, message: t('verl.validation.gpuCountRequired') }]}
             >
               <InputNumber min={1} max={8} style={{ width: '100%' }} />
             </Form.Item>
@@ -243,11 +245,11 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
               label={
                 <Space>
                   <SettingOutlined />
-                  <Text strong>Request Num of EFAs per Node</Text>
+                  <Text strong>{t('training.recipe.field.requestEfasPerNode')}</Text>
                 </Space>
               }
               name="efaPerNode"
-              rules={[{ required: true, message: 'Please input EFA count!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.efaCountRequired') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
@@ -265,7 +267,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
             size="large"
             block
           >
-            Launch Ray Training
+            {t('verl.launch')}
           </Button>
         </Form.Item>
       </Form>

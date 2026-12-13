@@ -4,19 +4,21 @@ import { selectDeploymentStatus } from '../store/selectors';
 import useInstanceInfo from '../hooks/useInstanceInfo';
 import { useRecipeConfig } from '../utils/useRecipeConfig';
 import RecipeConfigActions from './RecipeConfigActions';
+import { useTranslation } from 'react-i18next';
 import EnvVarListField from './EnvVarListField';
 import {
-  Form, Input, InputNumber, Button, Space, Row, Col, Alert, Typography, Select, Tooltip
+  Form, Input, InputNumber, Button, Space, Row, Col, Alert, Typography, Select, Tooltip, Checkbox
 } from 'antd';
 import {
   RocketOutlined, PlayCircleOutlined, SettingOutlined, ThunderboltOutlined,
-  CodeOutlined, DatabaseOutlined, CloudServerOutlined
+  CodeOutlined, DatabaseOutlined, CloudServerOutlined, HddOutlined
 } from '@ant-design/icons';
 
 const { Text } = Typography;
 
 const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, refreshInstanceTypes }) => {
   const deploymentStatus = useSelector(selectDeploymentStatus);
+  const { t } = useTranslation();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const { fetchInstanceInfo, infoLoading } = useInstanceInfo(form, { gpu: 'nprocPerNode', efa: 'efaPerNode' });
@@ -54,7 +56,7 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           await loadConfig().catch(() => {});
           await refreshInstanceTypes?.();
         }}
-        reloadTooltip="Reload Configuration and Refresh Instance Types"
+        reloadTooltip={t('training.recipe.actions.reloadWithInstanceTypes')}
       />
       {getStatusAlert()}
 
@@ -62,7 +64,7 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        message="Entry script runs via HyperPodPyTorchJob. Operator injects NNODES and NPROC_PER_NODE; your script calls hyperpodrun itself."
+        message={t('training.hyperpodJob.entryScriptInfo')}
       />
 
       <Form
@@ -71,9 +73,10 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
         onFinish={handleSubmit}
         initialValues={{
           jobName: 'hyperpodrun-job-1',
-          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1118',
+          dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
           instanceType: '',
-          entryScriptPath: '/fsx/my-project/run.sh',
+          mounts: ['s3'],
+          entryScriptPath: '/s3/my-project/run.sh',
           replicas: 1,
           nprocPerNode: 1,
           efaPerNode: 0,
@@ -83,11 +86,11 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
         <Row gutter={16}>
           <Col span={12}>
             <Form.Item
-              label={<Space><RocketOutlined /><Text strong>Job Name</Text></Space>}
+              label={<Space><RocketOutlined /><Text strong>{t('training.recipe.field.jobName')}</Text></Space>}
               name="jobName"
               rules={[
-                { required: true, message: 'Please input job name!' },
-                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: 'Invalid job name format' }
+                { required: true, message: t('training.recipe.validation.jobNameRequired') },
+                { pattern: /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/, message: t('training.recipe.validation.jobNameInvalid') }
               ]}
             >
               <Input placeholder="hyperpodrun-job-1" />
@@ -95,12 +98,12 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           </Col>
           <Col span={12}>
             <Form.Item
-              label={<Space><CloudServerOutlined /><Text strong>Instance Type</Text></Space>}
+              label={<Space><CloudServerOutlined /><Text strong>{t('common.field.instanceType')}</Text></Space>}
               name="instanceType"
-              rules={[{ required: true, message: 'Please select instance type!' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.instanceTypeRequired') }]}
             >
               <Select
-                placeholder="Select HyperPod instance type"
+                placeholder={t('training.recipe.field.instanceTypePlaceholder')}
                 options={hyperPodInstanceTypes}
                 loading={instanceTypesLoading}
                 showSearch
@@ -117,49 +120,62 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
         </Row>
 
         <Form.Item
-          label={<Space><DatabaseOutlined /><Text strong>Docker Image</Text></Space>}
+          label={<Space><DatabaseOutlined /><Text strong>{t('training.recipe.field.dockerImage')}</Text></Space>}
           name="dockerImage"
-          rules={[{ required: true, message: 'Please input docker image!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
-          <Input placeholder="e.g. <acct>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>" />
+          <Input placeholder={t('common.example', { value: '<acct>.dkr.ecr.<region>.amazonaws.com/<repo>:<tag>' })} />
+        </Form.Item>
+
+        <Form.Item
+          label={<Space><HddOutlined /><Text strong>{t('training.recipe.field.storageMounts')}</Text></Space>}
+          name="mounts"
+          extra={t('training.recipe.field.storageMountsExtra')}
+        >
+          <Checkbox.Group
+            options={[
+              { label: 'S3 (/s3, s3-claim)', value: 's3' },
+              { label: 'FSx (/fsx, fsx-claim)', value: 'fsx' },
+            ]}
+          />
         </Form.Item>
 
         <Form.Item
           label={
-            <Tooltip title="Absolute path inside container. /s3 and /fsx are pre-mounted.">
-              <Space><CodeOutlined /><Text strong>Entry Script Path (.sh)</Text></Space>
+            <Tooltip title={t('training.recipe.field.entryScriptPathTooltip')}>
+              <Space><CodeOutlined /><Text strong>{t('training.recipe.field.entryScriptPath')}</Text></Space>
             </Tooltip>
           }
           name="entryScriptPath"
-          rules={[{ required: true, message: 'Please input entry script path!' }]}
+          rules={[{ required: true, message: t('training.recipe.validation.entryScriptPathRequired') }]}
         >
-          <Input placeholder="/fsx/my-project/run.sh" />
+          <Input placeholder="/s3/my-project/run.sh" />
         </Form.Item>
 
         <Row gutter={16}>
           <Col span={8}>
             <Form.Item
-              label={<Space><ThunderboltOutlined /><Text strong>Replicas (Nodes)</Text></Space>}
+              label={<Space><ThunderboltOutlined /><Text strong>{t('training.hyperpodJob.replicasNodes')}</Text></Space>}
               name="replicas"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={1} max={64} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col span={8}>
             <Form.Item
-              label={<Space><SettingOutlined /><Text strong>GPUs per Node (nprocPerNode)</Text></Space>}
+              label={<Space><SettingOutlined /><Text strong>{t('training.hyperpodJob.gpusPerNodeNproc')}</Text></Space>}
               name="nprocPerNode"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={1} max={8} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col span={8}>
             <Form.Item
-              label={<Space><SettingOutlined /><Text strong>EFAs per Node</Text></Space>}
+              label={<Space><SettingOutlined /><Text strong>{t('training.recipe.field.efasPerNode')}</Text></Space>}
               name="efaPerNode"
-              rules={[{ required: true, message: 'Required' }]}
+              rules={[{ required: true, message: t('training.recipe.validation.required') }]}
             >
               <InputNumber min={0} max={32} style={{ width: '100%' }} />
             </Form.Item>
@@ -170,7 +186,7 @@ const HyperPodJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
 
         <Form.Item style={{ marginTop: 24 }}>
           <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={loading} disabled={infoLoading} size="large" block>
-            Launch HyperPod Job
+            {t('training.hyperpodJob.launch')}
           </Button>
         </Form.Item>
       </Form>

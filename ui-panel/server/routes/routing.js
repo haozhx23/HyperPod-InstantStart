@@ -177,9 +177,9 @@ router.post('/deploy-advanced-scaling', async (req, res) => {
     const problems = collectPresent([
       ['targetDeployment', config.sglangRouter?.targetDeployment, 'token', { maxLength: 253 }],
       ['routerPort', config.sglangRouter?.routerPort, 'int', { max: 65535 }],
-      ['metricsPort', config.sglangRouter?.metricsPort, 'int', { max: 65535 }],
-      ['discoveryPort', config.sglangRouter?.discoveryPort, 'int', { max: 65535 }],
-      ['checkInterval', config.sglangRouter?.checkInterval, 'int', { max: 86400 }],
+      // 两个缓存参数会拼进 router 的 args，同样要先卡类型
+      ['cacheMinMatchedTokens', config.sglangRouter?.cacheMinMatchedTokens, 'int'],
+      ['cacheMinMatchRatio', config.sglangRouter?.cacheMinMatchRatio, 'num', { max: 1 }],
     ]);
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /deploy-advanced-scaling');
 

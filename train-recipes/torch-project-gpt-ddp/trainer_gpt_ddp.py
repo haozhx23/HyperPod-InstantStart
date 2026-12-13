@@ -31,13 +31,15 @@ def parse_args():
     
     # 模型和数据集参数
     parser.add_argument("--model_name_or_path", type=str, default="gpt2")
-    parser.add_argument("--dataset_name", type=str, default="wikitext")
+    # 写完整的 namespace/name：huggingface-hub 1.x 不再接受 "wikitext" 这类旧的无命名空间 ID（HfUriError）
+    parser.add_argument("--dataset_name", type=str, default="Salesforce/wikitext")
     parser.add_argument("--dataset_config_name", type=str, default="wikitext-2-raw-v1")
     parser.add_argument("--max_context_width", type=int, default=2048)
     parser.add_argument("--train_samples", type=int, default=1000)
     
     # 训练参数
     parser.add_argument("--output_dir", type=str, default="./results")
+    # transformers 5 删除了 TrainingArguments.overwrite_output_dir（Trainer 本身从未读取它）；保留参数只为兼容已有的参数字符串
     parser.add_argument("--overwrite_output_dir", action="store_true", default=True)
     parser.add_argument("--num_train_epochs", type=int, default=3)
     parser.add_argument("--max_steps", type=int, default=-1)
@@ -119,7 +121,6 @@ def main():
     training_args = TrainingArguments(
         # 使用argparse参数
         output_dir=args.output_dir,
-        overwrite_output_dir=args.overwrite_output_dir,
         num_train_epochs=args.num_train_epochs,
         max_steps=args.max_steps,
         per_device_train_batch_size=args.per_device_train_batch_size,
@@ -159,7 +160,7 @@ def main():
         args=training_args,
         train_dataset=train_dataset,
         data_collator=data_collator,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,
         callbacks=[HyperPodEventsCallback(events)],
     )
 

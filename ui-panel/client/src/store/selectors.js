@@ -6,28 +6,9 @@
 // 集群相关选择器
 export const selectActiveCluster = state => state.clusters.activeCluster;
 export const selectClustersList = state => state.clusters.list;
-export const selectDependenciesStatus = state => state.clusters.dependencies;
 export const selectClusterLoading = state => state.clusters.loading;
 export const selectClusterError = state => state.clusters.error;
 export const selectCreatingClusters = state => state.clusters.creatingClusters;
-
-// 获取有效的依赖配置状态（考虑导入集群的特殊情况）
-export const selectEffectiveDependenciesStatus = state => {
-  const { list, activeCluster, dependencies } = state.clusters;
-  
-  // 从集群列表中找到当前集群
-  const currentCluster = list.find(c => c.clusterTag === activeCluster);
-  
-  // 如果是导入的集群且有HyperPod，则视为已配置
-  if (
-    currentCluster?.type === 'imported' &&
-    (currentCluster?.hyperPodCluster || currentCluster?.hasHyperPod)
-  ) {
-    return true;
-  }
-
-  return dependencies?.configured || false;
-};
 
 // 节点组相关选择器
 export const selectHyperPodGroups = state => state.nodeGroups.hyperPodGroups;
@@ -71,6 +52,7 @@ export const selectJobLogsByName = (state, jobName) => state.training.jobLogs[jo
 // 集群状态相关选择器
 export const selectClusterNodes = state => state.clusterStatus?.nodes || [];
 export const selectPendingGPUs = state => state.clusterStatus?.pendingGPUs || 0;
+export const selectNeuronPending = state => state.clusterStatus?.neuronPending || [];
 export const selectClusterStatusLoading = state => state.clusterStatus?.loading || false;
 export const selectClusterStatusError = state => state.clusterStatus?.error;
 export const selectClusterLastUpdate = state => state.clusterStatus?.lastUpdate;

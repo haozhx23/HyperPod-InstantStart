@@ -1,6 +1,7 @@
 import React from 'react';
 import { Input, Select, Space, Tag, Typography } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { Text } = Typography;
 
@@ -25,7 +26,7 @@ const { Text } = Typography;
 export default function ResourceListToolbar({
   search = '',
   onSearch,
-  searchPlaceholder = 'Search by name',
+  searchPlaceholder,
   namespaces,
   namespace = '__all__',
   onNamespaceChange,
@@ -38,6 +39,7 @@ export default function ResourceListToolbar({
   filteredCount,
   extra,
 }) {
+  const { t } = useTranslation();
   return (
     <div
       style={{
@@ -53,8 +55,8 @@ export default function ResourceListToolbar({
         <Input
           allowClear
           size="small"
-          prefix={<SearchOutlined style={{ color: '#bfbfbf' }} />}
-          placeholder={searchPlaceholder}
+          prefix={<SearchOutlined style={{ color: 'var(--theme-text-muted)' }} />}
+          placeholder={searchPlaceholder ?? t('common.toolbar.searchByName')}
           value={search}
           onChange={(e) => onSearch && onSearch(e.target.value)}
           style={{ width: 240 }}
@@ -66,7 +68,7 @@ export default function ResourceListToolbar({
             onChange={(v) => onNamespaceChange && onNamespaceChange(v)}
             style={{ minWidth: 160 }}
             options={[
-              { value: '__all__', label: 'All namespaces' },
+              { value: '__all__', label: t('common.toolbar.allNamespaces') },
               ...namespaces.map((ns) => ({ value: ns, label: ns })),
             ]}
           />
@@ -78,7 +80,7 @@ export default function ResourceListToolbar({
             onChange={(v) => onStatusChange && onStatusChange(v)}
             style={{ minWidth: 140 }}
             options={[
-              { value: '__all__', label: 'All statuses' },
+              { value: '__all__', label: t('common.toolbar.allStatuses') },
               ...statuses.map((s) => ({ value: s, label: s })),
             ]}
           />
@@ -89,7 +91,7 @@ export default function ResourceListToolbar({
             value={pageSize}
             onChange={(v) => onPageSizeChange(v)}
             style={{ width: 120 }}
-            options={[10, 20, 50, 100, 200].map((n) => ({ value: n, label: `${n} / page` }))}
+            options={[10, 20, 50, 100, 200].map((n) => ({ value: n, label: t('common.toolbar.perPage', { n }) }))}
           />
         )}
         {typeof totalCount === 'number' && (
@@ -97,10 +99,10 @@ export default function ResourceListToolbar({
             {typeof filteredCount === 'number' && filteredCount !== totalCount ? (
               <>
                 <Tag color="blue" style={{ marginInlineEnd: 4 }}>{filteredCount}</Tag>
-                of {totalCount}
+                {t('common.toolbar.ofTotal', { total: totalCount })}
               </>
             ) : (
-              <>Total {totalCount}</>
+              <>{t('common.toolbar.total', { total: totalCount })}</>
             )}
           </Text>
         )}

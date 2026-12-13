@@ -1,0 +1,64 @@
+# Adapted from the AWS HyperPod Recipes 2.0.12 EKS launcher for Ergo SFT LoRA.
+# Project the resolved config from each Pod's annotation so job creation/deletion is atomic.
+apiVersion: sagemaker.amazonaws.com/v1
+kind: HyperPodPyTorchJob
+metadata:
+  name: "${JOB_NAME}"
+  labels:
+    app: "${JOB_NAME}"
+spec:
+  nprocPerNode: "8"
+  replicaSpecs:
+    - name: 4-nodes
+      replicas: 4
+      template:
+        metadata:
+          annotations:
+            instantstart.aws/verl-config: ${TRAINING_CONFIG}
+        spec:
+          nodeSelector:
+            node.kubernetes.io/instance-type: ml.p6-b200.48xlarge
+          containers:
+            - name: pytorch
+              image: 327873000638.dkr.ecr.us-east-1.amazonaws.com/hyperpod-recipes-verl-0-9-0:verl-v1.0.3-smtj@sha256:8a15612a786c05c8db9df89857b563746c588e4e0580b71ff61096b7b778bb63
+              command: ["/opt/bin/scripts/train-script-gpu.sh"]
+              securityContext:
+                privileged: true
+              env:
+                - {name: USE_HYPERPODRUN, value: "true"}
+                - {name: NODES, value: "4"}
+                - {name: NTASKS_PER_NODE, value: "8"}
+                - {name: SCRIPT_PATH, value: "-m verl.trainer.sft_trainer"}
+                - {name: SCRIPT_ARGS, value: "--config-path=/config --config-name=verl_config.yaml"}
+                - {name: INSTANCE_TYPE, value: p6-b200.48xlarge}
+                - {name: NCCL_DEBUG, value: WARN}
+                - {name: SLURM_NTASKS_PER_NODE, value: "8"}
+                - {name: CUDA_VISIBLE_DEVICES, value: "0,1,2,3,4,5,6,7"}
+                - {name: FI_PROVIDER, value: efa}
+                - {name: NCCL_SOCKET_IFNAME, value: "^lo,docker0,veth_def_agent"}
+                - {name: NCCL_IGNORE_DISABLED_P2P, value: "1"}
+                - {name: TORCH_NCCL_ASYNC_ERROR_HANDLING, value: "1"}
+                - {name: TORCH_DIST_INIT_BARRIER, value: "1"}
+                - {name: CUDA_DEVICE_MAX_CONNECTIONS, value: "1"}
+              resources:
+                requests: {nvidia.com/gpu: 8, vpc.amazonaws.com/efa: 8}
+                limits: {nvidia.com/gpu: 8, vpc.amazonaws.com/efa: 8}
+              volumeMounts:
+                - {name: data, mountPath: /fsx}
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: shm, mountPath: /dev/shm}
+                - {name: aws-clusters-logs, mountPath: /var/log/aws/clusters, readOnly: true}
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: "${PVC_NAME}"
+            - name: config
+              downwardAPI:
+                items:
+                  - path: verl_config.yaml
+                    fieldRef:
+                      fieldPath: "metadata.annotations['instantstart.aws/verl-config']"
+            - name: shm
+              hostPath: {path: /dev/shm, type: Directory}
+            - name: aws-clusters-logs
+              hostPath: {path: /var/log/aws/clusters, type: DirectoryOrCreate}

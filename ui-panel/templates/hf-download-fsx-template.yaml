@@ -20,11 +20,11 @@ spec:
             - |
               set -euo pipefail
               echo "Installing HF CLI ..."
-              python -m pip install --no-cache-dir huggingface_hub==1.26.0 hf_xet==1.5.2
+              python -m pip install --no-cache-dir huggingface_hub==2.7.0 hf_xet==1.8.2
               echo "Downloading directly to FSx..."
               DEST_DIR="/fsx/${MODEL_DIR_NAME}"
               mkdir -p "$DEST_DIR"
-              download_args=("$MODEL_ID" --local-dir "$DEST_DIR" --cache-dir /nvme/.cache/huggingface --max-workers "$MAX_WORKERS")
+              download_args=("$MODEL_ID" --local-dir "$DEST_DIR" --max-workers "$MAX_WORKERS")
               if [[ "$REPO_TYPE" == "dataset" ]]; then
                 download_args=(--repo-type dataset "${download_args[@]}")
               fi

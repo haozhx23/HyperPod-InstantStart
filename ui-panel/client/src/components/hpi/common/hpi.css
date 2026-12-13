@@ -1,0 +1,54 @@
+/* HyperPod Inference 页面组的公共样式。GPU 角色色取主题的服务色（config/themeConfig.js 的 colors，
+   由 ThemeProvider 写成 --theme-*），切换 ACTIVE_THEME 时一起变；中性色用 ThemeProvider 的语义变量，
+   深浅色模式都可读。 */
+.hpi-viz {
+  --hpi-s1: var(--theme-info);      /* prefill / worker */
+  --hpi-s2: var(--theme-ml);        /* decode */
+  --hpi-s3: var(--theme-analytics); /* 其他角色 */
+  --hpi-axis: var(--theme-gray400); /* 被本端点之外的负载占用 */
+}
+
+.hpi-viz text { font-variant-numeric: tabular-nums; }
+.hpi-num { font-variant-numeric: tabular-nums; }
+.hpi-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.hpi-management-tabs { flex: 1; min-height: 0; }
+.hpi-management-tabs > .ant-tabs-content-holder { min-height: 0; overflow: hidden; }
+.hpi-management-tabs > .ant-tabs-content-holder > .ant-tabs-content { height: 100%; }
+.hpi-management-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active { height: 100%; overflow: auto; }
+.hpi-deploy { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.hpi-deploy-content { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+.hpi-deploy > .hpi-dp-actions { flex-shrink: 0; background: var(--theme-bg-surface); }
+.hpi-deploy-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.hpi-deploy-meta .ant-typography { font-size: 14px; }
+
+/* GPU 格子（TopologyView） */
+.hpi-gpu-grid { display: grid; grid-template-columns: repeat(4, 28px); gap: 4px; }
+.hpi-gpu-slot {
+  width: 28px; height: 28px; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; font-weight: 600; color: #ffffff;
+}
+.hpi-gpu-slot.free { background: var(--theme-bg-subtle); color: var(--theme-text-muted); box-shadow: inset 0 0 0 1px var(--theme-border); }
+
+/* 只读 YAML（YamlView）：底色、字色、边框来自 .theme-code-block */
+.hpi-yaml {
+  margin: 0;
+  padding: 8px 0;
+  max-height: 520px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.hpi-yaml .ln {
+  display: inline-block;
+  width: 3.2em;
+  padding-right: 0.8em;
+  text-align: right;
+  color: var(--theme-text-muted);
+  user-select: none;
+}
+.hpi-yaml .k { color: var(--theme-info-text); }
+.hpi-yaml .c { color: var(--theme-text-muted); font-style: italic; }
+.hpi-yaml .v { color: var(--theme-success-text); }

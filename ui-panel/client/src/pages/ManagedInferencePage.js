@@ -1,6 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import { Row, Col, Card, Tabs } from 'antd';
 import { useDispatch, useSelector } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import PageHeader from '../components/PageHeader';
 import { selectPageTabs } from '../store/selectors';
 import ManagedInferencePanel from '../components/ManagedInferencePanel';
@@ -13,6 +14,7 @@ import { fetchAppStatusV2 } from '../store/slices/appStatusSlice';
 // InferencePage 保持一致 —— 左侧 Tabs Card + 右侧 Model Testing Card，复用
 // 同样的 cardHeight / cardBodyStyle，让两个页面视觉一致。
 export default function ManagedInferencePage() {
+  const { t } = useTranslation();
   const dispatch = useDispatch();
   const [configTab, setConfigTab] = useState('managed-vllm-inference');
   const tabs = useSelector(selectPageTabs('managed-inference'));
@@ -28,12 +30,12 @@ export default function ManagedInferencePage() {
 
   return (
     <>
-      <PageHeader title="Managed Inference" breadcrumb={['Home', 'Managed Inference']} />
+      <PageHeader title={t('managedInference.panel.page.title')} breadcrumb={[t('shell.nav.home'), t('managedInference.panel.page.title')]} />
       <div style={{ padding: 16 }}>
         <Row gutter={[16, 16]}>
           <Col xs={24} lg={12}>
             <Card
-              title="Managed Inference Configuration"
+              title={t('managedInference.panel.page.configCard')}
               className="theme-card compute"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
@@ -43,16 +45,16 @@ export default function ManagedInferencePage() {
                 onChange={setConfigTab}
                 size="small"
                 items={[
-                  isTabVisible('managedVllmInference') && { key: 'managed-vllm-inference', label: 'Managed vLLM Inference', children: <ManagedInferencePanel engine="vllm" /> },
-                  isTabVisible('managedSglangInference') && { key: 'managed-sglang-inference', label: 'Managed SGLang Inference', children: <ManagedInferencePanel engine="sglang" /> },
-                  isTabVisible('managedScaling') && { key: 'managed-inference-scaling', label: 'Managed Scaling', children: <ManagedInferenceScalingPanel /> },
+                  isTabVisible('managedVllmInference') && { key: 'managed-vllm-inference', label: t('managedInference.panel.page.tabVllm'), children: <ManagedInferencePanel engine="vllm" /> },
+                  isTabVisible('managedSglangInference') && { key: 'managed-sglang-inference', label: t('managedInference.panel.page.tabSglang'), children: <ManagedInferencePanel engine="sglang" /> },
+                  isTabVisible('managedScaling') && { key: 'managed-inference-scaling', label: t('managedInference.panel.page.tabScaling'), children: <ManagedInferenceScalingPanel /> },
                 ].filter(Boolean)}
               />
             </Card>
           </Col>
           <Col xs={24} lg={12}>
             <Card
-              title="Model Testing"
+              title={t('managedInference.panel.page.testingCard')}
               className="theme-card ml"
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}

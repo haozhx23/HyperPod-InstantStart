@@ -45,12 +45,8 @@ spec:
                 - name: NCCL_SOCKET_IFNAME
                   value: "eth0"
               command: ["bash", "${ENTRY_SCRIPT_PATH}"]
+              # /s3 和 /fsx 由面板勾选的存储挂载追加（trainingPatches.storageMountPatches）
               volumeMounts:
-                - name: persistent-storage-s3
-                  mountPath: /s3
-                  readOnly: false
-                - name: persistent-storage-fsx
-                  mountPath: /fsx
                 - name: shmem
                   mountPath: /dev/shm
                 - name: local
@@ -72,12 +68,6 @@ spec:
             - name: inst-nvme
               hostPath:
                 path: /opt/dlami/nvme/
-            - name: persistent-storage-s3
-              persistentVolumeClaim:
-                claimName: s3-claim
-            - name: persistent-storage-fsx
-              persistentVolumeClaim:
-                claimName: fsx-claim
   runPolicy:
     jobMaxRetryCount: 5
     restartPolicy:

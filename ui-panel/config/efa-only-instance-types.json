@@ -12,6 +12,7 @@
     "ml.g6e.48xlarge",
     "ml.g7.48xlarge",
     "ml.g7e.24xlarge",
-    "ml.g7e.48xlarge"
+    "ml.g7e.48xlarge",
+    "ml.trn2.48xlarge"
   ]
 }

@@ -23,10 +23,12 @@ import {
   LinkOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
 
 const { Option } = Select;
 
 const ServiceConfigPanel = ({ onDeploy }) => {
+  const { t } = useTranslation();
   const deploymentStatus = useSelector(selectDeploymentStatus);
   const dispatch = useDispatch();
   const [form] = Form.useForm();
@@ -88,7 +90,7 @@ const ServiceConfigPanel = ({ onDeploy }) => {
     if (status === 'success') {
       return (
         <Alert
-          message="Service Deployment Successful"
+          message={t('inference.service.alertSuccess')}
           description={message}
           type="success"
           icon={<CheckCircleOutlined />}
@@ -101,7 +103,7 @@ const ServiceConfigPanel = ({ onDeploy }) => {
     } else if (status === 'error') {
       return (
         <Alert
-          message="Service Deployment Failed"
+          message={t('inference.service.alertFailed')}
           description={message}
           type="error"
           icon={<ExclamationCircleOutlined />}
@@ -131,20 +133,20 @@ const ServiceConfigPanel = ({ onDeploy }) => {
         <Form.Item
           label={
             <Space>
-              Service Name
-              <Tooltip title="Name for the business service (e.g., production-chat, testing-api)">
+              {t('inference.service.serviceName')}
+              <Tooltip title={t('inference.service.serviceNameTooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
           }
           name="serviceName"
           rules={[
-            { required: true, message: 'Please input service name!' },
-            { pattern: /^[a-z0-9-]+$/, message: 'Only lowercase letters, numbers and hyphens allowed' }
+            { required: true, message: t('inference.service.serviceNameRequired') },
+            { pattern: /^[a-z0-9-]+$/, message: t('inference.validation.lowercaseName') }
           ]}
         >
           <Input 
-            placeholder="e.g., production-chat, testing-api"
+            placeholder={t('common.example', { value: 'production-chat, testing-api' })}
             style={{ fontFamily: 'monospace' }}
           />
         </Form.Item>
@@ -152,8 +154,8 @@ const ServiceConfigPanel = ({ onDeploy }) => {
         <Form.Item
           label={
             <Space>
-              Model Pool
-              <Tooltip title="Select the model pool to connect this service to">
+              {t('inference.service.modelPool')}
+              <Tooltip title={t('inference.service.modelPoolTooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
@@ -162,14 +164,14 @@ const ServiceConfigPanel = ({ onDeploy }) => {
           <div style={{ display: 'flex', gap: '8px' }}>
             <Form.Item
               name="modelPool"
-              rules={[{ required: true, message: 'Please select a model pool!' }]}
+              rules={[{ required: true, message: t('inference.service.modelPoolRequired') }]}
               style={{ flex: 1, marginBottom: 0 }}
               noStyle={false}
             >
               <Select
-                placeholder={modelPools.length === 0 ? "No model pools found" : "Select model pool"}
+                placeholder={modelPools.length === 0 ? t('inference.service.noModelPoolsFound') : t('inference.service.selectModelPool')}
                 loading={modelPoolsLoading}
-                notFoundContent={modelPoolsLoading ? "Loading..." : "No model pools available"}
+                notFoundContent={modelPoolsLoading ? t('common.state.loading') : t('inference.service.noModelPoolsAvailable')}
                 style={{ width: '100%' }}
               >
                 {modelPools.map(pool => (
@@ -183,7 +185,7 @@ const ServiceConfigPanel = ({ onDeploy }) => {
               icon={<ReloadOutlined />}
               loading={modelPoolsLoading}
               onClick={fetchModelPools}
-              title="Refresh model pools"
+              title={t('inference.service.refreshModelPools')}
             />
           </div>
         </Form.Item>
@@ -192,22 +194,22 @@ const ServiceConfigPanel = ({ onDeploy }) => {
         <Form.Item
           label={
             <Space>
-              Service Type
-              <Tooltip title="Select the service exposure type">
+              {t('inference.serviceType.label')}
+              <Tooltip title={t('inference.serviceType.tooltip')}>
                 <InfoCircleOutlined />
               </Tooltip>
             </Space>
           }
           name="serviceType"
           rules={[
-            { required: true, message: 'Please select service type!' }
+            { required: true, message: t('inference.serviceType.required') }
           ]}
         >
           <Radio.Group>
             <Radio value="external">
               <Space>
                 <GlobalOutlined />
-                External Access
+                {t('inference.serviceType.external')}
               </Space>
             </Radio>
             <Radio value="clusterip">
@@ -228,7 +230,7 @@ const ServiceConfigPanel = ({ onDeploy }) => {
             size="large"
             block
           >
-            {loading ? 'Deploying Service...' : 'Deploy Business Service'}
+            {loading ? t('inference.service.deploying') : t('inference.service.deploy')}
           </Button>
         </Form.Item>
       </Form>

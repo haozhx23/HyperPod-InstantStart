@@ -4,6 +4,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import i18n from '../i18n';
 
 /**
  * 获取HyperPod集群中可用的实例类型
@@ -30,7 +31,7 @@ export const getHyperPodInstanceTypes = async () => {
     // 转换为选项格式
     const options = hyperPodTypes.map(item => ({
       value: `${item.type}-${item.group}`, // 使用唯一标识作为value
-      label: `${item.type} (${item.group}) [${item.count} nodes]`,
+      label: i18n.t('common.instanceTypeOption', { type: item.type, group: item.group, count: item.count }),
       disabled: false, // HyperPod集群中的节点都是可用的
       instanceType: item.type // 保留原始实例类型
     }));

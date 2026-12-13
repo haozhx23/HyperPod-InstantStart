@@ -22,6 +22,7 @@ const { collectInvalid, collectPresent, rejectInvalid } = require('./utils/valid
 // 依赖模块
 const ClusterManager = require('./clusterManager');
 const CloudFormationManager = require('./utils/cloudFormationManager');
+const ClusterDependencyManager = require('./utils/clusterDependencyManager');
 const HyperPodDependencyManager = require('./utils/hyperPodDependencyManager');
 const MetadataUtils = require('./utils/metadataUtils');
 const SubnetManager = require('./utils/subnetManager');
@@ -30,10 +31,13 @@ const {
   cleanInstanceGroupForUpdate,
   isEfaOnlySupportedInstanceType
 } = require('./utils/instanceGroupUtils');
+const {
+  getCreatingHyperPodClusters: readCreatingHyperPodClusters,
+  updateCreatingHyperPodClusters,
+} = require('./utils/clusterStateStore');
 
 // 常量
 const MANAGED_CLUSTERS_DIR = path.join(__dirname, '../managed_clusters_info');
-const CREATING_HYPERPOD_CLUSTERS_FILE = path.join(MANAGED_CLUSTERS_DIR, 'creating-hyperpod-clusters.json');
 
 // 模块级变量
 let broadcastFn = null;
@@ -87,10 +91,7 @@ function shouldUseThreadsPerCore2(instanceType, trainingPlanArn) {
  */
 function getCreatingHyperPodClusters() {
   try {
-    if (fs.existsSync(CREATING_HYPERPOD_CLUSTERS_FILE)) {
-      return JSON.parse(fs.readFileSync(CREATING_HYPERPOD_CLUSTERS_FILE, 'utf8'));
-    }
-    return {};
+    return readCreatingHyperPodClusters();
   } catch (error) {
     console.error('Error reading creating HyperPod clusters file:', error);
     return {};
@@ -102,21 +103,24 @@ function getCreatingHyperPodClusters() {
  */
 function updateCreatingHyperPodStatus(clusterTag, statusUpdate) {
   try {
-    const creatingClusters = getCreatingHyperPodClusters();
+    return updateCreatingHyperPodClusters(current => {
+      const creatingClusters = { ...(current || {}) };
 
-    if (statusUpdate === 'COMPLETED') {
-      delete creatingClusters[clusterTag];
-    } else {
-      creatingClusters[clusterTag] = {
-        ...creatingClusters[clusterTag],
-        ...statusUpdate,
-        lastUpdated: new Date().toISOString()
-      };
-    }
+      if (statusUpdate === 'COMPLETED') {
+        delete creatingClusters[clusterTag];
+      } else {
+        creatingClusters[clusterTag] = {
+          ...creatingClusters[clusterTag],
+          ...statusUpdate,
+          lastUpdated: new Date().toISOString()
+        };
+      }
 
-    fs.writeFileSync(CREATING_HYPERPOD_CLUSTERS_FILE, JSON.stringify(creatingClusters, null, 2));
+      return creatingClusters;
+    });
   } catch (error) {
     console.error('Error updating creating HyperPod clusters status:', error);
+    return null;
   }
 }
 
@@ -365,6 +369,12 @@ router.post('/create-hyperpod', async (req, res) => {
       region: region,
       createdAt: new Date().toISOString()
     });
+
+    // 用 API 创建 HyperPod 前，EKS 上必须已有 HyperPod Helm chart。基础组件也在这里补齐：
+    // 导入的裸 EKS 从没装过；面板新建的集群如果创建完成时的后台安装失败，这里重试。
+    // 两步都是已存在即跳过。phase 仍是 CREATING_STACK，轮询器在此期间不查 stack。
+    await ClusterDependencyManager.configureBaseDependencies(activeCluster, clusterManager);
+    await ClusterDependencyManager.ensureHyperPodHelmChart(activeCluster, clusterManager);
 
     // 构建 HyperPod 配置（subnet 已由 ensureComputeSubnet 创建，CF 跳过 subnet 创建）
     const hyperPodConfig = {

@@ -3,11 +3,15 @@
 
 export const ACTIVE_THEME = 'aws'; // 在这里切换主题
 
-// 配色模式开关:
+// 配色模式默认值（用户在标题栏切换后会保存到 localStorage）:
 //   'auto'  = 跟随 macOS/浏览器的 prefers-color-scheme
 //   'light' = 强制亮色，忽略系统设置
 //   'dark'  = 强制暗色，忽略系统设置
+// 保持原有默认 light，避免升级后突然改变所有人的界面；用户可切到 Dark 或 System。
 export const COLOR_SCHEME_MODE = 'light';
+
+export const THEME_STORAGE_KEY = 'hyperpod_theme_mode';
+export const THEME_MODES = ['light', 'dark', 'auto'];
 
 // AWS 风格主题
 const awsTheme = {

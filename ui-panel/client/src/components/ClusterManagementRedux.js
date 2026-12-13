@@ -33,14 +33,13 @@ import {
   InfoCircleOutlined,
   AppstoreOutlined
 } from '@ant-design/icons';
+import { useTranslation } from 'react-i18next';
+import { localeTag } from '../i18n';
 import NodeGroupManager from './NodeGroupManagerRedux';
 import EksClusterCreationPanel from './EksClusterCreationPanel';
-import { getDependencyStatusDisplay, getDependencyButtonProps } from './clusterManagementHelpers';
 import {
   fetchClusters,
-  switchCluster as switchClusterAction,
-  checkDependenciesStatus,
-  configureDependencies
+  switchCluster as switchClusterAction
 } from '../store/slices/clustersSlice';
 import {
   fetchAdvancedFeatures,
@@ -50,10 +49,8 @@ import {
 import {
   selectActiveCluster,
   selectClustersList,
-  selectDependenciesStatus,
   selectClusterLoading,
   selectClusterError,
-  selectEffectiveDependenciesStatus,
   selectHyperPodGroups
 } from '../store/selectors';
 import operationRefreshManager from '../hooks/useOperationRefresh';
@@ -144,43 +141,6 @@ const ADDON_FIELD_MAP = [
   },
 ];
 
-// 依赖配置状态显示组件（增强版）
-const DependencyStatus = ({ cluster, dependenciesStatus }) => {
-  return getDependencyStatusDisplay(dependenciesStatus, cluster);
-};
-
-// 依赖配置按钮组件 - Redux版本
-const DependencyConfigButton = ({ clusterTag, currentCluster }) => {
-  const dispatch = useDispatch();
-  const dependenciesStatus = useSelector(selectDependenciesStatus);
-  const isConfiguring = useSelector(state => state.clusters.configuring);
-
-  // 配置依赖
-  const configureDependenciesHandler = async () => {
-    try {
-      await dispatch(configureDependencies(clusterTag)).unwrap();
-      message.success('Dependency configuration started');
-    } catch (error) {
-      message.error(error || 'Failed to start dependency configuration');
-    }
-  };
-
-  const buttonProps = getDependencyButtonProps(dependenciesStatus, currentCluster);
-
-  return (
-    <Button
-      type={buttonProps.type}
-      loading={isConfiguring}
-      disabled={buttonProps.disabled}
-      onClick={configureDependenciesHandler}
-      icon={buttonProps.icon}
-      title={buttonProps.title}
-    >
-      {isConfiguring ? 'Launching...' : buttonProps.text}
-    </Button>
-  );
-};
-
 // 自定义滚动条样式 - 深色主题
 const customScrollbarStyle = `
   .custom-scrollbar::-webkit-scrollbar {
@@ -188,37 +148,36 @@ const customScrollbarStyle = `
   }
 
   .custom-scrollbar::-webkit-scrollbar-track {
-    background: #2a2a2a;
+    background: var(--theme-scrollbar-track);
     border-radius: 4px;
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: #555;
+    background: var(--theme-scrollbar-thumb);
     border-radius: 4px;
-    border: 1px solid #333;
+    border: 1px solid var(--theme-border);
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: #666;
+    background: var(--theme-text-muted);
   }
 
   .custom-scrollbar::-webkit-scrollbar-thumb:active {
-    background: #777;
+    background: var(--theme-text-muted);
   }
 
   .custom-scrollbar::-webkit-scrollbar-corner {
-    background: #2a2a2a;
+    background: var(--theme-scrollbar-track);
   }
 `;
 
 const ClusterManagementRedux = () => {
   // Redux hooks
   const dispatch = useDispatch();
+  const { t } = useTranslation();
   const clustersFromStore = useSelector(selectClustersList);
   const clusters = Array.isArray(clustersFromStore) ? clustersFromStore : [];
   const activeCluster = useSelector(selectActiveCluster);
-  const dependenciesStatus = useSelector(selectDependenciesStatus);
-  const effectiveDependenciesStatus = useSelector(selectEffectiveDependenciesStatus);
   const loading = useSelector(selectClusterLoading);
   // const error = useSelector(selectClusterError); // Unused
 
@@ -267,7 +226,7 @@ const ClusterManagementRedux = () => {
 
       const result = await response.json();
       if (result.success) {
-        message.success(`Successfully imported cluster: ${values.eksClusterName}. Please select it in Cluster Information to use.`);
+        message.success(t('cluster.import.success', { name: values.eksClusterName }));
         (result.warnings || []).forEach(w => message.warning(w, 10));
         setShowImportModal(false);
         importForm.resetFields();
@@ -278,16 +237,12 @@ const ClusterManagementRedux = () => {
         // 不自动切换，让用户手动选择（与创建集群流程一致）
         // await dispatch(switchClusterAction(values.eksClusterName)).unwrap();
 
-        // setTimeout(() => {
-        //   dispatch(checkDependenciesStatus(values.eksClusterName));
-        // }, 2000);
-
       } else {
-        message.error(`Failed to import cluster: ${result.error}`);
+        message.error(t('cluster.import.failed', { error: result.error }));
       }
     } catch (error) {
       console.error('Error importing cluster:', error);
-      message.error(`Error importing cluster: ${error.message}`);
+      message.error(t('cluster.import.error', { error: error.message }));
     } finally {
       setImportLoading(false);
     }
@@ -297,7 +252,7 @@ const ClusterManagementRedux = () => {
   const testClusterConnection = async () => {
     const values = importForm.getFieldsValue();
     if (!values.eksClusterName || !values.awsRegion) {
-      message.warning('Please fill in EKS Cluster Name and AWS Region first');
+      message.warning(t('cluster.import.fillRequired'));
       return;
     }
 
@@ -311,14 +266,14 @@ const ClusterManagementRedux = () => {
 
       const result = await response.json();
       if (result.success) {
-        message.success(`Connection successful! Found ${result.nodeCount || 0} nodes`);
+        message.success(t('cluster.import.testSuccess', { nodes: result.nodeCount || 0 }));
         if (result.endpointWarning) message.warning(result.endpointWarning, 10);
       } else {
-        message.error(`Connection failed: ${result.error}`);
+        message.error(t('cluster.import.testFailed', { error: result.error }));
       }
     } catch (error) {
       console.error('Error testing connection:', error);
-      message.error(`Error testing connection: ${error.message}`);
+      message.error(t('cluster.import.testError', { error: error.message }));
     } finally {
       setImportLoading(false);
     }
@@ -329,40 +284,34 @@ const ClusterManagementRedux = () => {
     if (clusterTag === activeCluster) return;
 
     try {
-      await dispatch(switchClusterAction(clusterTag)).unwrap();
+      const result = await dispatch(switchClusterAction(clusterTag)).unwrap();
 
-      // 集群切换时刷新页面以清除缓存
+      // 只有后端确认 active cluster 已提交才刷新。失败时不刷新、不显示成功。
+      message.success(t('cluster.switchCluster.success', { name: result.clusterTag || clusterTag }));
+
       window.location.reload();
 
-      message.success(`Successfully switched to cluster: ${clusterTag}`);
-
-      // 延迟5秒刷新状态，给kubectl配置切换足够时间
-      message.info('Updating kubectl configuration and refreshing cluster status...', 3);
-      setTimeout(() => {
-        dispatch(checkDependenciesStatus(clusterTag));
-      }, 5000);
-
     } catch (error) {
-      message.error(`Failed to switch cluster: ${error}`);
+      // rejectWithValue 的对象会出现在 error.payload；createAsyncThunk 的
+      // 默认 message/error 字段只用于兜底。
+      const payload = error?.payload;
+      const detail = payload?.details?.error || payload?.message || error?.message || error;
+      message.error(t('cluster.switchCluster.failed', { error: detail }));
     }
   };
 
   // 统一的全局刷新函数
   const refreshAllStatus = async () => {
     try {
-      // 并行执行所有刷新操作
-      await Promise.all([
-        dispatch(fetchClusters()),
-        activeCluster ? dispatch(checkDependenciesStatus(activeCluster)) : Promise.resolve(),
-      ]);
+      await dispatch(fetchClusters());
 
       // 触发NodeGroupManager刷新
       setRefreshTrigger(prev => prev + 1);
 
-      message.success('Status refreshed successfully');
+      message.success(t('cluster.refresh.success'));
     } catch (error) {
       console.error('Error refreshing status:', error);
-      message.error(`Error refreshing status: ${error.message}`);
+      message.error(t('cluster.refresh.failed', { error: error.message }));
     }
   };
 
@@ -377,13 +326,6 @@ const ClusterManagementRedux = () => {
 
     return operationRefreshManager.subscribe(componentId, refreshAllStatus);
   }, []);
-
-  // 监听活跃集群变化
-  useEffect(() => {
-    if (activeCluster) {
-      dispatch(checkDependenciesStatus(activeCluster));
-    }
-  }, [activeCluster, dispatch]);
 
   // Advanced Features: 判断当前集群是否有 HyperPod
   const currentCluster = clusters.find(c => c.clusterTag === activeCluster);
@@ -427,7 +369,7 @@ const ClusterManagementRedux = () => {
       });
     } catch (error) {
       console.error('Error fetching cluster add-ons:', error);
-      message.error(`Failed to load cluster add-ons: ${error}`);
+      message.error(t('cluster.addons.loadFailed', { error }));
       setAddonsModalVisible(false);
     } finally {
       setAddonsLoading(false);
@@ -472,7 +414,7 @@ const ClusterManagementRedux = () => {
           })
         });
         const hamiResult = await hamiResponse.json();
-        if (!hamiResult.success) throw new Error(hamiResult.message || 'Failed to install HAMi');
+        if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiInstallFailed'));
       } else if (newHamiEnabled && currentHamiEnabled) {
         const hamiResponse = await fetch('/api/cluster/hami/install', {
           method: 'POST',
@@ -484,11 +426,11 @@ const ClusterManagementRedux = () => {
           })
         });
         const hamiResult = await hamiResponse.json();
-        if (!hamiResult.success) throw new Error(hamiResult.message || 'Failed to update HAMi');
+        if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiUpdateFailed'));
       } else if (!newHamiEnabled && currentHamiEnabled) {
         const hamiResponse = await fetch('/api/cluster/hami/uninstall', { method: 'DELETE' });
         const hamiResult = await hamiResponse.json();
-        if (!hamiResult.success) throw new Error(hamiResult.message || 'Failed to uninstall HAMi');
+        if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiUninstallFailed'));
       }
 
       // 刷新 HAMi 状态
@@ -505,18 +447,18 @@ const ClusterManagementRedux = () => {
         // 区分。不看这个字段就会把「HyperPod cluster required for Tiered Storage」
         // 显示成更新成功（2026-09-20 修，配套后端 updateAdvancedFeatures 的汇总）。
         if (result && result.success === false) {
-          throw new Error(result.message || 'Failed to update advanced features');
+          throw new Error(result.message || t('cluster.addons.updateFeaturesFailed'));
         }
       }
 
-      message.success('Cluster add-ons updated successfully');
+      message.success(t('cluster.addons.updateSuccess'));
       setAddonsModalVisible(false);
       addonsForm.resetFields();
 
       dispatch(fetchNodeGroups());
     } catch (error) {
       console.error('Error updating cluster add-ons:', error);
-      message.error(`Failed to update: ${error.message || error}`);
+      message.error(t('cluster.addons.updateFailed', { error: error.message || error }));
     } finally {
       setAddonsUpdating(false);
     }
@@ -537,7 +479,7 @@ const ClusterManagementRedux = () => {
               label: (
                 <Space>
                   <InfoCircleOutlined />
-                  <span>Cluster Information</span>
+                  <span>{t('cluster.tabs.info')}</span>
                 </Space>
               ),
               children: (
@@ -548,7 +490,7 @@ const ClusterManagementRedux = () => {
                       value={activeCluster}
                       onChange={handleSwitchCluster}
                       style={{ flex: 1 }}
-                      placeholder={clusters.length === 0 ? "No clusters — import or create one" : "Select a cluster"}
+                      placeholder={clusters.length === 0 ? t('cluster.info.noClustersPlaceholder') : t('cluster.info.selectPlaceholder')}
                       loading={loading}
                       allowClear
                       showSearch
@@ -559,13 +501,13 @@ const ClusterManagementRedux = () => {
                           <Space>
                             <span>{cluster.clusterTag}</span>
                             <Tag color={cluster.type === 'imported' ? 'blue' : 'green'} size="small">
-                              {cluster.type === 'imported' ? 'Imported' : 'Created'}
+                              {cluster.type === 'imported' ? t('cluster.info.typeImported') : t('cluster.info.typeCreated')}
                             </Tag>
                             <Text type="secondary" style={{ fontSize: '12px' }}>
-                              {cluster.region || 'N/A'}
+                              {cluster.region || t('common.state.notAvailable')}
                             </Text>
                             <Text type="secondary" style={{ fontSize: '12px' }}>
-                              {new Date(cluster.lastModified).toLocaleDateString()}
+                              {new Date(cluster.lastModified).toLocaleDateString(localeTag())}
                             </Text>
                           </Space>
                         </Option>
@@ -580,7 +522,7 @@ const ClusterManagementRedux = () => {
                       onClick={refreshAllStatus}
                       loading={loading}
                     >
-                      Refresh Status
+                      {t('cluster.refresh.button')}
                     </Button>
                   </div>
 
@@ -590,25 +532,18 @@ const ClusterManagementRedux = () => {
                       <div>
                         {/* 集群操作按钮 */}
                         <Space style={{ marginBottom: 16 }} wrap>
-                          {activeCluster && (
-                            <DependencyConfigButton
-                              clusterTag={activeCluster}
-                              currentCluster={clusters.find(c => c.clusterTag === activeCluster)}
-                            />
-                          )}
                           <Button
                             icon={<ImportOutlined />}
                             onClick={() => setShowImportModal(true)}
                           >
-                            Import Cluster
+                            {t('cluster.import.button')}
                           </Button>
                           {activeCluster && (
                             <Button
                               icon={<AppstoreOutlined />}
                               onClick={handleOpenAddons}
-                              disabled={!effectiveDependenciesStatus}
                             >
-                              Advanced Features
+                              {t('cluster.addons.title')}
                             </Button>
                           )}
                         </Space>
@@ -619,34 +554,32 @@ const ClusterManagementRedux = () => {
                           if (!cluster) {
                             // 集群不存在时的处理
                             if (clusters.length === 0) {
-                              return <Text type="secondary">No clusters available</Text>;
+                              return <Text type="secondary">{t('cluster.info.noClusters')}</Text>;
                             } else {
-                              return <Text type="secondary">Cluster "{activeCluster}" not found</Text>;
+                              return <Text type="secondary">{t('cluster.info.notFound', { name: activeCluster })}</Text>;
                             }
                           }
 
                           // 统一从 cluster 对象获取所有信息
-                          const clusterTag = cluster.clusterTag || 'N/A';
-                          const region = cluster.region || 'N/A';
-                          const eksClusterName = cluster.eksCluster?.name || 'N/A';
-                          const vpcId = cluster.eksCluster?.vpcId || 'N/A';
-                          const creationType = cluster.type === 'imported' ? 'Imported' : 'Created';
-                          const creationColor = cluster.type === 'imported' ? 'blue' : 'green';
+                          const clusterTag = cluster.clusterTag || t('common.state.notAvailable');
+                          const region = cluster.region || t('common.state.notAvailable');
+                          const eksClusterName = cluster.eksCluster?.name || t('common.state.notAvailable');
+                          const vpcId = cluster.eksCluster?.vpcId || t('common.state.notAvailable');
 
                           return (
-                            <Card title="Cluster Details" size="small" className="theme-card analytics">
+                            <Card title={t('cluster.info.detailsTitle')} size="small" className="theme-card analytics">
                               <Space direction="vertical" size="middle" style={{ width: '100%' }}>
                                 <Row gutter={[16, 16]}>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>Custom Tag:</Text>
+                                      <Text strong>{t('cluster.info.customTag')}</Text>
                                       <br />
                                       <Text code>{clusterTag}</Text>
                                     </div>
                                   </Col>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>AWS Region:</Text>
+                                      <Text strong>{t('cluster.info.awsRegion')}</Text>
                                       <br />
                                       <Text code>{region}</Text>
                                     </div>
@@ -655,35 +588,16 @@ const ClusterManagementRedux = () => {
                                 <Row gutter={[16, 16]}>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>EKS Cluster Name:</Text>
+                                      <Text strong>{t('cluster.info.eksClusterName')}</Text>
                                       <br />
                                       <Text code>{eksClusterName}</Text>
                                     </div>
                                   </Col>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>Cluster VPC:</Text>
+                                      <Text strong>{t('cluster.info.clusterVpc')}</Text>
                                       <br />
                                       <Text code>{vpcId}</Text>
-                                    </div>
-                                  </Col>
-                                </Row>
-                                <Row gutter={[16, 16]}>
-                                  <Col span={12}>
-                                    <div>
-                                      <Text strong>Creation Type:</Text>
-                                      <br />
-                                      <Tag color={creationColor}>{creationType}</Tag>
-                                    </div>
-                                  </Col>
-                                  <Col span={12}>
-                                    <div>
-                                      <Text strong>Dependencies:</Text>
-                                      <br />
-                                      <DependencyStatus
-                                        cluster={cluster}
-                                        dependenciesStatus={dependenciesStatus}
-                                      />
                                     </div>
                                   </Col>
                                 </Row>
@@ -697,7 +611,7 @@ const ClusterManagementRedux = () => {
                                           {cluster.quickLinks.grafana} ↗
                                         </a>
                                       ) : (
-                                        <Tag>Not Configured</Tag>
+                                        <Tag>{t('cluster.info.notConfigured')}</Tag>
                                       )}
                                     </div>
                                   </Col>
@@ -713,7 +627,6 @@ const ClusterManagementRedux = () => {
                     {activeCluster && (
                       <Col xs={24} lg={14}>
                         <NodeGroupManager
-                          dependenciesConfigured={effectiveDependenciesStatus}
                           activeCluster={activeCluster}
                           refreshTrigger={refreshTrigger}
                           cluster={clusters.find(c => c.clusterTag === activeCluster)}
@@ -729,7 +642,7 @@ const ClusterManagementRedux = () => {
               label: (
                 <Space>
                   <CloudServerOutlined />
-                  <span>Create EKS Cluster</span>
+                  <span>{t('cluster.tabs.createEks')}</span>
                 </Space>
               ),
               children: <EksClusterCreationPanel />
@@ -743,7 +656,7 @@ const ClusterManagementRedux = () => {
         title={
           <Space>
             <ImportOutlined />
-            <span>Import Existing Cluster</span>
+            <span>{t('cluster.import.modalTitle')}</span>
           </Space>
         }
         open={showImportModal}
@@ -755,8 +668,8 @@ const ClusterManagementRedux = () => {
         width={600}
       >
         <Alert
-          message="Import Existing EKS Cluster"
-          description="Connect to your existing EKS cluster with HyperPod nodegroups. Only 3 fields required - other information will be auto-detected."
+          message={t('cluster.import.alertTitle')}
+          description={t('cluster.import.alertDesc')}
           type="info"
           showIcon
           style={{ marginBottom: 24 }}
@@ -768,19 +681,19 @@ const ClusterManagementRedux = () => {
           onFinish={importExistingCluster}
         >
           <Form.Item
-            label="EKS Cluster Name"
+            label={t('cluster.import.eksClusterName')}
             name="eksClusterName"
-            rules={[{ required: true, message: 'Please enter EKS cluster name' }]}
-            extra="The name of your existing EKS cluster"
+            rules={[{ required: true, message: t('cluster.import.eksClusterNameRequired') }]}
+            extra={t('cluster.import.eksClusterNameExtra')}
           >
             <Input placeholder="my-eks-cluster" />
           </Form.Item>
 
           <Form.Item
-            label="AWS Region"
+            label={t('cluster.region.label')}
             name="awsRegion"
-            rules={awsRegionRules()}
-            extra="The AWS Region where your EKS cluster is located. Defaults to the panel host's Region; it can be different."
+            rules={awsRegionRules(t)}
+            extra={t('cluster.import.awsRegionExtra')}
           >
             <AwsRegionInput />
           </Form.Item>
@@ -791,22 +704,22 @@ const ClusterManagementRedux = () => {
             items={[
               {
                 key: 'optional',
-                label: 'Optional Configs',
+                label: t('cluster.import.optionalConfigs'),
                 style: { paddingLeft: 0 },
                 children: (
                   <div style={{ paddingLeft: 8 }}>
                     <Form.Item
-                      label="Compute Security Group"
+                      label={t('cluster.import.computeSecurityGroup')}
                       name="computeSecurityGroup"
-                      extra="Security group ID for compute nodes (e.g., sg-xxxxxxxx). If not provided, will auto-detect from EKS cluster."
+                      extra={t('cluster.import.computeSecurityGroupExtra')}
                     >
                       <Input placeholder="sg-xxxxxxxx" />
                     </Form.Item>
 
                     <Form.Item
-                      label="HyperPod Cluster Name"
+                      label={t('cluster.import.hyperpodClusterName')}
                       name="hyperPodClusters"
-                      extra="Enter the HyperPod cluster name associated with this EKS cluster"
+                      extra={t('cluster.import.hyperpodClusterNameExtra')}
                       style={{ marginBottom: 0 }}
                     >
                       <Input placeholder="hp-cluster-name" />
@@ -825,7 +738,7 @@ const ClusterManagementRedux = () => {
               loading={importLoading}
               icon={<CheckCircleOutlined />}
             >
-              Test Connection
+              {t('cluster.import.testConnection')}
             </Button>
 
             <Space>
@@ -833,7 +746,7 @@ const ClusterManagementRedux = () => {
                 setShowImportModal(false);
                 importForm.resetFields();
               }}>
-                Cancel
+                {t('common.action.cancel')}
               </Button>
               <Button
                 type="primary"
@@ -841,7 +754,7 @@ const ClusterManagementRedux = () => {
                 loading={importLoading}
                 icon={<ImportOutlined />}
               >
-                Import Cluster
+                {t('cluster.import.button')}
               </Button>
             </Space>
           </Space>
@@ -850,7 +763,7 @@ const ClusterManagementRedux = () => {
 
       {/* Advanced Features Modal */}
       <Modal
-        title="Advanced Features"
+        title={t('cluster.addons.title')}
         open={addonsModalVisible}
         onOk={handleSubmitAddons}
         onCancel={() => {
@@ -858,7 +771,7 @@ const ClusterManagementRedux = () => {
           setAddonsModalVisible(false);
           addonsForm.resetFields();
         }}
-        okText="Apply Changes"
+        okText={t('cluster.addons.applyChanges')}
         confirmLoading={addonsUpdating}
         cancelButtonProps={{ disabled: addonsUpdating }}
         width={700}
@@ -867,24 +780,24 @@ const ClusterManagementRedux = () => {
           <Form form={addonsForm} layout="vertical">
 
             {/* ── General Section ── */}
-            <Divider orientation="left" style={{ marginTop: 0 }}>General</Divider>
+            <Divider orientation="left" style={{ marginTop: 0 }}>{t('cluster.addons.general')}</Divider>
 
             {/* HAMi GPU Virtualization */}
-            <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+            <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
               <Form.Item name="hamiEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                <Checkbox><Text strong>HAMi GPU Virtualization</Text></Checkbox>
+                <Checkbox><Text strong>{t('cluster.addons.hamiTitle')}</Text></Checkbox>
               </Form.Item>
               <Form.Item noStyle shouldUpdate={(prev, curr) => prev.hamiEnabled !== curr.hamiEnabled}>
                 {({ getFieldValue }) =>
                   getFieldValue('hamiEnabled') ? (
                     <>
                       <Alert
-                        message="HAMi enables GPU virtualization, allowing multiple workloads to share a single physical GPU."
+                        message={t('cluster.addons.hamiDesc')}
                         type="info" showIcon style={{ marginBottom: 12 }}
                       />
-                      <Form.Item name="hamiSplitCount" label="Max Split/Process Limits"
-                        rules={[{ required: true, message: 'Please select split count' }]}
-                        tooltip="Only limits the Max number of GPU processes on one physical GPU">
+                      <Form.Item name="hamiSplitCount" label={t('cluster.addons.hamiSplitCount')}
+                        rules={[{ required: true, message: t('cluster.addons.hamiSplitCountRequired') }]}
+                        tooltip={t('cluster.addons.hamiSplitCountTooltip')}>
                         <Select>
                           {[2,3,4,5,6,7,8,9,10].map(n => (
                             <Select.Option key={n} value={n}>{n}</Select.Option>
@@ -893,22 +806,22 @@ const ClusterManagementRedux = () => {
                       </Form.Item>
                       <Row gutter={16}>
                         <Col span={12}>
-                          <Form.Item name="hamiNodePolicy" label="Node Scheduler Policy"
-                            rules={[{ required: true, message: 'Please select node policy' }]}
-                            tooltip="How to distribute pods across nodes">
+                          <Form.Item name="hamiNodePolicy" label={t('cluster.addons.hamiNodePolicy')}
+                            rules={[{ required: true, message: t('cluster.addons.hamiNodePolicyRequired') }]}
+                            tooltip={t('cluster.addons.hamiNodePolicyTooltip')}>
                             <Select>
-                              <Select.Option value="binpack">binpack (Consolidate)</Select.Option>
-                              <Select.Option value="spread">spread (Distribute)</Select.Option>
+                              <Select.Option value="binpack">{t('cluster.addons.policyBinpack')}</Select.Option>
+                              <Select.Option value="spread">{t('cluster.addons.policySpread')}</Select.Option>
                             </Select>
                           </Form.Item>
                         </Col>
                         <Col span={12}>
-                          <Form.Item name="hamiGpuPolicy" label="GPU Scheduler Policy"
-                            rules={[{ required: true, message: 'Please select GPU policy' }]}
-                            tooltip="How to allocate GPUs within a node">
+                          <Form.Item name="hamiGpuPolicy" label={t('cluster.addons.hamiGpuPolicy')}
+                            rules={[{ required: true, message: t('cluster.addons.hamiGpuPolicyRequired') }]}
+                            tooltip={t('cluster.addons.hamiGpuPolicyTooltip')}>
                             <Select>
-                              <Select.Option value="binpack">binpack (Consolidate)</Select.Option>
-                              <Select.Option value="spread">spread (Distribute)</Select.Option>
+                              <Select.Option value="binpack">{t('cluster.addons.policyBinpack')}</Select.Option>
+                              <Select.Option value="spread">{t('cluster.addons.policySpread')}</Select.Option>
                             </Select>
                           </Form.Item>
                         </Col>
@@ -920,7 +833,7 @@ const ClusterManagementRedux = () => {
             </Card>
 
             {/* KubeRay Operator */}
-            <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+            <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
               <Form.Item name="kuberayOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
                 <Checkbox><Text strong>KubeRay Operator</Text></Checkbox>
               </Form.Item>
@@ -928,7 +841,7 @@ const ClusterManagementRedux = () => {
                 {({ getFieldValue }) =>
                   getFieldValue('kuberayOperatorEnabled') ? (
                     <Alert
-                      message="KubeRay Operator enables running Ray workloads (RayCluster, RayJob, RayService) on your cluster."
+                      message={t('cluster.kuberayOperator.desc')}
                       type="info" showIcon style={{ marginBottom: 12 }}
                     />
                   ) : null
@@ -942,43 +855,43 @@ const ClusterManagementRedux = () => {
               style={{ marginBottom: 16 }}
               items={[{
                 key: 'infra',
-                label: <Text strong>Add-ons</Text>,
+                label: <Text strong>{t('cluster.addons.addOns')}</Text>,
                 children: (
                   <>
                     {/* cert-manager */}
-                    <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+                    <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                       <Form.Item name="certManagerEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
                         <Checkbox><Text strong>cert-manager</Text></Checkbox>
                       </Form.Item>
                       <Form.Item noStyle shouldUpdate={(prev, curr) => prev.certManagerEnabled !== curr.certManagerEnabled}>
                         {({ getFieldValue }) =>
                           getFieldValue('certManagerEnabled') ? (
-                            <Alert message="cert-manager is required by Training Operator. Install it before enabling Training Operator."
+                            <Alert message={t('cluster.addons.certManagerDesc')}
                               type="info" showIcon style={{ marginBottom: 12 }} />
                           ) : null
                         }
                       </Form.Item>
                       {addonsData?.certManager?.status === 'CREATING' && (
-                        <Alert message="cert-manager is currently being installed..." type="warning" showIcon style={{ marginBottom: 12 }} />
+                        <Alert message={t('cluster.addons.certManagerInstalling')} type="warning" showIcon style={{ marginBottom: 12 }} />
                       )}
                     </Card>
 
 
                     {/* FSx CSI Driver */}
-                    <Card size="small" style={{ backgroundColor: '#fafafa' }}>
+                    <Card size="small" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
                       <Form.Item name="fsxCsiDriverEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
                         <Checkbox><Text strong>FSx Lustre CSI Driver</Text></Checkbox>
                       </Form.Item>
                       <Form.Item noStyle shouldUpdate={(prev, curr) => prev.fsxCsiDriverEnabled !== curr.fsxCsiDriverEnabled}>
                         {({ getFieldValue }) =>
                           getFieldValue('fsxCsiDriverEnabled') ? (
-                            <Alert message="FSx CSI Driver enables mounting FSx for Lustre file systems as persistent volumes."
+                            <Alert message={t('cluster.fsxCsiDriver.desc')}
                               type="info" showIcon style={{ marginBottom: 12 }} />
                           ) : null
                         }
                       </Form.Item>
                       {addonsData?.fsxCsiDriver?.status === 'CREATING' && (
-                        <Alert message="FSx CSI Driver is currently being installed..." type="warning" showIcon style={{ marginBottom: 12 }} />
+                        <Alert message={t('cluster.fsxCsiDriver.installing')} type="warning" showIcon style={{ marginBottom: 12 }} />
                       )}
                     </Card>
                   </>
@@ -992,31 +905,31 @@ const ClusterManagementRedux = () => {
                 <Divider orientation="left">HyperPod</Divider>
 
                 {/* Tiered Storage */}
-                <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+                <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="tieredStorageEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                    <Checkbox><Text strong>Tiered Storage (Managed Checkpointing)</Text></Checkbox>
+                    <Checkbox><Text strong>{t('cluster.tieredStorage.title')}</Text></Checkbox>
                   </Form.Item>
                   <Form.Item noStyle shouldUpdate={(prev, curr) => prev.tieredStorageEnabled !== curr.tieredStorageEnabled}>
                     {({ getFieldValue }) =>
                       getFieldValue('tieredStorageEnabled') ? (
                         <>
                           <Alert
-                            message={`Tiered Storage uses cluster CPU memory for faster checkpoint operations. ServiceAccount: ${addonsData?.tieredStorage?.irsa?.saName || 'tiered-storage-sa'}`}
+                            message={t('cluster.tieredStorage.desc', { sa: addonsData?.tieredStorage?.irsa?.saName || 'tiered-storage-sa' })}
                             type="info" showIcon style={{ marginBottom: 12 }}
                           />
-                          <Form.Item name="tieredStorageMode" label="Configuration Mode"
-                            rules={[{ required: true, message: 'Please select a mode' }]}>
+                          <Form.Item name="tieredStorageMode" label={t('cluster.tieredStorage.mode')}
+                            rules={[{ required: true, message: t('cluster.tieredStorage.modeRequired') }]}>
                             <Radio.Group>
                               <Space direction="vertical">
                                 <Radio value="default">
-                                  <Text>Use Default (Enable only)</Text>
+                                  <Text>{t('cluster.tieredStorage.modeDefault')}</Text>
                                   <br />
-                                  <Text type="secondary" style={{ fontSize: 12 }}>System automatically manages memory allocation</Text>
+                                  <Text type="secondary" style={{ fontSize: 12 }}>{t('cluster.tieredStorage.modeDefaultDesc')}</Text>
                                 </Radio>
                                 <Radio value="custom">
-                                  <Text>Custom Configuration</Text>
+                                  <Text>{t('cluster.tieredStorage.modeCustom')}</Text>
                                   <br />
-                                  <Text type="secondary" style={{ fontSize: 12 }}>Specify memory allocation percentage</Text>
+                                  <Text type="secondary" style={{ fontSize: 12 }}>{t('cluster.tieredStorage.modeCustomDesc')}</Text>
                                 </Radio>
                               </Space>
                             </Radio.Group>
@@ -1024,10 +937,10 @@ const ClusterManagementRedux = () => {
                           <Form.Item noStyle shouldUpdate={(prev, curr) => prev.tieredStorageMode !== curr.tieredStorageMode}>
                             {({ getFieldValue }) =>
                               getFieldValue('tieredStorageMode') === 'custom' ? (
-                                <Form.Item name="tieredStoragePercentage" label="Memory Allocation Percentage"
+                                <Form.Item name="tieredStoragePercentage" label={t('cluster.tieredStorage.percentage')}
                                   rules={[
-                                    { required: true, message: 'Please specify percentage' },
-                                    { type: 'number', min: 20, max: 80, message: 'Must be between 20-80' }
+                                    { required: true, message: t('cluster.tieredStorage.percentageRequired') },
+                                    { type: 'number', min: 20, max: 80, message: t('cluster.tieredStorage.percentageRange') }
                                   ]}>
                                   <InputNumber min={20} max={80} style={{ width: '100%' }} addonAfter="%" placeholder="50" />
                                 </Form.Item>
@@ -1041,48 +954,48 @@ const ClusterManagementRedux = () => {
                 </Card>
 
                 {/* HyperPod Karpenter */}
-                <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+                <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="karpenterEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                    <Checkbox><Text strong>HyperPod Karpenter (Managed Autoscaling)</Text></Checkbox>
+                    <Checkbox><Text strong>{t('cluster.hyperpodKarpenter.title')}</Text></Checkbox>
                   </Form.Item>
                   <Form.Item noStyle shouldUpdate={(prev, curr) => prev.karpenterEnabled !== curr.karpenterEnabled}>
                     {({ getFieldValue }) =>
                       getFieldValue('karpenterEnabled') ? (
                         <>
                           <Alert
-                            message="Karpenter enables just-in-time node provisioning, scale-to-zero, and automatic consolidation for HyperPod instance groups."
+                            message={t('cluster.hyperpodKarpenter.desc')}
                             type="info" showIcon style={{ marginBottom: 12 }}
                           />
                           {addonsData?.karpenter?.status === 'Updating' && (
-                            <Alert message="Karpenter is currently being configured..." type="warning" showIcon style={{ marginBottom: 12 }} />
+                            <Alert message={t('cluster.hyperpodKarpenter.configuring')} type="warning" showIcon style={{ marginBottom: 12 }} />
                           )}
-                          <Form.Item name="karpenterConsolidationPolicy" label="Consolidation Policy"
-                            tooltip="When to reclaim idle nodes: WhenEmpty (only empty nodes) or WhenEmptyOrUnderutilized (empty or underused)">
+                          <Form.Item name="karpenterConsolidationPolicy" label={t('cluster.hyperpodKarpenter.consolidationPolicy')}
+                            tooltip={t('cluster.hyperpodKarpenter.consolidationPolicyTooltip')}>
                             <Select>
-                              <Select.Option value="WhenEmptyOrUnderutilized">WhenEmptyOrUnderutilized (Aggressive)</Select.Option>
-                              <Select.Option value="WhenEmpty">WhenEmpty (Conservative)</Select.Option>
+                              <Select.Option value="WhenEmptyOrUnderutilized">{t('cluster.hyperpodKarpenter.policyAggressive')}</Select.Option>
+                              <Select.Option value="WhenEmpty">{t('cluster.hyperpodKarpenter.policyConservative')}</Select.Option>
                             </Select>
                           </Form.Item>
                           <Row gutter={16}>
                             <Col span={12}>
-                              <Form.Item name="karpenterConsolidateAfter" label="Consolidate After"
-                                tooltip="How long to wait after condition is met before reclaiming">
+                              <Form.Item name="karpenterConsolidateAfter" label={t('cluster.hyperpodKarpenter.consolidateAfter')}
+                                tooltip={t('cluster.hyperpodKarpenter.consolidateAfterTooltip')}>
                                 <Select>
-                                  <Select.Option value="0s">0s (Immediate)</Select.Option>
+                                  <Select.Option value="0s">{t('cluster.hyperpodKarpenter.afterImmediate')}</Select.Option>
                                   <Select.Option value="30s">30s</Select.Option>
                                   <Select.Option value="60s">60s</Select.Option>
-                                  <Select.Option value="300s">5 min</Select.Option>
-                                  <Select.Option value="600s">10 min</Select.Option>
+                                  <Select.Option value="300s">{t('cluster.hyperpodKarpenter.after5min')}</Select.Option>
+                                  <Select.Option value="600s">{t('cluster.hyperpodKarpenter.after10min')}</Select.Option>
                                 </Select>
                               </Form.Item>
                             </Col>
                             <Col span={12}>
-                              <Form.Item name="karpenterBudgetNodes" label="Disruption Budget"
-                                tooltip="Max percentage of nodes that can be disrupted simultaneously">
+                              <Form.Item name="karpenterBudgetNodes" label={t('cluster.hyperpodKarpenter.budget')}
+                                tooltip={t('cluster.hyperpodKarpenter.budgetTooltip')}>
                                 <Select>
-                                  <Select.Option value="10%">10% (Very Safe)</Select.Option>
+                                  <Select.Option value="10%">{t('cluster.hyperpodKarpenter.budgetVerySafe')}</Select.Option>
                                   <Select.Option value="50%">50%</Select.Option>
-                                  <Select.Option value="90%">90% (Default)</Select.Option>
+                                  <Select.Option value="90%">{t('cluster.hyperpodKarpenter.budgetDefault')}</Select.Option>
                                   <Select.Option value="100%">100%</Select.Option>
                                 </Select>
                               </Form.Item>
@@ -1095,7 +1008,7 @@ const ClusterManagementRedux = () => {
                 </Card>
 
                 {/* Inference Operator */}
-                <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+                <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="inferenceOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
                     <Checkbox><Text strong>HyperPod Inference Operator</Text></Checkbox>
                   </Form.Item>
@@ -1103,7 +1016,7 @@ const ClusterManagementRedux = () => {
                     {({ getFieldValue }) =>
                       getFieldValue('inferenceOperatorEnabled') ? (
                         <Alert
-                          message="Inference Operator enables deployment and management of ML inference endpoints on your EKS cluster."
+                          message={t('cluster.inferenceOperator.desc')}
                           type="info" showIcon style={{ marginBottom: 12 }}
                         />
                       ) : null
@@ -1112,7 +1025,7 @@ const ClusterManagementRedux = () => {
                 </Card>
 
                 {/* Training Operator */}
-                <Card size="small" style={{ marginBottom: 16, backgroundColor: '#fafafa' }}>
+                <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="trainingOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
                     <Checkbox><Text strong>HyperPod Training Operator</Text></Checkbox>
                   </Form.Item>
@@ -1120,14 +1033,14 @@ const ClusterManagementRedux = () => {
                     {({ getFieldValue }) =>
                       getFieldValue('trainingOperatorEnabled') ? (
                         <Alert
-                          message="Training Operator enables auto-recovery of distributed training jobs (PyTorchJob, etc.) on your HyperPod cluster."
+                          message={t('cluster.hpTrainingOperator.desc')}
                           type="info" showIcon style={{ marginBottom: 12 }}
                         />
                       ) : null
                     }
                   </Form.Item>
                   {addonsData?.trainingOperator?.status === 'CREATING' && (
-                    <Alert message="Training Operator is currently being installed..." type="warning" showIcon style={{ marginBottom: 12 }} />
+                    <Alert message={t('cluster.hpTrainingOperator.installing')} type="warning" showIcon style={{ marginBottom: 12 }} />
                   )}
                 </Card>
               </>

@@ -5,7 +5,7 @@ bigscience/bloom-1b1
 EleutherAI/pythia-1.4b
 
     --model_name_or_path gpt2 \
-    --dataset_name wikitext \
+    --dataset_name Salesforce/wikitext \
     --dataset_config_name wikitext-2-raw-v1 \
     --output_dir /ckpt-path \
     --num_train_epochs 1 \

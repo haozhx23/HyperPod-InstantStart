@@ -9,6 +9,10 @@ const router = express.Router();
 const fs = require('fs-extra');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const {
+  getCreatingEksClusters,
+  updateCreatingEksClusters,
+} = require('./utils/clusterStateStore');
 
 // 依赖注入
 let broadcast = null;
@@ -35,22 +39,17 @@ function initialize(deps) {
  * 更新 creating-clusters 状态
  */
 function updateCreatingClustersStatus(clusterTag, status, additionalData = {}) {
-  const creatingClustersPath = path.join(__dirname, '../managed_clusters_info/creating-clusters.json');
-
   console.log(`🔄 Updating creating status for ${clusterTag}: ${status}`);
 
-  let creatingClusters = {};
-  if (fs.existsSync(creatingClustersPath)) {
-    creatingClusters = JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'));
-  }
+  return updateCreatingEksClusters(current => {
+    const creatingClusters = { ...(current || {}) };
 
-  if (status === 'COMPLETED') {
-    // 完成时删除记录
-    delete creatingClusters[clusterTag];
-    console.log(`✅ Removed ${clusterTag} from creating-clusters (completed)`);
-  } else {
-    // 更新状态和附加数据
-    if (creatingClusters[clusterTag]) {
+    if (status === 'COMPLETED') {
+      // 完成时删除记录
+      delete creatingClusters[clusterTag];
+      console.log(`✅ Removed ${clusterTag} from creating-clusters (completed)`);
+    } else if (creatingClusters[clusterTag]) {
+      // 更新状态和附加数据；不存在的记录不创建（保持原行为）
       creatingClusters[clusterTag] = {
         ...creatingClusters[clusterTag],
         status: status,
@@ -58,9 +57,9 @@ function updateCreatingClustersStatus(clusterTag, status, additionalData = {}) {
         ...additionalData
       };
     }
-  }
 
-  fs.writeFileSync(creatingClustersPath, JSON.stringify(creatingClusters, null, 2));
+    return creatingClusters;
+  });
 }
 
 /**
@@ -124,7 +123,7 @@ async function registerCompletedCluster(clusterTag, status = 'active') {
       console.error(`Failed to get CloudFormation outputs for ${clusterTag}:`, error);
     }
 
-    // 生成 cluster_info.json（兼容现有格式 + 新增 dependencies 字段）
+    // 生成 cluster_info.json
     const clusterInfo = {
       clusterTag: clusterTag,
       region: creationMetadata.userConfig.awsRegion,
@@ -133,18 +132,6 @@ async function registerCompletedCluster(clusterTag, status = 'active') {
       createdAt: creationMetadata.createdAt,
       lastModified: new Date().toISOString(),
       source: 'ui-panel-creation',
-      dependencies: {
-        configured: false,
-        status: 'pending',
-        lastAttempt: null,
-        lastSuccess: null,
-        components: {
-          helmDependencies: false,
-          nlbController: false,
-          s3CsiDriver: false,
-          certManager: false
-        }
-      },
       cloudFormation: {
         stackName: creationMetadata.cloudFormation.stackName,
         stackId: creationMetadata.cloudFormation.stackId,
@@ -221,75 +208,31 @@ async function getClusterInfo(clusterTag) {
 }
 
 /**
- * 更新依赖配置状态
+ * 新建 EKS 集群就绪后，在后台安装基础组件（见 ClusterDependencyManager.configureNewClusterDependencies）。
+ * 失败只广播、不重试：Create HyperPod 会再执行一次基础组件安装（已存在的自动跳过）。
  */
-async function updateDependencyStatus(clusterTag, status, additionalData = {}) {
+async function configureNewClusterDependencies(clusterTag) {
   try {
-    const metadataDir = clusterManager.getClusterMetadataDir(clusterTag);
-    const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
+    console.log(`Configuring dependencies for new cluster: ${clusterTag}`);
 
-    if (fs.existsSync(clusterInfoPath)) {
-      const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
-
-      clusterInfo.dependencies = {
-        ...clusterInfo.dependencies,
-        status: status,
-        lastAttempt: new Date().toISOString(),
-        ...(status === 'success' && {
-          configured: true,
-          lastSuccess: new Date().toISOString()
-        }),
-        ...additionalData
-      };
-
-      clusterInfo.lastModified = new Date().toISOString();
-      fs.writeFileSync(clusterInfoPath, JSON.stringify(clusterInfo, null, 2));
-      console.log(`Updated dependency status for ${clusterTag}: ${status}`);
-    }
-  } catch (error) {
-    console.error(`Error updating dependency status for ${clusterTag}:`, error);
-  }
-}
-
-/**
- * 针对当前 active 集群配置依赖
- */
-async function configureDependenciesForActiveCluster(clusterTag) {
-  try {
-    console.log(`Configuring dependencies for active cluster: ${clusterTag}`);
-
-    // 广播开始配置
     if (broadcast) {
       broadcast({
         type: 'cluster_dependencies_started',
         status: 'info',
-        message: `Configuring dependencies for cluster: ${clusterTag}`,
+        message: `Configuring base add-ons for cluster: ${clusterTag}`,
         clusterTag: clusterTag
       });
     }
 
-    // 使用现有的 ClusterDependencyManager 进行配置
-    await ClusterDependencyManager.configureClusterDependencies(clusterTag, clusterManager);
+    await ClusterDependencyManager.configureNewClusterDependencies(clusterTag, clusterManager);
 
     console.log(`Successfully configured dependencies for cluster: ${clusterTag}`);
 
-    // 更新状态为成功
-    // [2026-04-08] certManager 不再在 configure dependency 阶段安装，改由 training operator 一起管理
-    await updateDependencyStatus(clusterTag, 'success', {
-      components: {
-        helmDependencies: true,
-        nlbController: true,
-        s3CsiDriver: true,
-        certManager: false
-      }
-    });
-
-    // 广播完成
     if (broadcast) {
       broadcast({
         type: 'cluster_dependencies_completed',
         status: 'success',
-        message: `Dependencies configured successfully for cluster: ${clusterTag}`,
+        message: `Base add-ons configured for cluster: ${clusterTag}`,
         clusterTag: clusterTag
       });
     }
@@ -297,18 +240,12 @@ async function configureDependenciesForActiveCluster(clusterTag) {
   } catch (error) {
     console.error(`Error configuring dependencies for cluster ${clusterTag}:`, error);
 
-    // 更新状态为失败
-    await updateDependencyStatus(clusterTag, 'failed', {
-      error: error.message,
-      failedAt: new Date().toISOString()
-    });
-
-    // 广播失败
     if (broadcast) {
       broadcast({
         type: 'cluster_dependencies_failed',
         status: 'error',
-        message: `Dependencies configuration failed for cluster: ${clusterTag}`,
+        message: `Base add-on configuration failed for cluster ${clusterTag}: ${error.message}. ` +
+                 'Create HyperPod will retry it; details in tmp/cluster-dependency.log.',
         clusterTag: clusterTag,
         error: error.message
       });
@@ -323,13 +260,12 @@ function cleanupCreatingMetadata(clusterTag) {
   try {
     console.log(`Cleaning up creating metadata for: ${clusterTag}`);
 
-    // 从 creating-clusters.json 中移除
-    const creatingClustersPath = path.join(__dirname, '../managed_clusters_info/creating-clusters.json');
-    if (fs.existsSync(creatingClustersPath)) {
-      const creatingClusters = JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'));
+    // 从 creating-clusters.json 中移除。与其它写路径共用同一把文件锁。
+    updateCreatingEksClusters(current => {
+      const creatingClusters = { ...(current || {}) };
       delete creatingClusters[clusterTag];
-      fs.writeFileSync(creatingClustersPath, JSON.stringify(creatingClusters, null, 2));
-    }
+      return creatingClusters;
+    });
 
     // 删除集群目录（恢复到空白状态）
     const clusterDir = path.join(__dirname, '../managed_clusters_info', clusterTag);
@@ -404,19 +340,16 @@ router.post('/create-eks', async (req, res) => {
     const metadataDir = clusterManager.getClusterMetadataDir(clusterTag);
 
     // 添加到 creating-clusters 跟踪文件
-    const creatingClustersPath = path.join(__dirname, '../managed_clusters_info/creating-clusters.json');
-    let creatingClusters = {};
-    if (fs.existsSync(creatingClustersPath)) {
-      creatingClusters = JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'));
-    }
-    creatingClusters[clusterTag] = {
-      type: 'eks',
-      status: 'IN_PROGRESS',
-      createdAt: new Date().toISOString(),
-      stackName: stackName,
-      region: awsRegion
-    };
-    fs.writeFileSync(creatingClustersPath, JSON.stringify(creatingClusters, null, 2));
+    updateCreatingEksClusters(current => ({
+      ...(current || {}),
+      [clusterTag]: {
+        type: 'eks',
+        status: 'IN_PROGRESS',
+        createdAt: new Date().toISOString(),
+        stackName: stackName,
+        region: awsRegion
+      }
+    }));
 
     // 保存用户输入信息
     fs.writeFileSync(
@@ -477,11 +410,19 @@ router.post('/create-eks', async (req, res) => {
       }, null, 2)
     );
 
-    // 更新 creating-clusters 跟踪文件
-    creatingClusters[clusterTag].stackId = stackResult.stackId;
-    creatingClusters[clusterTag].phase = 'CLOUDFORMATION_IN_PROGRESS';
-    creatingClusters[clusterTag].lastUpdated = new Date().toISOString();
-    fs.writeFileSync(creatingClustersPath, JSON.stringify(creatingClusters, null, 2));
+    // 更新 creating-clusters 跟踪文件。基于锁内最新状态合并，避免覆盖并发写入。
+    updateCreatingEksClusters(current => {
+      const creatingClusters = { ...(current || {}) };
+      if (creatingClusters[clusterTag]) {
+        creatingClusters[clusterTag] = {
+          ...creatingClusters[clusterTag],
+          stackId: stackResult.stackId,
+          phase: 'CLOUDFORMATION_IN_PROGRESS',
+          lastUpdated: new Date().toISOString()
+        };
+      }
+      return creatingClusters;
+    });
 
     await clusterManager.saveCreationConfig(clusterTag, clusterConfig, cidrConfig, stackResult);
 
@@ -526,13 +467,8 @@ router.post('/create-eks', async (req, res) => {
  */
 router.get('/creating-clusters', async (req, res) => {
   try {
-    const creatingClustersPath = path.join(__dirname, '../managed_clusters_info/creating-clusters.json');
-
-    if (!fs.existsSync(creatingClustersPath)) {
-      return res.json({ success: true, clusters: {} });
-    }
-
-    const creatingClusters = JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'));
+    // 读到锁内一致版本；文件不存在时按空对象处理。
+    const creatingClusters = getCreatingEksClusters();
 
     // 检查状态并处理完成的集群
     for (const [clusterTag, clusterInfo] of Object.entries(creatingClusters)) {
@@ -541,23 +477,24 @@ router.get('/creating-clusters', async (req, res) => {
           const stackStatus = await CloudFormationManager.getStackStatus(clusterInfo.stackName, clusterInfo.region);
           clusterInfo.currentStackStatus = stackStatus.stackStatus;
 
-          // 如果 EKS 集群创建完成，注册基础集群（不自动配置依赖）
+          // 如果 EKS 集群创建完成，注册集群并在后台安装基础组件
           if (stackStatus.stackStatus === 'CREATE_COMPLETE' &&
               clusterInfo.currentStackStatus !== 'COMPLETED') {
             console.log(`EKS cluster ${clusterTag} creation completed, registering basic cluster...`);
 
-            // 注册基础集群（dependencies.configured = false）
             await registerCompletedCluster(clusterTag, 'active');
 
-            // 清理 creating 状态
+            // 清理 creating 状态（之后的轮询不会再进这个分支，基础组件只触发一次）
             updateCreatingClustersStatus(clusterTag, 'COMPLETED');
+
+            process.nextTick(() => configureNewClusterDependencies(clusterTag));
 
             // 广播集群创建完成
             if (broadcast) {
               broadcast({
                 type: 'cluster_creation_completed',
                 status: 'success',
-                message: `EKS cluster ${clusterTag} created successfully. Configure dependencies in Cluster Information.`,
+                message: `EKS cluster ${clusterTag} created successfully. Base add-ons are being installed in the background.`,
                 clusterTag: clusterTag
               });
             }
@@ -582,9 +519,7 @@ router.get('/creating-clusters', async (req, res) => {
     }
 
     // 重读磁盘拿权威状态（本次循环的 delete 和其它触发源的写入都已落盘）
-    const finalState = fs.existsSync(creatingClustersPath)
-      ? JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'))
-      : {};
+    const finalState = getCreatingEksClusters();
 
     // currentStackStatus 只在本次循环的内存里采集，不持久化——合并回响应
     for (const [tag, info] of Object.entries(finalState)) {
@@ -601,90 +536,6 @@ router.get('/creating-clusters', async (req, res) => {
 });
 
 /**
- * POST /api/cluster/configure-dependencies
- * 独立依赖配置 API - 针对当前 active 集群
- */
-router.post('/configure-dependencies', async (req, res) => {
-  try {
-    // 获取当前 active 集群
-    const activeCluster = clusterManager.getActiveCluster();
-    if (!activeCluster) {
-      return res.status(400).json({ error: 'No active cluster selected' });
-    }
-
-    // 检查集群是否存在
-    const clusterInfo = await getClusterInfo(activeCluster);
-    if (!clusterInfo) {
-      return res.status(400).json({ error: 'Active cluster not found' });
-    }
-
-    // 检查是否已配置或正在配置中
-    if (clusterInfo.dependencies?.configured) {
-      return res.status(400).json({ error: 'Dependencies already configured' });
-    }
-
-    if (clusterInfo.dependencies?.status === 'configuring') {
-      return res.status(400).json({ error: 'Dependencies configuration already in progress' });
-    }
-
-    // 更新状态为配置中
-    await updateDependencyStatus(activeCluster, 'configuring');
-
-    // 异步执行配置
-    process.nextTick(() => {
-      configureDependenciesForActiveCluster(activeCluster).catch(error => {
-        console.error(`Dependency configuration failed for ${activeCluster}:`, error);
-        updateDependencyStatus(activeCluster, 'failed', { error: error.message });
-      });
-    });
-
-    res.json({
-      success: true,
-      message: `Dependency configuration started for cluster: ${activeCluster}`,
-      clusterTag: activeCluster
-    });
-
-  } catch (error) {
-    console.error('Error starting dependency configuration:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
- * GET /api/cluster/:clusterTag/dependencies/status
- * 获取依赖配置状态
- */
-router.get('/:clusterTag/dependencies/status', async (req, res) => {
-  try {
-    const { clusterTag } = req.params;
-
-    // clusterTag 进 clusterManager 的裸 path.join；白名单禁掉 `/` 与首字符 `.`
-    const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
-    if (problems.length > 0) return rejectInvalid(res, problems, req.path);
-
-    const clusterInfo = await getClusterInfo(clusterTag);
-
-    if (!clusterInfo) {
-      return res.status(404).json({ error: 'Cluster not found' });
-    }
-
-    res.json({
-      success: true,
-      clusterTag: clusterTag,
-      dependencies: clusterInfo.dependencies || {
-        configured: false,
-        status: 'pending',
-        components: {}
-      }
-    });
-
-  } catch (error) {
-    console.error('Error getting dependency status:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
  * POST /api/cluster/cancel-creation/:clusterTag
  * 取消集群创建
  */
@@ -696,12 +547,7 @@ router.post('/cancel-creation/:clusterTag', async (req, res) => {
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
     // 1. 获取创建状态信息
-    const creatingClustersPath = path.join(__dirname, '../managed_clusters_info/creating-clusters.json');
-    if (!fs.existsSync(creatingClustersPath)) {
-      return res.status(404).json({ error: 'No creating clusters found' });
-    }
-
-    const creatingClusters = JSON.parse(fs.readFileSync(creatingClustersPath, 'utf8'));
+    const creatingClusters = getCreatingEksClusters();
     const clusterInfo = creatingClusters[clusterTag];
 
     if (!clusterInfo) {
@@ -754,88 +600,6 @@ router.post('/cancel-creation/:clusterTag', async (req, res) => {
 
   } catch (error) {
     console.error('Error canceling cluster creation:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
- * GET /api/cluster/dependency-status/:clusterTag
- * 检查集群依赖配置状态
- */
-router.get('/dependency-status/:clusterTag', async (req, res) => {
-  try {
-    const { clusterTag } = req.params;
-
-    const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
-    if (problems.length > 0) return rejectInvalid(res, problems, req.path);
-
-    const clusterDir = clusterManager.getClusterDir(clusterTag);
-    const configDir = path.join(clusterDir, 'config');
-
-    if (!fs.existsSync(configDir)) {
-      return res.status(404).json({ error: 'Cluster not found' });
-    }
-
-    const status = await ClusterDependencyManager.checkDependencyStatus(configDir);
-
-    res.json({
-      success: true,
-      clusterTag,
-      dependencyStatus: status
-    });
-
-  } catch (error) {
-    console.error('Error checking dependency status:', error);
-    res.status(500).json({ error: error.message });
-  }
-});
-
-/**
- * POST /api/cluster/reconfigure-dependencies/:clusterTag
- * 手动重新配置集群依赖（用于调试）
- */
-router.post('/reconfigure-dependencies/:clusterTag', async (req, res) => {
-  try {
-    const { clusterTag } = req.params;
-
-    const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
-    if (problems.length > 0) return rejectInvalid(res, problems, req.path);
-
-    // 这是整条依赖配置链路上**唯一**一个目标集群不是活跃集群的入口（另外两个入口都是
-    // `configureDependenciesForActiveCluster`）。依赖配置脚本里的 kubectl 会被注入
-    // `--context <活跃集群>`（R1）、helm 会被注入 `--kube-context <活跃集群>`（7.18），
-    // 所以 clusterTag ≠ 活跃集群时，脚本自己那句 `aws eks update-kubeconfig --name
-    // <clusterTag>` 已经不起作用了：命令会打到活跃集群上，也就是**给 A 装 B 的依赖**。
-    // 与其静默走错，不如要求调用方先切集群。（真正的解法是把 context 透传到调用点，
-    // 即 R6；那之前这里必须挡住。）
-    const activeCluster = clusterManager.getActiveCluster();
-    if (clusterTag !== activeCluster) {
-      return res.status(409).json({
-        success: false,
-        error: `只能重配活跃集群的依赖：请求的是 ${clusterTag}，当前活跃集群是 ` +
-               `${activeCluster || '(无)'}。依赖配置脚本里的 kubectl/helm 会带上活跃集群的 ` +
-               `context，若不一致会把依赖装到活跃集群上。请先切换集群再重试。`
-      });
-    }
-
-    console.log(`Manual reconfiguration requested for cluster: ${clusterTag}`);
-
-    // 先清理现有配置
-    const clusterDir = clusterManager.getClusterDir(clusterTag);
-    const configDir = path.join(clusterDir, 'config');
-
-    await ClusterDependencyManager.cleanupDependencies(configDir);
-
-    // 重新配置
-    await ClusterDependencyManager.configureClusterDependencies(clusterTag, clusterManager);
-
-    res.json({
-      success: true,
-      message: `Successfully reconfigured dependencies for cluster: ${clusterTag}`
-    });
-
-  } catch (error) {
-    console.error('Error reconfiguring dependencies:', error);
     res.status(500).json({ error: error.message });
   }
 });
@@ -925,6 +689,5 @@ module.exports = {
   // 导出辅助函数供其他模块使用
   updateCreatingClustersStatus,
   registerCompletedCluster,
-  getClusterInfo,
-  updateDependencyStatus
+  getClusterInfo
 };

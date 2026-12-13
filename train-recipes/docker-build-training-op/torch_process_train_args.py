@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import shlex
 import re
 import sys
@@ -44,14 +45,19 @@ def parse_args_string(args_string):
 
 def save_to_json(config, filename='config.json'):
     """保存配置到JSON文件"""
+    # 只给 post_train.sh → set_mlflow_tags.py 用，未启用 MLflow 时不需要
+    if not os.environ.get('MLFLOW_TRACKING_URI', '').strip():
+        print("MLFLOW_TRACKING_URI 未设置，跳过 MLflow tags")
+        return
+    # 参数由用户脚本决定，这些键都可能缺失；缺失时写空值，不中断启动
     metric_tags = {
-        "MLFLOW_RUN": config['run_name'],
-        "MODEL": config['model_type'] if 'model_name_or_path' not in config else config['model_name_or_path'],
-        "DATASET": config['dataset_name'],
-        "CUTOFF": config['max_context_width'],
-        "ZEROCONF": 'DDP' if 'deepspeed' not in config else config['deepspeed'],
-        "MBS": config['per_device_train_batch_size'],
-        "ACCUM": config['gradient_accumulation_steps']
+        "MLFLOW_RUN": config.get('run_name', ''),
+        "MODEL": config.get('model_name_or_path', config.get('model_type', '')),
+        "DATASET": config.get('dataset_name', ''),
+        "CUTOFF": config.get('max_context_width', ''),
+        "ZEROCONF": config.get('deepspeed', 'DDP'),
+        "MBS": config.get('per_device_train_batch_size', 1),
+        "ACCUM": config.get('gradient_accumulation_steps', 1)
     }
     with open(filename, 'w', encoding='utf-8') as f:
         json.dump(metric_tags, f, indent=2, ensure_ascii=False)

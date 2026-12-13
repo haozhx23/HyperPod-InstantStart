@@ -1,0 +1,9 @@
+{
+  "_comment": "Neuron instance families used by the Cluster Status page to count logical NeuronCores (server/clusterStatusV2.js): logical cores = Neuron devices x coresPerDevice / lnc. prefix matches the instance type without the ml. prefix, first match wins (trn1n -> trn1, trn2u -> trn2). coresPerDevice: physical NeuronCores per chip. lnc: Logical NeuronCore Configuration, 1 or 2; it only applies to Trn2/Trn3. A node's LNC is set on the host (/opt/aws/neuron/logical_nc_config) and is not visible in Kubernetes, so if your nodes use a non-default LNC, change lnc here and restart the panel container. Sources (2026-12): Neuron docs 'Logical NeuronCore configuration' (Trn2 has 8 physical cores per chip, default LNC=2), 'Trainium3 Architecture' (8 NeuronCore-v4 per chip); Trn3 default LNC=2 per a Hugging Face blog (trn3.48xlarge defaults to 64 cores). Neuron families not listed here are counted in Neuron devices.",
+  "families": [
+    { "prefix": "trn3", "coresPerDevice": 8, "lnc": 2 },
+    { "prefix": "trn2", "coresPerDevice": 8, "lnc": 2 },
+    { "prefix": "trn1", "coresPerDevice": 2, "lnc": 1 },
+    { "prefix": "inf2", "coresPerDevice": 2, "lnc": 1 }
+  ]
+}

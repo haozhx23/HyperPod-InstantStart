@@ -58,10 +58,14 @@ def main():
             print(f"创建run_name: {data['run_name']}")
 
     else:
+        # 只去掉 mlflow：不写 report_to 时 transformers 4.x 默认 "all"，镜像里装了 mlflow 会照样启用
         print("清理MLflow配置...")
-        data.pop('report_to', None)
-        data.pop('run_name', None)
-    
+        report_to = data.get('report_to')
+        if isinstance(report_to, str) and report_to.strip() == 'mlflow':
+            data['report_to'] = 'none'
+        elif isinstance(report_to, list) and 'mlflow' in report_to:
+            data['report_to'] = [r for r in report_to if r != 'mlflow'] or 'none'
+
     # 处理dataset_dir配置
     dataset_dir = data.get('dataset_dir')
     
@@ -73,14 +77,19 @@ def main():
     save_yaml(data, yaml_file)
     print("YAML配置处理完成")
 
+    # mlflow-tags.json 只给 post_train.sh → set_mlflow_tags.py 用，未启用 MLflow 时不需要
+    if not (mlflow_uri and mlflow_uri.strip()):
+        return
+
+    # 以下字段都是可选的，缺省值与 LlamaFactory 的默认值一致（没有 deepspeed 即 DDP）
     mlflow_lmf_tag_envs = {
         'MLFLOW_RUN': data['run_name'],
-        'MODEL': data['model_name_or_path'].split('/')[-1],
-        'DATASET': data['dataset'].split('/')[-1],
-        'CUTOFF': str(data['cutoff_len']),
-        'ZEROCONF': data['deepspeed'].split('/')[-1],
-        'MBS': data['per_device_train_batch_size'],
-        'ACCUM': data['gradient_accumulation_steps']
+        'MODEL': str(data.get('model_name_or_path', '')).rstrip('/').split('/')[-1],
+        'DATASET': str(data.get('dataset', '')).split('/')[-1],
+        'CUTOFF': str(data.get('cutoff_len', 2048)),
+        'ZEROCONF': str(data['deepspeed']).split('/')[-1] if data.get('deepspeed') else 'DDP',
+        'MBS': data.get('per_device_train_batch_size', 8),
+        'ACCUM': data.get('gradient_accumulation_steps', 1)
     }
 
     with open('mlflow-tags.json', 'w') as f:

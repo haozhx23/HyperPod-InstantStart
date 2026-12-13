@@ -7,11 +7,11 @@ algorithm_name=hypd-training-op-torch210-pub
 docker_filename=Dockerfile.torch
 # algorithm_name=hypd-training-op-torch26-msswift-put
 # docker_filename=Dockerfile.ms-swift
-# Verl recipe 镜像（同样用 img_version=v1118）：
+# Verl recipe 镜像（当前发布版本为 img_version=v1118，Dockerfile.verl 自那以后未改）：
 # algorithm_name=hypd-verl-torch210-pub
 # docker_filename=Dockerfile.verl
 
-img_version=v1118
+img_version=v1211
 
 region=$(aws configure get region)
 account=$(aws sts get-caller-identity --query Account --output text)
