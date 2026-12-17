@@ -5,8 +5,10 @@ set -e
 
 algorithm_name=hypd-training-op-torch210-pub
 docker_filename=Dockerfile.torch
-# algorithm_name=hypd-training-op-torch26-msswift-put
-# docker_filename=Dockerfile.ms-swift
+# MS-Swift recipe 镜像（ms-swift 4.6.2，与 LLaMA-Factory 的 datasets 版本冲突，所以单独构建）：
+# algorithm_name=hypd-msswift-torch210-pub
+# docker_filename=Dockerfile.msswift
+# img_version=v1214
 # Verl recipe 镜像（当前发布版本为 img_version=v1118，Dockerfile.verl 自那以后未改）：
 # algorithm_name=hypd-verl-torch210-pub
 # docker_filename=Dockerfile.verl

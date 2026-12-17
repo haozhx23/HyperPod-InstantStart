@@ -65,6 +65,8 @@ import {
   selectAppK8sJobs,
   selectAppStatusLoading,
   selectAppStatusError,
+  selectRayJobsError,
+  selectTrainingJobsError,
   selectAppStats
 } from '../store/selectors';
 import { CONFIG } from '../config/constants';
@@ -75,7 +77,7 @@ import resourceEventBus from '../utils/resourceEventBus';
 const { TabPane } = Tabs;
 const { Text } = Typography;
 
-// Resource-status extractor used only by managed-inference rendering; kept local
+// Resource-status extractor used only by the inference-endpoint tab; kept local
 // so its @release marker is not relocated. Sibling sentinel-free extractors and
 // the table scroll constant live in ./statusMonitorHelpers.
 const getInferenceEndpointStatus = (e) => e?.deploymentStatus;
@@ -95,6 +97,9 @@ const StatusMonitorRedux = ({ activeTab }) => {
   const k8sJobs = useSelector(selectAppK8sJobs);
   const loading = useSelector(selectAppStatusLoading);
   const error = useSelector(selectAppStatusError);
+  // 这两个列表各自的拉取错误（如集群不可达）；不显示的话失败会被看成"没有作业"
+  const rayJobsError = useSelector(selectRayJobsError);
+  const trainingJobsError = useSelector(selectTrainingJobsError);
   const appStats = useSelector(selectAppStats);
 
   // 本地状态（操作相关）
@@ -1046,10 +1051,10 @@ const StatusMonitorRedux = ({ activeTab }) => {
     if (activeTab === 'rayjobs') {
       return (
         <div>
-          {error && (
+          {(error || rayJobsError) && (
             <Alert
               message={t('monitoring.appStatus.errorTitle')}
-              description={error}
+              description={error || rayJobsError}
               type="error"
               showIcon
               style={{ marginBottom: 16 }}
@@ -1150,10 +1155,10 @@ const StatusMonitorRedux = ({ activeTab }) => {
       return (
         <div>
 
-          {error && (
+          {(error || trainingJobsError) && (
             <Alert
               message={t('monitoring.appStatus.errorTitle')}
-              description={error}
+              description={error || trainingJobsError}
               type="error"
               showIcon
               style={{ marginBottom: 16 }}

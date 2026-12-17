@@ -8,7 +8,7 @@ data:
 
 tool:
   config: /fsx/rl-agentic-on-aws/tooluse/configs/terminal_k8s_tool_config.yaml
-  # Replace with the ClusterIP URL returned by Inference -> Model Deployment.
+  # Replace with the ClusterIP URL returned by Self-hosted Inference -> Model Deployment.
   sandboxApiUrl: http://agentic-rl-sandbox.default.svc.cluster.local:8080
 
 reward:

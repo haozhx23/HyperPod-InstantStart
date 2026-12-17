@@ -1,0 +1,35 @@
+FROM 763104351884.dkr.ecr.us-west-2.amazonaws.com/pytorch-training:2.10.0-gpu-py313-cu130-ubuntu22.04-ec2
+
+# MS-Swift recipe 专用镜像。ms-swift 4.2 起数据预处理要用 datasets.features.Json（datasets 4.3.0 及更早没有），
+# 而 LLaMA-Factory v0.9.5 要求 datasets<=4.0.0，两者装不进同一个镜像，所以从 Dockerfile.torch 中拆出。
+#
+# 版本取 ms-swift 4.6.2 README「Running Environment」的推荐值（基础镜像自带 torch 2.10.0+cu130、flash-attn 2.8.3、EFA、aws-ofi-nccl）：
+# - transformers 5.12.1、datasets 4.8.4、trl 0.29.1、deepspeed 0.19.7：README 推荐版本
+# - peft 0.20.0：README 写 <0.21（requirements/framework.txt 写 <0.23），取两者都满足的最新版
+# - Python 3.13：README 推荐 3.12，但 DLC 的 torch 2.10 只有 py313 变体；ms-swift 要求 >=3.10
+
+WORKDIR /docker_workspace
+
+RUN pip install --upgrade pip
+
+# 提供 hyperpodrun。1.1.3 要求 torch<2.12、pip<25.3（会把上一步升级的 pip 降回 25.2）
+RUN pip install hyperpod-elastic-agent==1.1.3
+
+RUN pip install ms-swift==4.6.2 transformers==5.12.1 datasets==4.8.4 peft==0.20.0 trl==0.29.1 deepspeed==0.19.7
+# 面板的 MLflow 选项依赖这两个包（与 Dockerfile.torch 相同）
+RUN pip install "mlflow>=3.0.0" "sagemaker-mlflow>=0.2.0"
+
+# 上面任何一步若替换了 DLC 自带的 CUDA 版 torch 或 flash-attn，或版本与上面不一致，这里直接失败。
+# 其余包只读元数据：构建机没有 GPU，import deepspeed 会去探测加速器
+RUN python -c "import torch, flash_attn; \
+assert torch.__version__ == '2.10.0+cu130', torch.__version__; \
+assert flash_attn.__version__ == '2.8.3', flash_attn.__version__" && \
+    python -c "from importlib.metadata import version; \
+want = {'ms-swift': '4.6.2', 'transformers': '5.12.1', 'datasets': '4.8.4', 'peft': '0.20.0', 'trl': '0.29.1', 'deepspeed': '0.19.7', 'hyperpod-elastic-agent': '1.1.3'}; \
+got = {k: version(k) for k in want}; \
+assert got == want, got; print(got)"
+
+COPY msswift_config_to_args.py ./msswift_config_to_args.py
+COPY msswift_recipe_dist_run.sh ./msswift_recipe_dist_run.sh
+
+RUN chmod +x *.sh

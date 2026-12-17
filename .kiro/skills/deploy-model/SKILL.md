@@ -25,8 +25,8 @@ Ask user for:
 ## Step 2: Parse Command and Infer Parameters
 
 ### Engine & Docker Image
-- Command contains `vllm` → default image: `vllm/vllm-openai:latest`
-- Command contains `sglang` → default image: `lmsysorg/sglang:latest`
+- Command contains `vllm` → default image: `vllm/vllm-openai:v0.35.0`
+- Command contains `sglang` → default image: `lmsysorg/sglang:v1.0.0`
 - Otherwise → ask user for docker image
 
 ### Port

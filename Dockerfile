@@ -143,7 +143,10 @@ RUN chown -R node:node /app
 
 # Environment
 ENV NODE_ENV=production
-ENV KUBECONFIG=/home/node/.kube/config
+# 面板专用 kubeconfig，与 server/utils/kubeconfigPaths.js 的 PANEL_KUBECONFIG 一致。
+# server/index.js 启动时也会设置它；这里供 docker exec 进容器排查时使用。
+# /home/node/.kube/config 是面板主机的 ~/.kube/config，只在用户要求同步时写入。
+ENV KUBECONFIG=/home/node/.kube/instantstart.config
 ENV HOME=/home/node
 
 # Unified single-port: HTTP + WebSocket (/ws) share this TCP port

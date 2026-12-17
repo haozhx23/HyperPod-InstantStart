@@ -39,6 +39,7 @@ import {
 import {
   selectTrainingJobs,
   selectTrainingLoading,
+  selectTrainingError,
   selectActiveJob,
   selectJobLogs
 } from '../store/selectors';
@@ -69,6 +70,7 @@ const TrainingMonitorPanelRedux = () => {
   const trainingJobsFromStore = useSelector(selectTrainingJobs);
   const trainingJobs = Array.isArray(trainingJobsFromStore) ? trainingJobsFromStore : [];
   const loading = useSelector(selectTrainingLoading);
+  const jobsError = useSelector(selectTrainingError);
   const activeJob = useSelector(selectActiveJob);
   const jobLogs = useSelector(state => selectJobLogs(state));
 
@@ -82,12 +84,18 @@ const TrainingMonitorPanelRedux = () => {
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [autoScroll, setAutoScroll] = useState(true); // Auto-scroll toggle
   const logContainerRef = useRef(null);
+  const handleWebSocketMessageRef = useRef(null);
   const selectedJobInfo = trainingJobs.find(job => job.name === selectedJob);
 
   // Create WebSocket connection
   useEffect(() => {
     console.log('Creating WebSocket connection for training monitor');
     setConnectionStatus('connecting');
+
+    // 重连会换新的 WebSocket 对象，cleanup 必须关当前这条；卸载后不再重连。
+    let unmounted = false;
+    let currentWs = null;
+    let reconnectTimer = null;
 
     const connectWebSocket = () => {
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -96,6 +104,7 @@ const TrainingMonitorPanelRedux = () => {
 
       console.log(`Training Monitor connecting to WebSocket: ${wsUrl}`);
       const ws = new WebSocket(wsUrl);
+      currentWs = ws;
 
       ws.onopen = () => {
         console.log('WebSocket connected for training monitor');
@@ -105,10 +114,12 @@ const TrainingMonitorPanelRedux = () => {
 
       ws.onmessage = (event) => {
         const data = JSON.parse(event.data);
-        handleWebSocketMessage(data);
+        // 这个 effect 只跑一次，直接引用 handleWebSocketMessage 会永远拿到首次渲染的闭包（selectedJob 恒为 null）
+        handleWebSocketMessageRef.current(data);
       };
 
       ws.onclose = (event) => {
+        if (unmounted) return;
         console.log('WebSocket disconnected for training monitor, code:', event.code);
         setWebsocket(null);
         setConnectionStatus('disconnected');
@@ -116,7 +127,7 @@ const TrainingMonitorPanelRedux = () => {
         // Auto reconnect (if not normal close)
         if (event.code !== 1000) {
           console.log('Attempting to reconnect WebSocket in 3 seconds...');
-          setTimeout(() => {
+          reconnectTimer = setTimeout(() => {
             setConnectionStatus('connecting');
             connectWebSocket();
           }, 3000);
@@ -127,17 +138,18 @@ const TrainingMonitorPanelRedux = () => {
         console.error('WebSocket error for training monitor:', error);
         setConnectionStatus('error');
       };
-
-      return ws;
     };
 
-    const ws = connectWebSocket();
+    connectWebSocket();
 
     return () => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'stop_all_log_streams' }));
-        ws.close(1000, 'Component unmounting');
+      unmounted = true;
+      clearTimeout(reconnectTimer);
+      if (currentWs.readyState === WebSocket.OPEN) {
+        currentWs.send(JSON.stringify({ type: 'stop_all_log_streams' }));
       }
+      // CONNECTING 状态下 close() 同样有效（连接建立后不会再打开）
+      currentWs.close(1000, 'Component unmounting');
     };
   }, []);
 
@@ -221,6 +233,7 @@ const TrainingMonitorPanelRedux = () => {
         break;
     }
   };
+  handleWebSocketMessageRef.current = handleWebSocketMessage;
 
   // 处理日志数据
   const handleLogData = (data) => {
@@ -586,6 +599,15 @@ const TrainingMonitorPanelRedux = () => {
 
   return (
     <div style={{ height: '100%' }}>
+      {jobsError && (
+        <Alert
+          message={t('monitoring.trainingMonitor.fetchJobsFailed')}
+          description={jobsError}
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+        />
+      )}
       {/* 训练任务选择 + 状态 + 刷新 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Select

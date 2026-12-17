@@ -2,6 +2,7 @@ import { notification } from 'antd';
 import i18n from '../i18n';
 import { setPodsServices } from '../store/slices/appStatusSlice';
 import { setDeploymentStatus } from '../store/slices/webSocketSlice';
+import resourceEventBus from './resourceEventBus';
 
 // 1:1 port of the WebSocket message switch that used to live in App.js (94-454).
 // ctx = {
@@ -151,18 +152,23 @@ export function handleWsMessage(data, ctx) {
 
     case 'karpenter_installation_completed':
       message.success(i18n.t('shell.ws.karpenterInstalled'));
+      // Karpenter 安装/卸载按钮只能靠这几条消息解除 loading（后台操作要几分钟）
+      resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
     case 'karpenter_installation_failed':
       message.error(i18n.t('shell.ws.karpenterInstallFailed'));
+      resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
     case 'karpenter_uninstallation_completed':
       message.success(i18n.t('shell.ws.karpenterUninstalled'));
+      resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
     case 'karpenter_uninstallation_failed':
       message.error(i18n.t('shell.ws.karpenterUninstallFailed'));
+      resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
     case 'undeployment':

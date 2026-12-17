@@ -30,7 +30,8 @@ RUN git clone --depth 1 -b v0.9.5 https://github.com/hiyouga/LlamaFactory.git LL
 RUN pip install hatchling editables && cd LLaMA-Factory && pip install -e . --no-build-isolation \
     && pip install -r requirements/metrics.txt
 
-# 与 msswift_recipe_dist_run.sh 检查的版本一致。PyPI 上是 py3-none-any wheel，不经过 setup.py
+# MS-Swift recipe 默认改用 Dockerfile.msswift（4.6.2）；这里保留 3.12.6，供仍用本镜像和 3.x 配置（train_type）的作业使用。
+# PyPI 上是 py3-none-any wheel，不经过 setup.py
 # （3.x 的 setup.py 在 Python 3.13 上无法 pip install -e：exec 写入 locals() 读版本号，3.13 起不再生效）
 RUN pip install ms-swift==3.12.6
 
@@ -53,5 +54,6 @@ COPY script_recipe_dist_run.sh ./script_recipe_dist_run.sh
 COPY set_mlflow_tags.py ./set_mlflow_tags.py
 COPY post_train.sh ./post_train.sh
 COPY msswift_recipe_dist_run.sh ./msswift_recipe_dist_run.sh
+COPY msswift_config_to_args.py ./msswift_config_to_args.py
 
 RUN chmod +x *.sh

@@ -91,7 +91,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
         initialValues={{
           jobName: 'verl-training-a1',
           instanceType: '',
-          entryPointPath: '/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh',
+          entryPointPath: '/s3/train-recipes/verl-project/qwen-06b-grpo-kuberay.sh',
           dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-verl-torch210-pub:v1118',
           workerReplicas: 1,
           gpuPerNode: 4,
@@ -193,7 +193,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
           name="entryPointPath"
           rules={[{ required: true, message: t('verl.validation.entryPointPathRequired') }]}
         >
-          <Input placeholder="/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh" />
+          <Input placeholder="/s3/train-recipes/verl-project/qwen-06b-grpo-kuberay.sh" />
         </Form.Item>
 
         {/* 资源配置 */}

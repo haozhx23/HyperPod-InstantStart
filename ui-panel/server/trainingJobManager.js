@@ -65,6 +65,15 @@ function optimizeErrorMessage(errorMessage) {
 }
 
 /**
+ * 集群没装对应 operator 时 kubectl 报 `doesn't have a resource type`，按"没有这类作业"处理。
+ * 其他错误（集群不可达、超时、权限）必须报给前端，否则列表接口会把"连不上集群"显示成"没有作业"。
+ * runKubectl 的错误带 isResourceTypeNotFound；直接 execAsync 的错误只有 stderr。
+ */
+function isCrdMissing(error) {
+  return error.isResourceTypeNotFound === true || String(error.stderr || '').includes("doesn't have a resource type");
+}
+
+/**
  * 统一的训练 YAML 部署函数
  */
 async function deployTrainingYaml(recipeType, jobName, yamlContent) {
@@ -487,7 +496,7 @@ router.post('/launch-msswift-training', async (req, res) => {
 
     const {
       trainingJobName,
-      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
+      dockerImage = 'public.ecr.aws/t5u4s6i0/hypd-msswift-torch210-pub:v1214',
       instanceType = 'ml.g5.12xlarge',
       nprocPerNode = 1,
       replicas = 1,
@@ -998,7 +1007,7 @@ router.post('/launch-rayjob', async (req, res) => {
     // jobName 会进临时 YAML 的文件名并被 `kubectl apply -f ${path}` 使用。
     // deployTrainingYaml() 内部有 assertSafeToken 兜底，但那会抛成 500；
     // 在边界挡住才能给出 400，并且不产生任何中间文件。
-    // 上限 47 是 KubeRay 的 MaxRayJobNameLength：超长时 kubectl apply 照样成功，但 operator 拒绝创建 RayCluster。
+    // 上限 47 是 Ray operator 的 MaxRayJobNameLength：超长时 kubectl apply 照样成功，但 operator 拒绝创建 RayCluster。
     {
       const problems = collectInvalid([['jobName', jobName, 'token', { maxLength: 47 }]]);
       if (problems.length > 0) return rejectInvalid(res, problems, req.path);
@@ -1234,7 +1243,7 @@ router.get('/msswift-config/load', async (req, res) => {
     if (!fs.existsSync(configPath)) {
       const defaultConfig = {
         trainingJobName: 'msswift-1',
-        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211',
+        dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-msswift-torch210-pub:v1214',
         instanceType: 'ml.g6.12xlarge',
         nprocPerNode: 4,
         replicas: 1,
@@ -1505,7 +1514,7 @@ router.get('/verl-config/load', async (req, res) => {
       const defaultConfig = {
         jobName: 'verl-training-a1',
         instanceType: 'ml.g5.12xlarge',
-        entryPointPath: '/s3/train-recipes/verl-v061-project/qwen-06b-grpo-kuberay.sh',
+        entryPointPath: '/s3/train-recipes/verl-project/qwen-06b-grpo-kuberay.sh',
         dockerImage: 'public.ecr.aws/t5u4s6i0/hypd-verl-torch210-pub:v1118',
         workerReplicas: 1,
         gpuPerNode: 4,
@@ -1570,6 +1579,7 @@ router.get('/training-jobs', async (req, res) => {
         }
       }));
     } catch (error) {
+      if (!isCrdMissing(error)) throw error;
       console.log('No HyperPod jobs found:', error.message);
     }
 
@@ -1595,6 +1605,7 @@ router.get('/training-jobs', async (req, res) => {
         };
       });
     } catch (error) {
+      if (!isCrdMissing(error)) throw error;
       console.log('No RayJobs found:', error.message);
     }
 
@@ -1642,6 +1653,7 @@ router.get('/hyperpod-jobs', async (req, res) => {
         }
       }));
     } catch (error) {
+      if (!isCrdMissing(error)) throw error;
       const optimizedMessage = optimizeErrorMessage(error.message);
       console.log('No HyperPod PytorchJobs found or error:', optimizedMessage);
     }
@@ -1780,12 +1792,11 @@ router.get('/rayjobs', async (req, res) => {
       apiVersion: rayjobs.apiVersion || 'ray.io/v1'
     });
   } catch (error) {
+    if (isCrdMissing(error)) {
+      return res.json({ items: [], kind: 'RayJobList', apiVersion: 'ray.io/v1' });
+    }
     console.error('RayJobs fetch error:', error);
-    res.json({
-      items: [],
-      kind: 'RayJobList',
-      apiVersion: 'ray.io/v1'
-    });
+    res.status(500).json({ success: false, error: error.message, items: [] });
   }
 });
 

@@ -1,7 +1,7 @@
 {
   "trainingJobName": "msswift-1",
   "instanceType": "ml.g6.12xlarge",
-  "dockerImage": "public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211",
+  "dockerImage": "public.ecr.aws/t5u4s6i0/hypd-msswift-torch210-pub:v1214",
   "efaCount": 1,
   "nprocPerNode": 4,
   "replicas": 2,

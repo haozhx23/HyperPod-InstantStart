@@ -1,3 +1,7 @@
+// 面板只写自己的 kubeconfig，不改面板主机上 ~/.kube/config 的 current-context。
+// 必须在任何子进程启动前设置，原因见 utils/kubeconfigPaths.js。
+process.env.KUBECONFIG = require('./utils/kubeconfigPaths').PANEL_KUBECONFIG;
+
 const express = require('express');
 const cors = require('cors');
 const WebSocket = require('ws');
@@ -211,7 +215,12 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
   // 创建日志文件路径
   const logFilePath = ensureLogDirectory(jobName, podName);
   const logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
-  
+  // 没有 error 监听时，一次写失败（磁盘满、权限）会成为 uncaughtException，走 gracefulShutdown 关掉整个面板。
+  // 写失败只影响这个日志文件，WebSocket 推送照常。
+  logStream.on('error', (error) => {
+    console.error(`[logstream] 写日志文件失败 ${logFilePath}: ${error.message}`);
+  });
+
   // 启动kubectl logs命令（带 namespace，如果没提供则走 kubectl 当前上下文默认 ns）
   const kubectlArgs = namespace
     ? ['logs', '-n', namespace, '-f', podName]
@@ -242,8 +251,9 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
     const logLine = data.toString();
     const timestamp = new Date().toISOString();
     
-    // 写入文件（带时间戳）
-    logStream.write(`[${timestamp}] ${logLine}`);
+    // 写入文件（带时间戳）。退订时先 kill() 再 end()，kill 之前已缓冲的输出仍会到这里，
+    // 不跳过就是 write-after-end。
+    if (!logStream.writableEnded) logStream.write(`[${timestamp}] ${logLine}`);
     
     // 发送到所有连接的WebSocket
     webSockets.forEach(socket => {
@@ -265,7 +275,7 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
     const timestamp = new Date().toISOString();
     
     // 写入文件
-    logStream.write(`[${timestamp}] ERROR: ${errorLine}`);
+    if (!logStream.writableEnded) logStream.write(`[${timestamp}] ERROR: ${errorLine}`);
     
     // 发送错误到WebSocket
     webSockets.forEach(socket => {
@@ -298,7 +308,8 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
       }
     });
     
-    unifiedLogStreams.delete(streamKey);
+    // 退订后马上重新订阅时，同一个 key 下已经是新进程的条目，不能被旧进程删掉
+    if (unifiedLogStreams.get(streamKey)?.process === logProcess) unifiedLogStreams.delete(streamKey);
   });
   
   // 处理进程错误
@@ -319,7 +330,8 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
       }
     });
     
-    unifiedLogStreams.delete(streamKey);
+    // 退订后马上重新订阅时，同一个 key 下已经是新进程的条目，不能被旧进程删掉
+    if (unifiedLogStreams.get(streamKey)?.process === logProcess) unifiedLogStreams.delete(streamKey);
   });
   
   // 发送启动成功消息
@@ -969,6 +981,12 @@ function gracefulShutdown(signal) {
     unifiedLogStreams.clear();
     console.log('✅ Log streams cleaned up');
   }
+
+  // 清理进行中请求的临时 port-forward（kubectl 子进程不会随 node 退出）
+  const stoppedPortForwards = require('./portForwardManager').stopAll();
+  if (stoppedPortForwards > 0) {
+    console.log(`✅ Stopped ${stoppedPortForwards} port-forward process(es)`);
+  }
   
   console.log('✅ Graceful shutdown completed');
   
@@ -1276,4 +1294,6 @@ server.listen(PORT, () => {
   console.log(`🔧 Environment: ${process.env.NODE_ENV || 'development'} (${IS_PRODUCTION ? 'prod' : 'dev'} mode)`);
   console.log('🚀 ========================================');
   console.log('✅ Server is ready to accept connections');
+  // 不 await：写 kubeconfig 要调一次 EKS API，不阻塞启动；失败在函数内打日志
+  clusterLifecycleRoutes.ensurePanelKubeconfig();
 });

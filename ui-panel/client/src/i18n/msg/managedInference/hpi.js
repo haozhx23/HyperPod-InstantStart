@@ -83,7 +83,7 @@ export default bilingual({
     },
     fillFormFirst: 'Fill in the form first',
     instance: {
-      ec2Reason: 'HyperPod managed inference runs on ml.* instances only (InferenceEndpointConfig instanceType); use the Inference page for EC2 nodes',
+      ec2Reason: 'HyperPod managed inference runs on ml.* instances only (InferenceEndpointConfig instanceType); use the Self-hosted Inference page for EC2 nodes',
       ec2Group: 'EC2 — not for managed inference',
       freeNow: '{{n}} free now',
       noNodes: 'no nodes yet',
@@ -675,7 +675,7 @@ export default bilingual({
     },
     fillFormFirst: '请先填写表单',
     instance: {
-      ec2Reason: 'HyperPod 托管推理只能运行在 ml.* 实例上（InferenceEndpointConfig instanceType）；EC2 节点请使用“推理”页',
+      ec2Reason: 'HyperPod 托管推理只能运行在 ml.* 实例上（InferenceEndpointConfig instanceType）；EC2 节点请使用“Self-host 推理”页',
       ec2Group: 'EC2（不支持托管推理）',
       freeNow: '当前空闲 {{n}}',
       noNodes: '暂无节点',

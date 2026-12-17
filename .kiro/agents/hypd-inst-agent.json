@@ -39,13 +39,21 @@
   "permissions": {
     "rules": [
       {
+        "capability": "builtin",
+        "effect": "allow"
+      },
+      {
         "capability": "mcp",
         "match": [
-          "*/*",
-          "builtin/*"
+          "*/*"
         ],
         "effect": "allow"
       }
     ]
+  },
+  "kiroUpgrade": {
+    "revision": 5,
+    "fingerprint": "sha256:d2565cb1b1dbf53323309f7ea850bf7d52d5f8da1e4f845e50c7bc54631e8fc0",
+    "source": "sha256:e4bf9813199c97abb66de5707b5f8f666079bb09a2ed621108acfa27a3356482"
   }
 }

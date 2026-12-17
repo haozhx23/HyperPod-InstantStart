@@ -138,10 +138,6 @@ async def _check_response(response: httpx.Response):
         )
 
 
-def _exception_text(exc: Exception) -> str:
-    return str(exc) or type(exc).__name__
-
-
 def api_client(**kwargs) -> httpx.AsyncClient:
     kwargs.setdefault("timeout", 60)
     return httpx.AsyncClient(
@@ -176,10 +172,16 @@ async def wait_seconds(seconds: Annotated[int, Field(ge=0, le=300, strict=True)]
 
 @_tool(read_only=True)
 async def cluster_get_status() -> dict[str, Any]:
-    """获取当前集群 EKS 节点运行状态，包括节点 Ready 状态、GPU 使用量等实时信息"""
+    """获取当前集群 EKS 节点运行状态，包括节点 Ready 状态、加速器（GPU / Neuron）使用量等实时信息。
+
+    节点的 totalGPU / allocatableGPU / usedGPU / availableGPU / pendingGPU 沿用 GPU 字段名，
+    单位由 acceleratorUnit 决定：gpu 为 GPU 卡数；neuroncore 为 logical NeuronCore 数，
+    模型的 tensor parallel size 按这个数设置，lnc 为该机型的 LNC 设置（1 或 2）；
+    neurondevice 为 Neuron 设备数（未识别的 Neuron 系列）；null 表示节点没有加速器。
+    neuronPending 按 unit 和 lnc 分组汇总尚未调度的 Neuron 请求。
+    """
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/cluster-status")
-        response.raise_for_status()
         return response.json()
 
 @_tool()
@@ -191,43 +193,37 @@ async def cluster_create_eks(clusterTag: str | None = None, region: str | None =
         region: AWS 区域（可选，默认是面板主机所在的区域；可以指定其他区域）
         vpcCidr: VPC CIDR 块（可选，默认自动生成）
     """
-    try:
-        if not region:
-            async with api_client() as client:
-                region_resp = await client.get(f"{BASE_URL}/api/aws/current-region")
-                if region_resp.status_code == 200:
-                    region = region_resp.json().get("region")
+    if not region:
+        async with api_client() as client:
+            region_resp = await client.get(f"{BASE_URL}/api/aws/current-region")
+            region = region_resp.json().get("region")
+    
+    if not region:
+        return {"success": False, "error": "Cannot determine AWS region. Please specify region parameter."}
+    
+    if not clusterTag:
+        from datetime import datetime
+        clusterTag = f"hypd-{datetime.now().strftime('%m%d')}"
+    
+    payload = {"clusterTag": clusterTag, "awsRegion": region}
+    if vpcCidr:
+        payload["customVpcCidr"] = vpcCidr
+    
+    async with api_client(timeout=300) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/create-eks", json=payload)
+        result = response.json()
         
-        if not region:
-            return {"success": False, "error": "Cannot determine AWS region. Please specify region parameter."}
-        
-        if not clusterTag:
-            from datetime import datetime
-            clusterTag = f"hypd-{datetime.now().strftime('%m%d')}"
-        
-        payload = {"clusterTag": clusterTag, "awsRegion": region}
-        if vpcCidr:
-            payload["customVpcCidr"] = vpcCidr
-        
-        async with api_client(timeout=300) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/create-eks", json=payload)
-            response.raise_for_status()
-            result = response.json()
-            
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": f"✅ EKS cluster creation started",
-                    "clusterTag": clusterTag,
-                    "region": region,
-                    "estimatedTime": "8-12 minutes",
-                    "tip": "Use 'cluster_get_eks_creation_status' to monitor progress, then 'cluster_switch' to switch to the new cluster"
-                }
-            else:
-                return result
-                
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"✅ EKS cluster creation started",
+                "clusterTag": clusterTag,
+                "region": region,
+                "estimatedTime": "8-12 minutes",
+                "tip": "Use 'cluster_get_eks_creation_status' to monitor progress, then 'cluster_switch' to switch to the new cluster"
+            }
+        else:
+            return result
 
 @_tool()
 async def cluster_create_eks_with_cidr(
@@ -254,49 +250,44 @@ async def cluster_create_eks_with_cidr(
         eksPrivateSubnet2Cidr: EKS Private Subnet 2 CIDR，如 10.100.8.0/24
         hyperPodPrivateSubnetCidr: HyperPod Private Subnet CIDR，如 10.100.32.0/20
     """
-    try:
-        cidrConfig = {
-            "vpcCidr": vpcCidr,
-            "publicSubnet1Cidr": publicSubnet1Cidr,
-            "publicSubnet2Cidr": publicSubnet2Cidr,
-            "eksPrivateSubnet1Cidr": eksPrivateSubnet1Cidr,
-            "eksPrivateSubnet2Cidr": eksPrivateSubnet2Cidr,
-            "hyperPodPrivateSubnetCidr": hyperPodPrivateSubnetCidr,
-        }
+    cidrConfig = {
+        "vpcCidr": vpcCidr,
+        "publicSubnet1Cidr": publicSubnet1Cidr,
+        "publicSubnet2Cidr": publicSubnet2Cidr,
+        "eksPrivateSubnet1Cidr": eksPrivateSubnet1Cidr,
+        "eksPrivateSubnet2Cidr": eksPrivateSubnet2Cidr,
+        "hyperPodPrivateSubnetCidr": hyperPodPrivateSubnetCidr,
+    }
 
-        payload = {
-            "clusterTag": clusterTag,
-            "awsRegion": region,
-            "cidrConfig": cidrConfig
-        }
+    payload = {
+        "clusterTag": clusterTag,
+        "awsRegion": region,
+        "cidrConfig": cidrConfig
+    }
 
-        async with api_client(timeout=300) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/create-eks", json=payload)
-            response.raise_for_status()
-            result = response.json()
+    async with api_client(timeout=300) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/create-eks", json=payload)
+        result = response.json()
 
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": "✅ EKS cluster creation started with custom CIDR",
-                    "clusterTag": clusterTag,
-                    "region": region,
-                    "cidrConfig": cidrConfig,
-                    "estimatedTime": "8-12 minutes",
-                    "tip": "Use 'cluster_get_eks_creation_status' to monitor progress"
-                }
-            else:
-                return result
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": "✅ EKS cluster creation started with custom CIDR",
+                "clusterTag": clusterTag,
+                "region": region,
+                "cidrConfig": cidrConfig,
+                "estimatedTime": "8-12 minutes",
+                "tip": "Use 'cluster_get_eks_creation_status' to monitor progress"
+            }
+        else:
+            return result
 
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
 
 @_tool(read_only=True)
 async def cluster_list_all() -> dict[str, Any]:
     """列出所有已管理的集群"""
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/multi-cluster/list")
-        response.raise_for_status()
         return response.json()
 
 @_tool(read_only=True)
@@ -304,19 +295,25 @@ async def cluster_get_instance_groups() -> dict[str, Any]:
     """获取当前集群的所有实例组（EKS 节点组 + HyperPod 实例组），包括 CurrentCount=0 的实例组"""
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/cluster/nodegroups")
-        response.raise_for_status()
         return response.json()
 
 @_tool()
-async def cluster_switch(clusterTag: str) -> dict[str, Any]:
-    """切换当前操作的集群
-    
+async def cluster_switch(clusterTag: str, sync_local_kubectl: bool = False) -> dict[str, Any]:
+    """切换面板当前操作的集群
+
+    默认只切换面板，不改面板主机上 ~/.kube/config 的 current-context。
+
     Args:
         clusterTag: 目标集群标签
+        sync_local_kubectl: 为 True 时同时让面板主机上的 kubectl 默认指向该集群。
+            只在用户明确要求时设为 True。结果在响应的 localKubectl 字段里，
+            同步失败不影响面板切换。
     """
     async with api_client() as client:
-        response = await client.post(f"{BASE_URL}/api/multi-cluster/switch", json={"clusterTag": clusterTag})
-        response.raise_for_status()
+        response = await client.post(
+            f"{BASE_URL}/api/multi-cluster/switch",
+            json={"clusterTag": clusterTag, "syncLocalKubectl": sync_local_kubectl},
+        )
         return response.json()
 
 def _json_or_error(response: httpx.Response) -> dict[str, Any]:
@@ -344,15 +341,12 @@ async def cluster_test_connection(eksClusterName: str, region: str) -> dict[str,
         eksClusterName: EKS 集群名称
         region: 集群所在的 AWS 区域（如 us-east-1），不是面板主机的区域
     """
-    try:
-        async with api_client(timeout=120) as client:
-            response = await client.post(
-                f"{BASE_URL}/api/cluster/test-connection",
-                json={"eksClusterName": eksClusterName, "awsRegion": region},
-            )
-            return _json_or_error(response)
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=120) as client:
+        response = await client.post(
+            f"{BASE_URL}/api/cluster/test-connection",
+            json={"eksClusterName": eksClusterName, "awsRegion": region},
+        )
+        return _json_or_error(response)
 
 @_tool()
 async def cluster_import(eksClusterName: str, region: str, hyperPodClusters: str | None = None, computeSecurityGroup: str | None = None) -> dict[str, Any]:
@@ -372,12 +366,9 @@ async def cluster_import(eksClusterName: str, region: str, hyperPodClusters: str
         payload["hyperPodClusters"] = hyperPodClusters
     if computeSecurityGroup:
         payload["computeSecurityGroup"] = computeSecurityGroup
-    try:
-        async with api_client(timeout=600) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/import", json=payload)
-            return _json_or_error(response)
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=600) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/import", json=payload)
+        return _json_or_error(response)
 
 
 @_tool()
@@ -385,7 +376,6 @@ async def cluster_get_eks_creation_status() -> dict[str, Any]:
     """获取正在创建的 EKS 集群状态（CloudFormation stack 状态）"""
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/cluster/creating-clusters")
-        response.raise_for_status()
         data = response.json()
         clusters = data.get("clusters", {})
         if not clusters:
@@ -394,7 +384,7 @@ async def cluster_get_eks_creation_status() -> dict[str, Any]:
 
 @_tool()
 async def hyperpod_create(
-    hyperPodTag: str,
+    initInstanceGroupTag: str,
     AcceleratedInstanceType: str,
     AcceleratedInstanceCount: InstanceCount,
     availabilityZone: str,
@@ -404,9 +394,10 @@ async def hyperpod_create(
 ) -> dict[str, Any]:
     """创建 HyperPod 集群（需要先完成 EKS 集群创建并切换到该集群）。
     提交前会自动补齐基础组件并安装 HyperPod Helm chart（已存在则跳过），首次可能需要几分钟。
-    
+    HyperPod 集群名由后端按 hp-cluster-<EKS clusterTag> 生成。
+
     Args:
-        hyperPodTag: HyperPod 标签名称
+        initInstanceGroupTag: 初始实例组名称前缀，实例组名为 <tag>-ig（如 gpu → gpu-ig）
         AcceleratedInstanceType: GPU 实例类型，如 ml.g5.xlarge, ml.p4d.24xlarge
         AcceleratedInstanceCount: GPU 实例数量
         availabilityZone: 可用区，如 us-west-2a
@@ -414,36 +405,37 @@ async def hyperpod_create(
         AcceleratedTrainingPlanArn: Training Plan ARN（可选）
         computeSubnetId: 计算子网 ID（可选，自动检测）
     """
+    userConfig = {
+        "initInstanceGroupTag": initInstanceGroupTag,
+        "AcceleratedInstanceType": AcceleratedInstanceType,
+        "AcceleratedInstanceCount": AcceleratedInstanceCount,
+        "AcceleratedEBSVolumeSize": AcceleratedEBSVolumeSize,
+        "availabilityZone": availabilityZone,
+    }
+    if AcceleratedTrainingPlanArn:
+        userConfig["AcceleratedTrainingPlanArn"] = AcceleratedTrainingPlanArn
+    if computeSubnetId:
+        userConfig["computeSubnetId"] = computeSubnetId
+
     try:
-        userConfig = {
-            "hyperPodTag": hyperPodTag,
-            "AcceleratedInstanceType": AcceleratedInstanceType,
-            "AcceleratedInstanceCount": AcceleratedInstanceCount,
-            "AcceleratedEBSVolumeSize": AcceleratedEBSVolumeSize,
-            "availabilityZone": availabilityZone,
-        }
-        if AcceleratedTrainingPlanArn:
-            userConfig["AcceleratedTrainingPlanArn"] = AcceleratedTrainingPlanArn
-        if computeSubnetId:
-            userConfig["computeSubnetId"] = computeSubnetId
-        
         async with api_client(timeout=900) as client:
             response = await client.post(f"{BASE_URL}/api/cluster/create-hyperpod", json={"userConfig": userConfig})
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": "✅ HyperPod cluster creation started",
-                    "stackName": result.get("stackName"),
-                    "tip": "Use 'hyperpod_get_creation_status' to monitor progress"
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    except httpx.ReadTimeout:
+        # 请求已送达，后端不会因连接断开而中止，仍在安装组件或提交 stack；再调一次会与它并发
+        return {
+            "success": False,
+            "error": "No response from create-hyperpod within 900s; the backend may still be installing add-ons or submitting the stack",
+            "tip": "Do not call hyperpod_create again. Poll hyperpod_get_creation_status to see whether creation is in progress.",
+        }
+    result = response.json()
+    if result.get("success"):
+        return {
+            "success": True,
+            "message": "✅ HyperPod cluster creation started",
+            "stackName": result.get("stackName"),
+            "tip": "Use 'hyperpod_get_creation_status' to monitor progress"
+        }
+    return result
 
 @_tool()
 async def hyperpod_get_creation_status(clusterTag: str | None = None) -> dict[str, Any]:
@@ -453,45 +445,35 @@ async def hyperpod_get_creation_status(clusterTag: str | None = None) -> dict[st
     Args:
         clusterTag: 集群标签（可选，默认使用当前活跃集群）
     """
-    try:
-        if not clusterTag:
-            clusterTag = await _active_cluster_tag()
-        
-        async with api_client() as client:
-            response = await client.get(f"{BASE_URL}/api/cluster/hyperpod-creation-status/{clusterTag}")
-            response.raise_for_status()
-            result = response.json()
-            status = result.get("status")
-            if not status:
-                return {"success": True, "message": "No HyperPod cluster currently being created", "clusterTag": clusterTag}
-            return {"success": True, "clusterTag": clusterTag, "status": status}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    if not clusterTag:
+        clusterTag = await _active_cluster_tag()
+    
+    async with api_client() as client:
+        response = await client.get(f"{BASE_URL}/api/cluster/hyperpod-creation-status/{clusterTag}")
+        result = response.json()
+        status = result.get("status")
+        if not status:
+            return {"success": True, "message": "No HyperPod cluster currently being created", "clusterTag": clusterTag}
+        return {"success": True, "clusterTag": clusterTag, "status": status}
 
 @_tool(read_only=True)
 async def cluster_get_available_instances() -> dict[str, Any]:
     """获取当前集群可用的实例类型列表（用于创建 HyperPod 或节点组时选择实例类型）"""
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/cluster/cluster-available-instance")
-        response.raise_for_status()
         return response.json()
 
 @_tool(read_only=True)
 async def cluster_get_availability_zones() -> dict[str, Any]:
     """获取当前集群可用的可用区列表"""
-    try:
-        async with api_client() as client:
-            # 获取当前活跃集群的 region(active-region 优先返回活跃集群 region,无集群时回退主机)
-            region_resp = await client.get(f"{BASE_URL}/api/aws/active-region")
-            region_resp.raise_for_status()
-            region = region_resp.json().get("region")
-            if not region:
-                return {"success": False, "error": "Cannot determine region"}
-            response = await client.get(f"{BASE_URL}/api/cluster/availability-zones", params={"region": region})
-            response.raise_for_status()
-            return response.json()
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client() as client:
+        # 获取当前活跃集群的 region(active-region 优先返回活跃集群 region,无集群时回退主机)
+        region_resp = await client.get(f"{BASE_URL}/api/aws/active-region")
+        region = region_resp.json().get("region")
+        if not region:
+            return {"success": False, "error": "Cannot determine region"}
+        response = await client.get(f"{BASE_URL}/api/cluster/availability-zones", params={"region": region})
+        return response.json()
 
 
 @_tool()
@@ -544,7 +526,6 @@ async def hyperpod_get_advanced_features() -> dict[str, Any]:
     """获取当前活跃 HyperPod 集群的高级功能配置和安装状态"""
     async with api_client(timeout=30) as client:
         response = await client.get(f"{BASE_URL}/api/cluster/hyperpod/advanced-features")
-        response.raise_for_status()
         return response.json()
 
 @_tool(destructive=True)
@@ -557,37 +538,29 @@ async def hyperpod_update_advanced_features(
     每项配置中的 enabled=true 开启功能，enabled=false 关闭功能。
     参数 schema 列出当前发行版本支持的功能及其配置字段。
     """
-    try:
-        payload = {}
-        if tieredStorage is not None:
-            payload["tieredStorage"] = tieredStorage.model_dump(exclude_none=True)
-        if inferenceOperator is not None:
-            payload["inferenceOperator"] = inferenceOperator.model_dump()
-        if trainingOperator is not None:
-            payload["trainingOperator"] = trainingOperator.model_dump()
-        
-        if not payload:
-            return {"success": False, "error": "At least one feature must be specified"}
-        
-        async with api_client(timeout=120) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/advanced-features", json=payload)
-            response.raise_for_status()
-            return response.json()
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    payload = {}
+    if tieredStorage is not None:
+        payload["tieredStorage"] = tieredStorage.model_dump(exclude_none=True)
+    if inferenceOperator is not None:
+        payload["inferenceOperator"] = inferenceOperator.model_dump()
+    if trainingOperator is not None:
+        payload["trainingOperator"] = trainingOperator.model_dump()
+    
+    if not payload:
+        return {"success": False, "error": "At least one feature must be specified"}
+    
+    async with api_client(timeout=120) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/advanced-features", json=payload)
+        return response.json()
 
 # ============ S3 存储管理工具 ============
 
 @_tool(read_only=True)
 async def s3_storage_get_defaults() -> dict[str, Any]:
     """获取 S3 存储挂载的默认配置（claim 名称、S3 桶名称、区域）"""
-    try:
-        async with api_client() as client:
-            response = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
-            response.raise_for_status()
-            return response.json()
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client() as client:
+        response = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
+        return response.json()
 
 @_tool()
 async def s3_storage_create(name: str | None = None, bucketName: str | None = None, region: str | None = None) -> dict[str, Any]:
@@ -598,46 +571,38 @@ async def s3_storage_create(name: str | None = None, bucketName: str | None = No
         bucketName: S3 桶名称（可选，默认使用系统检测的桶）
         region: S3 桶所在的 AWS 区域（可选；使用默认桶时默认取该桶的区域，指定其他桶时默认取集群所在区域）
     """
-    try:
-        # 获取默认值填充未提供的参数
-        async with api_client() as client:
-            defaults_resp = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
-            defaults_resp.raise_for_status()
-            defaults = defaults_resp.json().get("defaults", {})
+    # 获取默认值填充未提供的参数
+    async with api_client() as client:
+        defaults_resp = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
+        defaults = defaults_resp.json().get("defaults", {})
 
-        # defaults.region 是默认桶自己的区域，可能和集群区域不同；换成别的桶时不能沿用它
-        default_bucket = defaults.get("bucketName", "")
-        uses_default_bucket = not bucketName or bucketName == default_bucket
-        default_region = defaults.get("region", "") if uses_default_bucket else (defaults.get("clusterRegion") or defaults.get("region", ""))
-        payload = {
-            "name": name or defaults.get("name", "s3-claim"),
-            "bucketName": bucketName or default_bucket,
-            "region": region or default_region,
-        }
+    # defaults.region 是默认桶自己的区域，可能和集群区域不同；换成别的桶时不能沿用它
+    default_bucket = defaults.get("bucketName", "")
+    uses_default_bucket = not bucketName or bucketName == default_bucket
+    default_region = defaults.get("region", "") if uses_default_bucket else (defaults.get("clusterRegion") or defaults.get("region", ""))
+    payload = {
+        "name": name or defaults.get("name", "s3-claim"),
+        "bucketName": bucketName or default_bucket,
+        "region": region or default_region,
+    }
 
-        if not payload["bucketName"]:
-            return {"success": False, "error": "No S3 bucket name provided and no default detected. Please specify bucketName."}
+    if not payload["bucketName"]:
+        return {"success": False, "error": "No S3 bucket name provided and no default detected. Please specify bucketName."}
 
-        async with api_client(timeout=60) as client:
-            response = await client.post(f"{BASE_URL}/api/s3-storages", json=payload)
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": f"✅ S3 storage '{payload['name']}' created successfully",
-                    "name": payload["name"],
-                    "bucketName": payload["bucketName"],
-                    "region": payload["region"],
-                    "pvcName": result.get("pvcName"),
-                    "pvName": result.get("pvName")
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=60) as client:
+        response = await client.post(f"{BASE_URL}/api/s3-storages", json=payload)
+        result = response.json()
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"✅ S3 storage '{payload['name']}' created successfully",
+                "name": payload["name"],
+                "bucketName": payload["bucketName"],
+                "region": payload["region"],
+                "pvcName": result.get("pvcName"),
+                "pvName": result.get("pvName")
+            }
+        return result
 
 @_tool(read_only=True)
 async def s3_storage_list_contents(storage: str | None = None) -> dict[str, Any]:
@@ -649,7 +614,6 @@ async def s3_storage_list_contents(storage: str | None = None) -> dict[str, Any]
     async with api_client() as client:
         params = {"storage": storage} if storage else {}
         response = await client.get(f"{BASE_URL}/api/s3-storage", params=params)
-        response.raise_for_status()
         return response.json()
 
 # ============ 模型下载工具 ============
@@ -666,76 +630,58 @@ async def model_download_enhanced(
     
     Args:
         modelId: HuggingFace 模型 ID，如 Qwen/Qwen2.5-7B-Instruct
-        s3Storage: PVC 存储名称，如 s3-claim（可选，默认使用已挂载存储；不是 S3 桶名称）
+        s3Storage: PVC 存储名称，如 s3-claim（可选，默认优先 s3-claim，没有时用第一个 S3 存储；不是 S3 桶名称）
         cpu: CPU 核心数（默认 4）
         memory: 内存大小 GB（默认 16）
         hfToken: HuggingFace Token（可选，用于私有模型）
     """
-    try:
-        if float(cpu) <= 0 or float(memory) <= 0:
-            return {"success": False, "error": "cpu and memory must be positive numbers"}
-        # 如果没有指定 s3Storage，尝试获取默认存储桶
-        if not s3Storage:
-            async with api_client() as client:
-                storage_resp = await client.get(f"{BASE_URL}/api/s3-storages")
-                if storage_resp.status_code == 200:
-                    storages = storage_resp.json().get("storages", [])
-                    if storages:
-                        s3Storage = storages[0].get("name", "")
+    if float(cpu) <= 0 or float(memory) <= 0:
+        return {"success": False, "error": "cpu and memory must be positive numbers"}
+    # 与后端 getModelStorage（HyperPod Inference 读模型用）一致：优先 s3-claim，否则第一个 S3 存储
+    if not s3Storage:
+        async with api_client() as client:
+            storage_resp = await client.get(f"{BASE_URL}/api/s3-storages")
+        storages = storage_resp.json().get("storages", [])
+        default = next((s for s in storages if s.get("name") == "s3-claim"), storages[0] if storages else {})
+        s3Storage = default.get("name", "")
+    
+    if not s3Storage:
+        return {
+            "success": False,
+            "error": "No S3 storage available. Please specify s3Storage parameter."
+        }
+    
+    payload = {
+        "modelId": modelId,
+        "s3Storage": s3Storage,
+        "resources": {
+            "cpu": cpu,
+            "memory": memory
+        }
+    }
+    if hfToken:
+        payload["hfToken"] = hfToken
+    
+    async with api_client(timeout=300) as client:
+        response = await client.post(f"{BASE_URL}/api/download-model-enhanced", json=payload)
+        result = response.json()
         
-        if not s3Storage:
+        if result.get("success"):
+            job_name = result.get("jobName", "")
+            if not job_name:
+                return {"success": False, "error": "Backend did not return the Kubernetes job name"}
             return {
-                "success": False,
-                "error": "No S3 storage available. Please specify s3Storage parameter."
+                "success": True,
+                "message": f"✅ Model download started for {modelId}",
+                "jobName": job_name,
+                "s3Storage": s3Storage,
+                "resources": {
+                    "cpu": f"{cpu} cores",
+                    "memory": f"{memory}GB"
+                },
+                "tip": f"Monitor: job_get_status {job_name}"
             }
-        
-        payload = {
-            "modelId": modelId,
-            "s3Storage": s3Storage,
-            "resources": {
-                "cpu": cpu,
-                "memory": memory
-            }
-        }
-        if hfToken:
-            payload["hfToken"] = hfToken
-        
-        async with api_client(timeout=300) as client:
-            response = await client.post(f"{BASE_URL}/api/download-model-enhanced", json=payload)
-            response.raise_for_status()
-            result = response.json()
-            
-            if result.get("success"):
-                job_name = result.get("jobName", "")
-                if not job_name:
-                    return {"success": False, "error": "Backend did not return the Kubernetes job name"}
-                return {
-                    "success": True,
-                    "message": f"✅ Model download started for {modelId}",
-                    "jobName": job_name,
-                    "s3Storage": s3Storage,
-                    "resources": {
-                        "cpu": f"{cpu} cores",
-                        "memory": f"{memory}GB"
-                    },
-                    "tip": f"Monitor: job_get_status {job_name}"
-                }
-            else:
-                return {
-                    "success": False,
-                    "error": result.get("error", "Unknown error")
-                }
-                
-    except httpx.HTTPError as e:
-        return {
-            "success": False,
-            "error": f"HTTP Error: {_exception_text(e)}"
-        }
-    except Exception as e:
-        return {
-            "success": False,
-            "error": f"Error: {_exception_text(e)}"
-        }
+        return result
 
 def _job_state(status: dict[str, Any]) -> tuple[str, bool]:
     conditions = {c.get("type") for c in status.get("conditions", []) if c.get("status") == "True"}
@@ -837,7 +783,7 @@ async def job_list_all(
 async def inference_deploy_container(
     deploymentCommand: str,
     gpuCount: NonNegativeInt,
-    dockerImage: str = "vllm/vllm-openai:latest",
+    dockerImage: str | None = None,
     deploymentName: str = "",
     replicas: NonNegativeInt = 1,
     instanceTypes: str = "",
@@ -853,7 +799,7 @@ async def inference_deploy_container(
     Args:
         deploymentCommand: 部署命令，如 'vllm serve /s3/model --tensor-parallel-size 1'
         gpuCount: GPU 数量
-        dockerImage: Docker 镜像（默认 vllm/vllm-openai:latest）
+        dockerImage: Docker 镜像（可选，省略时使用后端默认的 vLLM 镜像）
         deploymentName: 部署名称（可选，自动生成）
         replicas: 副本数（默认 1）
         instanceTypes: 调度到指定机型，逗号分隔如 'ml.g5.xlarge,ml.g5.2xlarge'（可选）
@@ -864,169 +810,152 @@ async def inference_deploy_container(
         cpuRequest: CPU 请求（默认 -1 自动）
         memoryRequest: 内存请求 GB（默认 -1 自动）
     """
-    try:
-        payload = {
-            "deploymentCommand": deploymentCommand,
-            "gpuCount": gpuCount,
-            "dockerImage": dockerImage,
-            "replicas": replicas,
-            "serviceType": serviceType,
-            "port": port,
-            "gpuMemory": gpuMemory,
-            "cpuRequest": cpuRequest,
-            "memoryRequest": memoryRequest,
-        }
-        if deploymentName:
-            payload["deploymentName"] = deploymentName
-        if instanceTypes:
-            payload["instanceTypes"] = [t.strip() for t in instanceTypes.split(",")]
-        if huggingFaceToken:
-            payload["huggingFaceToken"] = huggingFaceToken
+    payload = {
+        "deploymentCommand": deploymentCommand,
+        "gpuCount": gpuCount,
+        "replicas": replicas,
+        "serviceType": serviceType,
+        "port": port,
+        "gpuMemory": gpuMemory,
+        "cpuRequest": cpuRequest,
+        "memoryRequest": memoryRequest,
+    }
+    if deploymentName:
+        payload["deploymentName"] = deploymentName
+    if dockerImage:
+        payload["dockerImage"] = dockerImage
+    if instanceTypes:
+        payload["instanceTypes"] = [t.strip() for t in instanceTypes.split(",")]
+    if huggingFaceToken:
+        payload["huggingFaceToken"] = huggingFaceToken
 
-        async with api_client(timeout=120) as client:
-            response = await client.post(f"{BASE_URL}/api/deploy/container", json=payload)
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": f"✅ Deployment '{result.get('deploymentTag')}' created successfully",
-                    "deploymentTag": result.get("deploymentTag"),
-                    "deploymentType": result.get("deploymentType"),
-                    "accessType": result.get("accessType"),
-                    "tip": "Use 'inference_list_services' to check service status"
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=120) as client:
+        response = await client.post(f"{BASE_URL}/api/deploy/container", json=payload)
+        result = response.json()
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"✅ Deployment '{result.get('deploymentTag')}' created successfully",
+                "deploymentTag": result.get("deploymentTag"),
+                "deploymentType": result.get("deploymentType"),
+                "accessType": result.get("accessType"),
+                "tip": "Use 'inference_list_services' to check service status"
+            }
+        return result
 
 @_tool(read_only=True)
 async def inference_list_services() -> dict[str, Any]:
     """列出所有推理服务（包括内部 ClusterIP 和外部 LoadBalancer）"""
-    try:
-        async with api_client() as client:
-            services = await _inference_services(client)
+    async with api_client() as client:
+        services = await _inference_services(client)
+        
+        # 分类服务
+        clusterip_services = []
+        loadbalancer_services = []
+        
+        for service in services:
+            metadata = service.get("metadata", {})
+            spec = service.get("spec", {})
+            status = service.get("status", {})
             
-            # 分类服务
-            clusterip_services = []
-            loadbalancer_services = []
+            name = metadata.get("name", "")
+            namespace = metadata.get("namespace", "default")
+            service_type = spec.get("type", "")
             
-            for service in services:
-                metadata = service.get("metadata", {})
-                spec = service.get("spec", {})
-                status = service.get("status", {})
-                
-                name = metadata.get("name", "")
-                namespace = metadata.get("namespace", "default")
-                service_type = spec.get("type", "")
-                
-                # 排除系统服务
-                if name == "kubernetes":
-                    continue
-                
-                port = spec.get("ports", [{}])[0].get("port", 8000)
-                
-                if service_type == "ClusterIP":
-                    cluster_ip = spec.get("clusterIP", "")
-                    clusterip_services.append({
-                        "name": name,
-                        "namespace": namespace,
-                        "url": f"http://{cluster_ip}:{port}",
-                        "port": port
-                    })
-                elif service_type == "LoadBalancer":
-                    ingress = status.get("loadBalancer", {}).get("ingress", [])
-                    if ingress:
-                        host = ingress[0].get("hostname") or ingress[0].get("ip")
-                        url = f"http://{host}:{port}"
-                        status_text = "ready"
-                    else:
-                        url = "pending"
-                        status_text = "pending"
-                    
-                    loadbalancer_services.append({
-                        "name": name,
-                        "namespace": namespace,
-                        "url": url,
-                        "port": port,
-                        "status": status_text
-                    })
+            # 排除系统服务
+            if name == "kubernetes":
+                continue
             
-            return {
-                "success": True,
-                "clusterIP": {
-                    "count": len(clusterip_services),
-                    "services": clusterip_services,
-                    "note": "Internal access only (within cluster)"
-                },
-                "loadBalancer": {
-                    "count": len(loadbalancer_services),
-                    "services": loadbalancer_services,
-                    "note": "External access available"
-                },
-                "total": len(clusterip_services) + len(loadbalancer_services)
-            }
+            port = spec.get("ports", [{}])[0].get("port", 8000)
             
-    except Exception as e:
+            if service_type == "ClusterIP":
+                cluster_ip = spec.get("clusterIP", "")
+                # headless Service 的 clusterIP 是字符串 "None"，没有可访问的 Service 地址
+                headless = not cluster_ip or cluster_ip == "None"
+                clusterip_services.append({
+                    "name": name,
+                    "namespace": namespace,
+                    "url": None if headless else f"http://{cluster_ip}:{port}",
+                    "port": port,
+                    "headless": headless
+                })
+            elif service_type == "LoadBalancer":
+                ingress = status.get("loadBalancer", {}).get("ingress", [])
+                if ingress:
+                    host = ingress[0].get("hostname") or ingress[0].get("ip")
+                    url = f"http://{host}:{port}"
+                    status_text = "ready"
+                else:
+                    url = "pending"
+                    status_text = "pending"
+                
+                loadbalancer_services.append({
+                    "name": name,
+                    "namespace": namespace,
+                    "url": url,
+                    "port": port,
+                    "status": status_text
+                })
+        
         return {
-            "success": False,
-            "error": _exception_text(e)
+            "success": True,
+            "clusterIP": {
+                "count": len(clusterip_services),
+                "services": clusterip_services,
+                "note": "Internal access only (within cluster)"
+            },
+            "loadBalancer": {
+                "count": len(loadbalancer_services),
+                "services": loadbalancer_services,
+                "note": "External access available"
+            },
+            "total": len(clusterip_services) + len(loadbalancer_services)
         }
 
 @_tool(read_only=True)
 async def inference_list_public_services() -> dict[str, Any]:
     """列出可公开访问的推理服务（仅 LoadBalancer 类型）"""
-    try:
-        async with api_client() as client:
-            services = await _inference_services(client)
-            public_services = []
+    async with api_client() as client:
+        services = await _inference_services(client)
+        public_services = []
+        
+        for service in services:
+            metadata = service.get("metadata", {})
+            spec = service.get("spec", {})
+            status = service.get("status", {})
             
-            for service in services:
-                metadata = service.get("metadata", {})
-                spec = service.get("spec", {})
-                status = service.get("status", {})
-                
-                name = metadata.get("name", "")
-                namespace = metadata.get("namespace", "default")
-                
-                if name == "kubernetes":
-                    continue
-                
-                if spec.get("type") == "LoadBalancer":
-                    port = spec.get("ports", [{}])[0].get("port", 8000)
-                    ingress = status.get("loadBalancer", {}).get("ingress", [])
-                    
-                    if ingress:
-                        host = ingress[0].get("hostname") or ingress[0].get("ip")
-                        public_services.append({
-                            "name": name,
-                            "namespace": namespace,
-                            "url": f"http://{host}:{port}",
-                            "port": port,
-                            "status": "ready"
-                        })
-                    else:
-                        public_services.append({
-                            "name": name,
-                            "namespace": namespace,
-                            "url": "pending",
-                            "port": port,
-                            "status": "pending"
-                        })
+            name = metadata.get("name", "")
+            namespace = metadata.get("namespace", "default")
             
-            return {
-                "success": True,
-                "services": public_services,
-                "total": len(public_services)
-            }
+            if name == "kubernetes":
+                continue
             
-    except Exception as e:
+            if spec.get("type") == "LoadBalancer":
+                port = spec.get("ports", [{}])[0].get("port", 8000)
+                ingress = status.get("loadBalancer", {}).get("ingress", [])
+                
+                if ingress:
+                    host = ingress[0].get("hostname") or ingress[0].get("ip")
+                    public_services.append({
+                        "name": name,
+                        "namespace": namespace,
+                        "url": f"http://{host}:{port}",
+                        "port": port,
+                        "status": "ready"
+                    })
+                else:
+                    public_services.append({
+                        "name": name,
+                        "namespace": namespace,
+                        "url": "pending",
+                        "port": port,
+                        "status": "pending"
+                    })
+        
         return {
-            "success": False,
-            "error": _exception_text(e)
+            "success": True,
+            "services": public_services,
+            "total": len(public_services)
         }
 
 async def _inference_services(client: httpx.AsyncClient) -> list[dict[str, Any]]:
@@ -1158,10 +1087,7 @@ async def hyperpod_node_reboot(nodeId: str) -> dict[str, Any]:
     Args:
         nodeId: 节点 ID（格式：hyperpod-i-xxxxxxxxx 或 i-xxxxxxxxx）
     """
-    try:
-        return await _hyperpod_node_action("reboot", nodeId)
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    return await _hyperpod_node_action("reboot", nodeId)
 
 @_tool(destructive=True)
 async def hyperpod_node_replace(nodeId: str) -> dict[str, Any]:
@@ -1173,13 +1099,10 @@ async def hyperpod_node_replace(nodeId: str) -> dict[str, Any]:
     Warning:
         ⚠️ 替换节点会永久删除所有实例卷数据，请确保已备份重要数据
     """
-    try:
-        result = await _hyperpod_node_action("replace", nodeId)
-        if result.get("success"):
-            result["warning"] = "⚠️ All instance volumes will be permanently deleted"
-        return result
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    result = await _hyperpod_node_action("replace", nodeId)
+    if result.get("success"):
+        result["warning"] = "⚠️ All instance volumes will be permanently deleted"
+    return result
 
 @_tool(destructive=True)
 async def hyperpod_node_delete(nodeId: str) -> dict[str, Any]:
@@ -1191,13 +1114,10 @@ async def hyperpod_node_delete(nodeId: str) -> dict[str, Any]:
     Warning:
         ⚠️ 删除节点会永久移除该节点及其所有数据，此操作不可逆
     """
-    try:
-        result = await _hyperpod_node_action("delete", nodeId)
-        if result.get("success"):
-            result["warning"] = "⚠️ Node permanently deleted"
-        return result
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    result = await _hyperpod_node_action("delete", nodeId)
+    if result.get("success"):
+        result["warning"] = "⚠️ Node permanently deleted"
+    return result
 
 @_tool()
 async def hyperpod_add_instance_group(
@@ -1234,53 +1154,46 @@ async def hyperpod_add_instance_group(
         computeSubnetId: 已有计算子网 ID（可选，传入后不自动选择或创建子网）
         subnetId: computeSubnetId 的别名；两者同时提供时必须一致
     """
-    try:
-        if computeSubnetId is not None and not computeSubnetId.strip():
-            return {"success": False, "error": "computeSubnetId must not be empty"}
-        if subnetId is not None and not subnetId.strip():
-            return {"success": False, "error": "subnetId must not be empty"}
-        if computeSubnetId and subnetId and computeSubnetId != subnetId:
-            return {"success": False, "error": "computeSubnetId and subnetId must match"}
-        selected_subnet = computeSubnetId or subnetId
-        if selected_subnet and newSubnet:
-            return {"success": False, "error": "An existing subnet cannot be combined with newSubnet=true"}
-        userConfig = {
-            "instanceGroupName": instanceGroupName,
-            "instanceType": instanceType,
-            "instanceCount": instanceCount,
-            "availabilityZone": availabilityZone,
-            "volumeSize": volumeSize,
-            "isSpot": isSpot,
-        }
-        if trainingPlanArn:
-            userConfig["trainingPlanArn"] = trainingPlanArn
-        if efaOnly:
-            userConfig["efaOnly"] = True
-        if newSubnet:
-            userConfig["newSubnet"] = True
-        if selected_subnet:
-            userConfig["subnetId"] = selected_subnet
+    if computeSubnetId is not None and not computeSubnetId.strip():
+        return {"success": False, "error": "computeSubnetId must not be empty"}
+    if subnetId is not None and not subnetId.strip():
+        return {"success": False, "error": "subnetId must not be empty"}
+    if computeSubnetId and subnetId and computeSubnetId != subnetId:
+        return {"success": False, "error": "computeSubnetId and subnetId must match"}
+    selected_subnet = computeSubnetId or subnetId
+    if selected_subnet and newSubnet:
+        return {"success": False, "error": "An existing subnet cannot be combined with newSubnet=true"}
+    userConfig = {
+        "instanceGroupName": instanceGroupName,
+        "instanceType": instanceType,
+        "instanceCount": instanceCount,
+        "availabilityZone": availabilityZone,
+        "volumeSize": volumeSize,
+        "isSpot": isSpot,
+    }
+    if trainingPlanArn:
+        userConfig["trainingPlanArn"] = trainingPlanArn
+    if efaOnly:
+        userConfig["efaOnly"] = True
+    if newSubnet:
+        userConfig["newSubnet"] = True
+    if selected_subnet:
+        userConfig["subnetId"] = selected_subnet
 
-        async with api_client(timeout=300) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/add-instance-group", json={"userConfig": userConfig})
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": f"✅ Instance group '{instanceGroupName}' addition initiated",
-                    "instanceType": instanceType,
-                    "instanceCount": instanceCount,
-                    "availabilityZone": availabilityZone,
-                    "isSpot": isSpot,
-                    "tip": f"Use hyperpod_get_instance_group_status(name='{instanceGroupName}') to monitor progress"
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=300) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/add-instance-group", json={"userConfig": userConfig})
+        result = response.json()
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"✅ Instance group '{instanceGroupName}' addition initiated",
+                "instanceType": instanceType,
+                "instanceCount": instanceCount,
+                "availabilityZone": availabilityZone,
+                "isSpot": isSpot,
+                "tip": f"Use hyperpod_get_instance_group_status(name='{instanceGroupName}') to monitor progress"
+            }
+        return result
 
 
 @_tool(read_only=True)
@@ -1327,23 +1240,16 @@ async def hyperpod_scale_instance_group(name: str, targetCount: InstanceCount) -
         name: 实例组名称
         targetCount: 目标实例数量
     """
-    try:
-        async with api_client(timeout=120) as client:
-            response = await client.put(f"{BASE_URL}/api/cluster/hyperpod/instances/{name}/scale", json={"targetCount": targetCount})
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {
-                    "success": True,
-                    "message": f"✅ Instance group '{name}' scaling to {targetCount} initiated",
-                    "tip": f"Use hyperpod_get_instance_group_status(name='{name}') to monitor progress",
-                }
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=120) as client:
+        response = await client.put(f"{BASE_URL}/api/cluster/hyperpod/instances/{name}/scale", json={"targetCount": targetCount})
+        result = response.json()
+        if result.get("success"):
+            return {
+                "success": True,
+                "message": f"✅ Instance group '{name}' scaling to {targetCount} initiated",
+                "tip": f"Use hyperpod_get_instance_group_status(name='{name}') to monitor progress",
+            }
+        return result
 
 @_tool(destructive=True)
 async def hyperpod_delete_instance_group(instanceGroupName: str) -> dict[str, Any]:
@@ -1355,19 +1261,12 @@ async def hyperpod_delete_instance_group(instanceGroupName: str) -> dict[str, An
     Warning:
         ⚠️ 删除实例组会永久移除该组所有节点及数据，此操作不可逆
     """
-    try:
-        async with api_client(timeout=120) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/delete-instance-group", json={"instanceGroupName": instanceGroupName})
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {"success": True, "message": f"✅ Instance group '{instanceGroupName}' deletion initiated", "warning": "⚠️ All nodes and data in this group will be permanently removed"}
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=120) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/delete-instance-group", json={"instanceGroupName": instanceGroupName})
+        result = response.json()
+        if result.get("success"):
+            return {"success": True, "message": f"✅ Instance group '{instanceGroupName}' deletion initiated", "warning": "⚠️ All nodes and data in this group will be permanently removed"}
+        return result
 
 @_tool(destructive=True)
 async def hyperpod_update_software(clusterArn: str) -> dict[str, Any]:
@@ -1376,19 +1275,12 @@ async def hyperpod_update_software(clusterArn: str) -> dict[str, Any]:
     Args:
         clusterArn: HyperPod 集群 ARN
     """
-    try:
-        async with api_client(timeout=120) as client:
-            response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/update-software", json={"clusterArn": clusterArn})
-            response.raise_for_status()
-            result = response.json()
-            if result.get("success"):
-                return {"success": True, "message": "✅ HyperPod software update initiated"}
-            return result
-    except httpx.HTTPStatusError as e:
-        body = e.response.json() if e.response.headers.get("content-type", "").startswith("application/json") else {}
-        return {"success": False, "error": body.get("error", _exception_text(e))}
-    except Exception as e:
-        return {"success": False, "error": _exception_text(e)}
+    async with api_client(timeout=120) as client:
+        response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/update-software", json={"clusterArn": clusterArn})
+        result = response.json()
+        if result.get("success"):
+            return {"success": True, "message": "✅ HyperPod software update initiated"}
+        return result
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

@@ -23,6 +23,7 @@ const multiClusterStatus = new MultiClusterStatus();
 router.get('/multi-cluster/list', (req, res) => multiClusterAPIs.handleGetClusters(req, res));
 router.post('/multi-cluster/switch', (req, res) => multiClusterAPIs.handleSwitchCluster(req, res));
 router.post('/multi-cluster/switch-kubectl', (req, res) => multiClusterAPIs.handleSwitchKubectlConfig(req, res));
+router.get('/multi-cluster/local-kubectl', (req, res) => multiClusterAPIs.handleGetLocalKubectl(req, res));
 
 // 集群导入API
 router.post('/cluster/import', (req, res) => multiClusterAPIs.handleImportCluster(req, res));
@@ -40,4 +41,7 @@ router.get('/cluster/step1-status', (req, res) => multiClusterStatus.handleStep1
 router.get('/cluster/step2-status', (req, res) => multiClusterStatus.handleStep2Status(req, res));
 router.get('/cluster/cloudformation-status', (req, res) => multiClusterStatus.handleCloudFormationStatus(req, res));
 
-module.exports = { router };
+// 启动时由 index.js 调用一次：把活跃集群写进面板自己的 kubeconfig
+const ensurePanelKubeconfig = () => multiClusterAPIs.ensurePanelKubeconfig();
+
+module.exports = { router, ensurePanelKubeconfig };

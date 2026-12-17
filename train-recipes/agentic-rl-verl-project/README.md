@@ -86,7 +86,7 @@ SRC_PROJECT=/path/to/rl-agentic-on-aws bash sync-to-fsx.sh   # SRC_PROJECT 必�
 
 SWE / DevOps / Terminal 不再在 Ray 训练 Pod 里跑 Docker。推荐直接使用现有 UI：
 
-1. Inference -> Model Deployment
+1. Self-hosted Inference -> Model Deployment
 2. 填 sandbox 镜像 / repo id
 3. Service Type 选 `ClusterIP`
 4. 部署后复制服务 URL

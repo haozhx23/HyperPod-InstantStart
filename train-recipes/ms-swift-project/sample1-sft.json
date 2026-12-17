@@ -1,8 +1,9 @@
 {
   "model": "/s3/Qwen-Qwen3-0.6B",
   "model_type": "qwen3",
+  "template": "qwen3",
   "split_dataset_ratio": 0.0,
-  "train_type": "full",
+  "tuner_type": "full",
   "torch_dtype": "bfloat16",
   "attn_impl": "flash_attn",
   "num_train_epochs": 5,

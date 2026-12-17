@@ -8,6 +8,8 @@ let sequence = 0;
 class PortForwardManager {
   constructor() {
     this.activeProcesses = new Map();
+    // 还没打印 "Forwarding from" 的进程（最多 5 秒）；stopAll 也要杀掉它们
+    this.startingProcesses = new Set();
   }
 
   /**
@@ -26,8 +28,10 @@ class PortForwardManager {
           `service/${serviceName}`,
           `${localPort}:${servicePort}`
         ], context));
+        this.startingProcesses.add(process);
 
         let isReady = false;
+        let stderrText = '';
 
         const startupTimer = setTimeout(() => {
           if (!isReady) {
@@ -43,6 +47,7 @@ class PortForwardManager {
           if (output.includes('Forwarding from') && !isReady) {
             isReady = true;
             clearTimeout(startupTimer);
+            this.startingProcesses.delete(process);
             
             this.activeProcesses.set(requestId, {
               process,
@@ -60,18 +65,28 @@ class PortForwardManager {
         });
 
         process.stderr.on('data', (data) => {
+          stderrText += data.toString();
           console.error(`[Port-Forward ${requestId} Error] ${data.toString()}`);
         });
 
-        process.on('exit', (code) => {
+        // 用 'close' 而不是 'exit'：'exit' 触发时 stderr 可能还没读完，报错里会缺原因
+        process.on('close', (code) => {
           console.log(`[Port-Forward ${requestId}] Exited with code ${code}`);
           this.activeProcesses.delete(requestId);
+          this.startingProcesses.delete(process);
+          // 本地端口被占、Service 不存在、RBAC 拒绝时 kubectl 会立即退出；不在这里 reject 的话
+          // 调用方要白等 5 秒，拿到的还只是 startup timeout，真实原因只在日志里
+          if (!isReady) {
+            clearTimeout(startupTimer);
+            reject(new Error(`kubectl port-forward service/${serviceName} -n ${namespace} ${localPort}:${servicePort} exited with code ${code} before it was ready: ${stderrText.trim() || '(no stderr)'}`));
+          }
         });
 
         // spawn 失败（如找不到 kubectl）只发 'error'；没有监听时会作为未捕获异常让进程退出
         process.on('error', (error) => {
           console.error(`[Port-Forward ${requestId} Error] ${error.message}`);
           this.activeProcesses.delete(requestId);
+          this.startingProcesses.delete(process);
           clearTimeout(startupTimer);
           if (!isReady) reject(error);
         });
@@ -91,6 +106,16 @@ class PortForwardManager {
       return true;
     }
     return false;
+  }
+
+  // 面板退出时调用：子进程不会随 node 退出，直接跑在宿主机上时会变成孤儿继续占着本地端口
+  stopAll() {
+    const ids = [...this.activeProcesses.keys()];
+    ids.forEach(id => this.stop(id));
+    const starting = [...this.startingProcesses];
+    starting.forEach(p => p.kill());
+    this.startingProcesses.clear();
+    return ids.length + starting.length;
   }
 
   getActiveCount() {

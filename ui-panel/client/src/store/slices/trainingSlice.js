@@ -20,7 +20,11 @@ export const fetchTrainingJobs = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const response = await fetch('/api/training-jobs');
-      if (!response.ok) throw new Error('Failed to fetch training jobs');
+      if (!response.ok) {
+        // 服务端在集群不可达等情况下返回 { error }，这是用户需要看到的原因
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `Failed to fetch training jobs (HTTP ${response.status})`);
+      }
       const result = await response.json();
       return result.success ? result.jobs : [];
     } catch (error) {
@@ -261,6 +265,8 @@ const trainingSlice = createSlice({
       .addCase(fetchTrainingJobs.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
+        // 不保留旧列表：切到一个不可达的集群后，旧列表是上一个集群的作业
+        state.jobs = [];
       })
 
     // 处理 PyTorch 训练

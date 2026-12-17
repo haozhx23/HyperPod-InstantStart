@@ -627,6 +627,8 @@ const appStatusSlice = createSlice({
       .addCase(fetchTrainingJobs.rejected, (state, action) => {
         state.trainingJobsLoading = false;
         state.trainingJobsError = action.payload;
+        // 与 rayJobs 一致：失败时不保留旧列表（可能是切集群之前那个集群的作业）
+        state.trainingJobs = [];
       })
 
     // 处理获取 InferenceEndpointConfig

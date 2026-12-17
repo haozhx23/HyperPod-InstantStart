@@ -6,9 +6,18 @@ const kubectlContext = require('./utils/kubectlContext');
 const ClusterManager = require('./clusterManager');
 const { getCurrentIdentity, extractRoleArn } = require('./utils/awsHelpers');
 const { collectInvalid, rejectInvalid } = require('./utils/validateInput');
+const { PANEL_KUBECONFIG, LOCAL_KUBECONFIG } = require('./utils/kubeconfigPaths');
 
-// 切换是全局 kubeconfig 操作，不能并发交错。进程内串行化，失败时也不会
-// 让另一个切换把回滚上下文覆盖掉。
+// 切换会写 kubeconfig 文件、改 current-context，不能并发交错。进程内串行化，失败时也不会
+// 让另一个切换把回滚上下文覆盖掉。本文件里写 kubeconfig 的路径都进这条链
+// （switch、switch-kubectl、import、redetect-state、test-connection、启动补条目），
+// 否则它们会插进 switch 的"切换 → 提交 / 回滚"之间。fn 里不能再调用本函数（会死锁）。
+// 不在链里的：依赖安装脚本（utils/clusterDependencyManager.js）里的
+// `aws eks update-kubeconfig`。它写的是面板自己的 kubeconfig（继承 KUBECONFIG），
+// 面板的 kubectl 都显式带 --context，不受它改 current-context 的影响。
+//
+// 默认只写面板的 kubeconfig（PANEL_KUBECONFIG）。面板主机上的 ~/.kube/config
+// （LOCAL_KUBECONFIG）只在用户明确要求时写：switch 带 syncLocalKubectl: true，或 switch-kubectl。
 let clusterSwitchChain = Promise.resolve();
 function serializeClusterSwitch(fn) {
   const next = clusterSwitchChain.then(fn, fn);
@@ -49,13 +58,23 @@ class MultiClusterAPIs {
 
   async _handleSwitchCluster(req, res) {
     try {
-      const { clusterTag } = req.body;
+      const { clusterTag, syncLocalKubectl } = req.body;
 
       // clusterTag 是目录名（`getClusterDir()` 是裸 path.join），也会进
       // `aws eks update-kubeconfig --name`。两条路径都必须在这里挡住。
       if (clusterTag !== undefined) {
         const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
         if (problems.length > 0) return rejectInvalid(res, problems, 'POST /multi-cluster/switch');
+      }
+
+      // 不传等于 false：默认不动面板主机上的 kubectl。传了就必须是布尔值，
+      // 否则 "false" 这类字符串会被当成要同步。
+      if (syncLocalKubectl !== undefined && typeof syncLocalKubectl !== 'boolean') {
+        return rejectInvalid(
+          res,
+          [`syncLocalKubectl 必须是 true 或 false，收到 ${JSON.stringify(syncLocalKubectl)}`],
+          'POST /multi-cluster/switch'
+        );
       }
 
       if (!clusterTag) {
@@ -78,7 +97,7 @@ class MultiClusterAPIs {
       const previousCluster = this.clusterManager.getActiveCluster();
       const previousContext = await this.getKubectlCurrentContext().catch(() => null);
 
-      // 先切换 kubeconfig，再提交 active_cluster.json。metadata 是面板的
+      // 先写面板的 kubeconfig，再提交 active_cluster.json。metadata 是面板的
       // 事实来源；kubeconfig 失败时绝不能先把 active cluster 改掉。
       let target;
       try {
@@ -100,8 +119,8 @@ class MultiClusterAPIs {
       } catch (metadataError) {
         console.error(`Failed to persist active cluster ${clusterTag}:`, metadataError.message);
 
-        // kubeconfig 已切到目标集群，但 metadata 没写成功。尽力恢复到原
-        // context，避免“面板显示旧集群、CLI 指向新集群”的分裂状态。
+        // 面板 kubeconfig 已切到目标集群，但 metadata 没写成功。尽力恢复到原
+        // context，让解析活跃集群失败时退回的 current-context 仍是旧的活跃集群。
         let rollback = { attempted: false, success: false, error: null };
         if (previousContext) {
           rollback.attempted = true;
@@ -135,12 +154,26 @@ class MultiClusterAPIs {
         configRestoreWarning = restoreError.message;
       }
 
+      // 面板已切换成功。主机 kubectl 同步失败只算 warning，不能让前端以为切换没完成。
+      // null 表示调用方没要求同步。
+      let localKubectl = null;
+      if (syncLocalKubectl === true) {
+        try {
+          await this.switchKubectlConfig(clusterTag, LOCAL_KUBECONFIG);
+          localKubectl = { synced: true, context: target.context, error: null };
+        } catch (localError) {
+          console.warn(`Switched to ${clusterTag}, but failed to update ${LOCAL_KUBECONFIG}:`, localError.message);
+          localKubectl = { synced: false, context: null, error: localError.message };
+        }
+      }
+
       console.log(`Successfully switched to cluster: ${clusterTag}`);
       return res.json({
         success: true,
         activeCluster: clusterTag,
         context: target.context,
         configRestoreWarning,
+        localKubectl,
         message: `Successfully switched to cluster: ${clusterTag}`
       });
       
@@ -153,8 +186,9 @@ class MultiClusterAPIs {
     }
   }
 
-  // 切换kubectl配置到指定集群
-  async switchKubectlConfig(clusterTag) {
+  // 把指定集群写进 kubeconfigPath，并把这份文件的 current-context 设成它。
+  // 默认写面板的 kubeconfig；只有同步面板主机时才传 LOCAL_KUBECONFIG。
+  async switchKubectlConfig(clusterTag, kubeconfigPath = PANEL_KUBECONFIG) {
     try {
       // 从 cluster_info.json 获取集群信息
       const clusterInfo = await this.clusterManager.getClusterInfo(clusterTag);
@@ -187,10 +221,10 @@ class MultiClusterAPIs {
         throw error;
       }
 
-      console.log(`Updating kubectl config for cluster: ${eksClusterName} in region: ${awsRegion}`);
+      console.log(`Updating kubeconfig ${kubeconfigPath} for cluster: ${eksClusterName} in region: ${awsRegion}`);
 
-      // 执行aws eks update-kubeconfig命令
-      const command = `aws eks update-kubeconfig --region ${awsRegion} --name ${eksClusterName}`;
+      // 显式 --kubeconfig：写哪份文件不取决于环境变量
+      const command = `aws eks update-kubeconfig --region ${awsRegion} --name ${eksClusterName} --kubeconfig ${kubeconfigPath}`;
 
       await new Promise((resolve, reject) => {
         exec(command, {
@@ -198,7 +232,7 @@ class MultiClusterAPIs {
           env: {
             ...process.env,
             HOME: process.env.HOME || '/home/node',
-            KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+            KUBECONFIG: PANEL_KUBECONFIG
           }
         }, (error, stdout, stderr) => {
           if (error) {
@@ -221,14 +255,42 @@ class MultiClusterAPIs {
     }
   }
 
-  async getKubectlCurrentContext() {
+  /**
+   * 给非活跃集群写入面板 kubeconfig 条目（import / redetect 用）。
+   *
+   * 之后的 kubectl 调用都显式带 --context，需要 kubeconfig 里有这个集群的条目；但
+   * `aws eks update-kubeconfig` 会顺带把 current-context 改成它。目标不是 active cluster
+   * 时把 current-context 恢复原样，否则面板显示 A，而解析活跃集群失败时 kubectl 会退回到 B。
+   * 调用方负责放进 serializeClusterSwitch。
+   *
+   * @returns {Promise<{context: string, warning: string|null}>} warning 非空表示条目已写入、但 current-context 没能恢复
+   */
+  async addKubeconfigEntry(clusterTag) {
+    const previousContext = await this.getKubectlCurrentContext().catch(() => null);
+    const target = await this.switchKubectlConfig(clusterTag);
+    if (clusterTag === this.clusterManager.getActiveCluster() || !previousContext || previousContext === target.context) {
+      return { context: target.context, warning: null };
+    }
+    try {
+      await this.useKubectlContext(previousContext);
+      return { context: target.context, warning: null };
+    } catch (error) {
+      console.warn(`Failed to restore kubectl current-context to ${previousContext}:`, error.message);
+      return {
+        context: target.context,
+        warning: `kubeconfig entry for ${clusterTag} was added, but kubectl current-context could not be restored to ${previousContext}: ${error.message}`
+      };
+    }
+  }
+
+  async getKubectlCurrentContext(kubeconfigPath = PANEL_KUBECONFIG) {
     return new Promise((resolve, reject) => {
       exec('kubectl config current-context', {
         timeout: 10000,
         env: {
           ...process.env,
           HOME: process.env.HOME || '/home/node',
-          KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+          KUBECONFIG: kubeconfigPath
         }
       }, (error, stdout, stderr) => {
         if (error) {
@@ -255,7 +317,7 @@ class MultiClusterAPIs {
         env: {
           ...process.env,
           HOME: process.env.HOME || '/home/node',
-          KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+          KUBECONFIG: PANEL_KUBECONFIG
         }
       }, (error, stdout, stderr) => {
         if (error) {
@@ -290,8 +352,13 @@ class MultiClusterAPIs {
     return res.status(410).json({ success: false, error: 'This API endpoint is deprecated.' });
   }
 
-  // 手动切换kubectl配置
+  // 把面板主机上的 kubectl（~/.kube/config）指向当前活跃集群
+  // 读 active cluster 和写 kubeconfig 之间不能插进别的切换，否则会把 kubeconfig 写回旧集群
   async handleSwitchKubectlConfig(req, res) {
+    return serializeClusterSwitch(() => this._handleSwitchKubectlConfig(req, res));
+  }
+
+  async _handleSwitchKubectlConfig(req, res) {
     try {
       const activeCluster = this.clusterManager.getActiveCluster();
       
@@ -302,14 +369,15 @@ class MultiClusterAPIs {
         });
       }
 
-      console.log(`Manually switching kubectl config for cluster: ${activeCluster}`);
-      
-      await this.switchKubectlConfig(activeCluster);
-      
+      console.log(`Pointing ${LOCAL_KUBECONFIG} to cluster: ${activeCluster}`);
+
+      const target = await this.switchKubectlConfig(activeCluster, LOCAL_KUBECONFIG);
+
       res.json({
         success: true,
         message: `Kubectl config updated for cluster: ${activeCluster}`,
-        clusterTag: activeCluster
+        clusterTag: activeCluster,
+        context: target.context
       });
 
     } catch (error) {
@@ -318,6 +386,60 @@ class MultiClusterAPIs {
         success: false,
         error: error.message
       });
+    }
+  }
+
+  // 读面板主机上 kubectl 的 current-context，供切换确认框显示。只读，不进串行链。
+  async handleGetLocalKubectl(req, res) {
+    let currentContext;
+    try {
+      currentContext = await this.getKubectlCurrentContext(LOCAL_KUBECONFIG);
+    } catch (error) {
+      // 文件不存在和没设 current-context，kubectl 报的都是这一句。这是正常状态，不是故障。
+      if (!/current-context is not set|current-context is empty/.test(error.message)) {
+        console.error(`Failed to read current-context from ${LOCAL_KUBECONFIG}:`, error.message);
+        return res.status(500).json({ success: false, error: error.message });
+      }
+      currentContext = null;
+    }
+
+    // context 名是面板管理的某个集群的 ARN 时，返回它的 clusterTag，方便前端显示集群名
+    let clusterTag = null;
+    if (currentContext) {
+      for (const cluster of this.clusterManager.getAllClusters()) {
+        try {
+          if (kubectlContext.resolveClusterTarget(cluster.clusterTag).context === currentContext) {
+            clusterTag = cluster.clusterTag;
+            break;
+          }
+        } catch {
+          // metadata 里没有 ARN 的集群不可能匹配，跳过
+        }
+      }
+    }
+
+    return res.json({ success: true, currentContext, clusterTag });
+  }
+
+  /**
+   * 启动时把活跃集群写进面板 kubeconfig。
+   *
+   * 面板 kubectl 都带 --context，需要面板 kubeconfig 里有活跃集群的条目。从共用
+   * ~/.kube/config 升级上来时面板 kubeconfig 是空的；其他集群在切换、导入、装依赖时
+   * 各自写入条目。失败只打日志，不阻止面板启动。
+   */
+  async ensurePanelKubeconfig() {
+    const activeCluster = this.clusterManager.getActiveCluster();
+    if (!activeCluster) return;
+    try {
+      const target = await serializeClusterSwitch(() => this.switchKubectlConfig(activeCluster));
+      console.log(`Panel kubeconfig ${PANEL_KUBECONFIG} is ready for ${activeCluster} (${target.context})`);
+    } catch (error) {
+      console.error(
+        `Failed to write ${activeCluster} into panel kubeconfig ${PANEL_KUBECONFIG}; ` +
+        `kubectl calls for this cluster fail until the entry is written ` +
+        `(restart the panel, or switch to another cluster and back): ${error.message}`
+      );
     }
   }
 
@@ -419,8 +541,8 @@ class MultiClusterAPIs {
       const hasHyperPod = hyperPodClusters && hyperPodClusters.trim();
       await this.clusterManager.saveImportConfigBasic(eksClusterName, importConfig, accessResult, hasHyperPod);
 
-      // 6. 更新kubectl配置
-      await this.switchKubectlConfig(eksClusterName);
+      // 6. 写入 kubeconfig 条目（不改 current-context，导入不切换活跃集群）
+      const kubeconfig = await serializeClusterSwitch(() => this.addKubeconfigEntry(eksClusterName));
 
       // 7. 检测集群实际状态（传递用户指定的HyperPod集群）
       const detectedState = await this.detectClusterState(eksClusterName, awsRegion, hyperPodClusters, clusterExists.context);
@@ -450,7 +572,7 @@ class MultiClusterAPIs {
         nodeCount,
         accessInfo: accessResult,
         detectedState: detectedState,
-        warnings: endpointWarning ? [endpointWarning] : []
+        warnings: [endpointWarning, kubeconfig.warning].filter(Boolean)
       });
 
     } catch (error) {
@@ -481,7 +603,8 @@ class MultiClusterAPIs {
         });
       }
 
-      const result = await this.testConnection(eksClusterName, awsRegion);
+      // testConnection 临时改 current-context 再恢复，整段都要串行
+      const result = await serializeClusterSwitch(() => this.testConnection(eksClusterName, awsRegion));
       res.json(result);
 
     } catch (error) {
@@ -643,8 +766,8 @@ class MultiClusterAPIs {
         });
       }
 
-      // 切换到目标集群
-      await this.switchKubectlConfig(clusterTag);
+      // 写入 / 刷新目标集群的 kubeconfig 条目；不是活跃集群时 current-context 保持原样
+      const kubeconfig = await serializeClusterSwitch(() => this.addKubeconfigEntry(clusterTag));
 
       // 重新检测状态
       const detectedState = await this.detectClusterState(
@@ -658,7 +781,8 @@ class MultiClusterAPIs {
       res.json({
         success: true,
         message: `Successfully re-detected state for cluster: ${clusterTag}`,
-        detectedState: detectedState
+        detectedState: detectedState,
+        warnings: kubeconfig.warning ? [kubeconfig.warning] : []
       });
 
     } catch (error) {
@@ -813,7 +937,7 @@ class MultiClusterAPIs {
   async testConnection(eksClusterName, awsRegion) {
     return new Promise((resolve) => {
       // 1. 测试EKS集群是否存在
-      exec(`aws eks describe-cluster --region ${awsRegion} --name ${eksClusterName} --output json`, (error, stdout) => {
+      exec(`aws eks describe-cluster --region ${awsRegion} --name ${eksClusterName} --output json`, { timeout: 30000 }, (error, stdout) => {
         if (error) {
           resolve({
             success: false,
@@ -835,15 +959,16 @@ class MultiClusterAPIs {
         }
 
         // 2. 保存当前kubectl配置
-        exec('kubectl config current-context', (contextError, currentContext) => {
+        exec('kubectl config current-context', { timeout: 10000 }, (contextError, currentContext) => {
           const originalContext = currentContext ? currentContext.trim() : null;
           
           // 3. 临时更新kubectl配置进行测试
           exec(`aws eks update-kubeconfig --region ${awsRegion} --name ${eksClusterName}`, {
+            timeout: 30000,
             env: { 
               ...process.env, 
               HOME: process.env.HOME || '/home/node',
-              KUBECONFIG: process.env.KUBECONFIG || '/home/node/.kube/config'
+              KUBECONFIG: PANEL_KUBECONFIG
             }
           }, (kubectlError) => {
             if (kubectlError) {
@@ -855,16 +980,17 @@ class MultiClusterAPIs {
             }
 
             // 4. 测试连接沿用统一 kubectl 层的超时和大输出限制。
-            const finishTest = (nodeError, nodeCount) => {
-              // 5. 恢复原来的kubectl配置（如果有的话）
-              if (originalContext && originalContext !== 'error') {
-                exec(`kubectl config use-context ${originalContext}`, (restoreError) => {
-                  if (restoreError) {
-                    console.warn('Failed to restore original kubectl context:', restoreError.message);
-                  }
-                });
-              }
-
+            // 5. 先恢复原来的 kubectl context 再返回：调用方在串行链里，返回早了下一个切换会和恢复交错
+            const restoreContext = (done) => {
+              if (!originalContext || originalContext === 'error') return done();
+              exec(`kubectl config use-context ${originalContext}`, { timeout: 10000 }, (restoreError) => {
+                if (restoreError) {
+                  console.warn('Failed to restore original kubectl context:', restoreError.message);
+                }
+                done();
+              });
+            };
+            const finishTest = (nodeError, nodeCount) => restoreContext(() => {
               if (nodeError) {
                 const hint = endpointWarning ? ` (${endpointWarning})` : '';
                 resolve({
@@ -880,7 +1006,7 @@ class MultiClusterAPIs {
                   endpointWarning
                 });
               }
-            };
+            });
             this.getNodeCount(targetContext).then(
               nodeCount => finishTest(null, nodeCount),
               nodeError => finishTest(nodeError, 0)

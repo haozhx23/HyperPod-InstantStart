@@ -200,7 +200,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
           name="dockerImage"
           rules={[{ required: true, message: t('training.recipe.validation.dockerImageRequired') }]}
         >
-          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-training-op-torch210-pub:v1211" />
+          <Input placeholder="public.ecr.aws/t5u4s6i0/hypd-msswift-torch210-pub:v1214" />
         </Form.Item>
 
         {/* 资源配置 */}

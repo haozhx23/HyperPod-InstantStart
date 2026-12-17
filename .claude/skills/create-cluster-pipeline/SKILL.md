@@ -37,8 +37,8 @@ Report the detected state to the user and confirm before continuing.
 
 1. Call `cluster_switch` with the new cluster tag
 2. Call `cluster_list_all` and confirm `activeCluster` matches the new cluster tag
-3. Call `cluster_get_status` to verify node connectivity and Ready state; this endpoint does not return a cluster tag
-4. If verification fails, report error and stop
+3. Call `cluster_get_status` to verify the panel can reach the cluster API; this endpoint does not return a cluster tag. A newly created EKS cluster has no worker nodes until HyperPod is created, so an empty `nodes` list with `nodeCount: 0` is expected here and counts as success. Do not wait for nodes to appear.
+4. Stop and report the error only if a call fails (`isError: true`) or `activeCluster` does not match. When `cluster_get_status` fails, the reason is in the `stderr` field of the result.
 
 ## Step 3: Create HyperPod Cluster
 
@@ -48,7 +48,7 @@ Report the detected state to the user and confirm before continuing.
    - **AcceleratedInstanceCount**: number of instances
    - **availabilityZone**: which AZ to use
    - **Capacity type**: ask whether to use **on-demand** or **Training Plan (reserved capacity)**. If user chooses Training Plan, ask for the **AcceleratedTrainingPlanArn**.
-3. Call `hyperpod_create` with user's choices (auto-generate hyperPodTag if user doesn't specify). The call returns only after missing add-ons and the HyperPod Helm chart are installed, so the first call on a cluster can take several minutes.
+3. Call `hyperpod_create` with user's choices. `initInstanceGroupTag` is the initial instance group name prefix (the group is named `<tag>-ig`); auto-generate it from the instance type if user doesn't specify (e.g. `g5` → `g5-ig`). The call returns only after missing add-ons and the HyperPod Helm chart are installed, so the first call on a cluster can take several minutes. If it fails with a timeout, do NOT call it again; go to step 5 and poll.
 4. Inform user: estimated wait 5-15 minutes
 5. **MUST poll** `hyperpod_get_creation_status` every **60 seconds** for initial CloudFormation creation. Once `status.cfStatus` is `CREATE_COMPLETE`, or the creation record has been cleared, poll `hyperpod_get_instance_group_status` until `ready: true` or `failed: true`. The first tool reports CloudFormation creation; the second reports actual cluster and instance-group capacity. Stop and report any creation or runtime failure. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling or leave it to the user to check manually.
 

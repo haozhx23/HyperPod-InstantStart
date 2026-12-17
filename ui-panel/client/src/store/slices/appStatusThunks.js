@@ -68,7 +68,9 @@ export const fetchRayJobs = createAsyncThunk(
       const response = await fetch('/api/rayjobs');
 
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        // 服务端在集群不可达等情况下返回 { error }，这是用户需要看到的原因
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP error! status: ${response.status}`);
       }
 
       const data = await response.json();
@@ -146,7 +148,9 @@ export const fetchTrainingJobs = createAsyncThunk(
       const response = await fetch('/api/hyperpod-jobs');
 
       if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+        // 服务端在集群不可达等情况下返回 { error }，这是用户需要看到的原因
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `HTTP error! status: ${response.status}`);
       }
 
       const data = await response.json();

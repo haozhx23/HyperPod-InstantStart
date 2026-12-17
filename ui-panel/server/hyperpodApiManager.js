@@ -38,6 +38,13 @@ const {
 
 // 常量
 const MANAGED_CLUSTERS_DIR = path.join(__dirname, '../managed_clusters_info');
+// 节点 reboot / replace / delete 是一次 AWS API 调用，正常几秒返回。超时后 CLI 被杀，
+// 但请求可能已经被 SageMaker 受理，所以报错时不能说"失败"。
+const NODE_OP_TIMEOUT_MS = 60000;
+function nodeOpErrorMessage(error) {
+  if (!error.killed) return error.message;
+  return `AWS CLI did not return within ${NODE_OP_TIMEOUT_MS / 1000}s; the node operation may or may not have been accepted. Check the node status in the SageMaker HyperPod console before retrying.`;
+}
 
 // 模块级变量
 let broadcastFn = null;
@@ -1079,7 +1086,7 @@ router.post('/hyperpod/node/reboot', async (req, res) => {
     // 使用 SageMaker API 触发 reboot
     const cmd = `aws sagemaker batch-reboot-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
 
-    const result = execSync(cmd, { encoding: 'utf8' });
+    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Reboot API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1112,7 +1119,7 @@ router.post('/hyperpod/node/reboot', async (req, res) => {
     console.error('HyperPod node reboot error:', error);
     res.status(500).json({
       success: false,
-      message: error.message
+      message: nodeOpErrorMessage(error)
     });
   }
 });
@@ -1162,7 +1169,7 @@ router.post('/hyperpod/node/replace', async (req, res) => {
     // 使用 SageMaker API 触发 replace
     const cmd = `aws sagemaker batch-replace-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
 
-    const result = execSync(cmd, { encoding: 'utf8' });
+    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Replace API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1195,7 +1202,7 @@ router.post('/hyperpod/node/replace', async (req, res) => {
     console.error('HyperPod node replace error:', error);
     res.status(500).json({
       success: false,
-      message: error.message
+      message: nodeOpErrorMessage(error)
     });
   }
 });
@@ -1245,7 +1252,7 @@ router.post('/hyperpod/node/delete', async (req, res) => {
     // 使用 SageMaker API 删除节点
     const cmd = `aws sagemaker batch-delete-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
 
-    const result = execSync(cmd, { encoding: 'utf8' });
+    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Delete API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1278,7 +1285,7 @@ router.post('/hyperpod/node/delete', async (req, res) => {
     console.error('HyperPod node delete error:', error);
     res.status(500).json({
       success: false,
-      message: error.message
+      message: nodeOpErrorMessage(error)
     });
   }
 });

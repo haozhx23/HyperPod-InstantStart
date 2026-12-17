@@ -12,7 +12,7 @@ This directory keeps the launch-facing training files separate from data prep.
 
 Normal HyperPod InstantStart flow:
 
-1. Use Inference -> Model Deployment to deploy the sandbox image as `ClusterIP`.
+1. Use Self-hosted Inference -> Model Deployment to deploy the sandbox image as `ClusterIP`.
 2. Copy the service URL, for example `http://<service-name>.default.svc.cluster.local:<port>`.
 3. Put that URL into the task YAML:
    `configs/swe-k8s.yaml -> tool.sandboxApiUrl`.
@@ -57,7 +57,7 @@ kubectl apply -f /tmp/agentic-verl-gsm8k-rayjob.yaml
 ```
 
 Sandbox tasks require a ClusterIP sandbox service first. You can deploy it from
-Inference -> Model Deployment. The repository also includes a direct Kubernetes
+Self-hosted Inference -> Model Deployment. The repository also includes a direct Kubernetes
 manager manifest for testing:
 
 ```bash

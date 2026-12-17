@@ -14,15 +14,15 @@ export const fetchClusters = createAsyncThunk(
   }
 );
 
-// 异步操作：切换活跃集群
+// 异步操作：切换活跃集群。syncLocalKubectl 为 true 时同时让面板主机上的 kubectl 指向该集群
 export const switchCluster = createAsyncThunk(
   'clusters/switchCluster',
-  async (clusterTag, { rejectWithValue }) => {
+  async ({ clusterTag, syncLocalKubectl = false }, { rejectWithValue }) => {
     try {
       const response = await fetch('/api/multi-cluster/switch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clusterTag }),
+        body: JSON.stringify({ clusterTag, syncLocalKubectl }),
       });
 
       const body = await response.json().catch(() => ({}));
@@ -33,7 +33,7 @@ export const switchCluster = createAsyncThunk(
         throw error;
       }
 
-      return { clusterTag, context: body.context };
+      return { clusterTag, context: body.context, localKubectl: body.localKubectl ?? null };
     } catch (error) {
       return rejectWithValue({
         message: error.message,
@@ -87,7 +87,7 @@ const clustersSlice = createSlice({
         state.error = null;
       })
       .addCase(switchCluster.fulfilled, (state, action) => {
-        state.activeCluster = action.meta.arg;
+        state.activeCluster = action.payload.clusterTag;
         state.loading = false;
       })
       .addCase(switchCluster.rejected, (state, action) => {

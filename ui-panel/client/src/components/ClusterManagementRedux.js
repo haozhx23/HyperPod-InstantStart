@@ -31,7 +31,8 @@ import {
   CheckCircleOutlined,
   ImportOutlined,
   InfoCircleOutlined,
-  AppstoreOutlined
+  AppstoreOutlined,
+  CodeOutlined
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { localeTag } from '../i18n';
@@ -190,6 +191,14 @@ const ClusterManagementRedux = () => {
   const [activeTab, setActiveTab] = useState('manage');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
+  // 切换集群确认框：switchTarget 非空时打开。默认只切换面板，不动面板主机上的 kubectl
+  const [switchTarget, setSwitchTarget] = useState(null);
+  const [syncLocalKubectl, setSyncLocalKubectl] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  // 面板主机上 kubectl 的 current-context：{ loading, currentContext, clusterTag, error }
+  const [localKubectl, setLocalKubectl] = useState({ loading: false });
+  const [localSyncing, setLocalSyncing] = useState(false);
+
   // Advanced Features (Advanced Features) 状态
   const [addonsModalVisible, setAddonsModalVisible] = useState(false);
   const [addonsForm] = Form.useForm();
@@ -279,15 +288,50 @@ const ClusterManagementRedux = () => {
     }
   };
 
+  // 读面板主机上 kubectl 的 current-context，在切换确认框里显示
+  const fetchLocalKubectl = async () => {
+    setLocalKubectl({ loading: true });
+    try {
+      const response = await fetch('/api/multi-cluster/local-kubectl');
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.success === false) {
+        throw new Error(body.error || `HTTP ${response.status}`);
+      }
+      setLocalKubectl({ loading: false, currentContext: body.currentContext, clusterTag: body.clusterTag });
+    } catch (error) {
+      setLocalKubectl({ loading: false, error: error.message });
+    }
+  };
+
+  // 选中另一个集群时先弹确认框，由用户决定是否同时改面板主机上的 kubectl
+  const handleSwitchCluster = (clusterTag) => {
+    if (!clusterTag || clusterTag === activeCluster) return;
+    setSwitchTarget(clusterTag);
+    setSyncLocalKubectl(false);
+    fetchLocalKubectl();
+  };
+
   // 切换集群
-  const handleSwitchCluster = async (clusterTag) => {
-    if (clusterTag === activeCluster) return;
+  const confirmSwitchCluster = async () => {
+    const clusterTag = switchTarget;
+    setSwitching(true);
 
     try {
-      const result = await dispatch(switchClusterAction(clusterTag)).unwrap();
+      const result = await dispatch(switchClusterAction({ clusterTag, syncLocalKubectl })).unwrap();
 
       // 只有后端确认 active cluster 已提交才刷新。失败时不刷新、不显示成功。
       message.success(t('cluster.switchCluster.success', { name: result.clusterTag || clusterTag }));
+
+      // 面板已切换，但主机 kubectl 没改成功：等用户看到提示再刷新页面
+      if (result.localKubectl && !result.localKubectl.synced) {
+        setSwitchTarget(null);
+        Modal.warning({
+          title: t('cluster.switchCluster.localSyncFailedTitle'),
+          content: t('cluster.switchCluster.localSyncFailed', { name: clusterTag, error: result.localKubectl.error }),
+          onOk: () => window.location.reload(),
+        });
+        return;
+      }
 
       window.location.reload();
 
@@ -297,6 +341,25 @@ const ClusterManagementRedux = () => {
       const payload = error?.payload;
       const detail = payload?.details?.error || payload?.message || error?.message || error;
       message.error(t('cluster.switchCluster.failed', { error: detail }));
+      setSwitchTarget(null);
+      setSwitching(false);
+    }
+  };
+
+  // 不切换面板，只让面板主机上的 kubectl 指向当前集群（切换时没勾选、之后又需要时用）
+  const handleSyncLocalKubectl = async () => {
+    setLocalSyncing(true);
+    try {
+      const response = await fetch('/api/multi-cluster/switch-kubectl', { method: 'POST' });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.success === false) {
+        throw new Error(body.error || `HTTP ${response.status}`);
+      }
+      message.success(t('cluster.localKubectl.syncSuccess', { name: body.clusterTag || activeCluster }));
+    } catch (error) {
+      message.error(t('cluster.localKubectl.syncFailed', { error: error.message }));
+    } finally {
+      setLocalSyncing(false);
     }
   };
 
@@ -524,6 +587,17 @@ const ClusterManagementRedux = () => {
                     >
                       {t('cluster.refresh.button')}
                     </Button>
+                    <Tooltip title={t('cluster.localKubectl.syncTooltip')}>
+                      <Button
+                        size="small"
+                        icon={<CodeOutlined />}
+                        onClick={handleSyncLocalKubectl}
+                        loading={localSyncing}
+                        disabled={!activeCluster}
+                      >
+                        {t('cluster.localKubectl.syncButton')}
+                      </Button>
+                    </Tooltip>
                   </div>
 
                   <Row gutter={24} style={{ height: '100%' }}>
@@ -650,6 +724,45 @@ const ClusterManagementRedux = () => {
           ]}
         />
       </div>
+
+      {/* 切换集群确认 Modal：默认只切换面板，勾选后才改面板主机上的 kubectl */}
+      <Modal
+        title={t('cluster.switchCluster.confirmTitle', { name: switchTarget })}
+        open={!!switchTarget}
+        onOk={confirmSwitchCluster}
+        onCancel={() => setSwitchTarget(null)}
+        okText={t('cluster.switchCluster.confirmOk')}
+        confirmLoading={switching}
+        cancelButtonProps={{ disabled: switching }}
+        closable={!switching}
+        maskClosable={!switching}
+      >
+        {localKubectl.loading ? (
+          <Spin size="small" />
+        ) : localKubectl.clusterTag === switchTarget ? (
+          <Text type="secondary">{t('cluster.switchCluster.localAlready')}</Text>
+        ) : (
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <Text type="secondary">
+              {localKubectl.error
+                ? t('cluster.switchCluster.localReadFailed', { error: localKubectl.error })
+                : localKubectl.currentContext
+                  ? t('cluster.switchCluster.localCurrent', { target: localKubectl.clusterTag || localKubectl.currentContext })
+                  : t('cluster.switchCluster.localNotSet')}
+            </Text>
+            <Checkbox
+              checked={syncLocalKubectl}
+              onChange={e => setSyncLocalKubectl(e.target.checked)}
+              disabled={switching}
+            >
+              {t('cluster.switchCluster.syncLocal', { name: switchTarget })}
+            </Checkbox>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {t('cluster.switchCluster.syncLocalHelp')}
+            </Text>
+          </Space>
+        )}
+      </Modal>
 
       {/* 导入现有集群 Modal */}
       <Modal
