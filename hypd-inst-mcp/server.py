@@ -189,7 +189,8 @@ async def cluster_create_eks(clusterTag: str | None = None, region: str | None =
     """创建新的 EKS 集群（需要 8-12 分钟）
     
     Args:
-        clusterTag: 集群标签（可选，默认自动生成如 hypd-0303）
+        clusterTag: 集群标签（可选，默认自动生成如 hypd-0303）。已登记或正在创建的标签会被拒绝，
+            同一天创建第二个集群时必须指定
         region: AWS 区域（可选，默认是面板主机所在的区域；可以指定其他区域）
         vpcCidr: VPC CIDR 块（可选，默认自动生成）
     """

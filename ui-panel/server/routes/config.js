@@ -21,6 +21,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
+const { collectInvalid, rejectInvalid } = require('../utils/validateInput');
 
 // 获取实例类型配置选项（从 config/instance-type-options.json 读取）
 router.get('/instance-type-options', (req, res) => {
@@ -52,6 +53,8 @@ router.get('/instance-info', async (req, res) => {
   if (!instanceType) {
     return res.json({ success: false, error: 'instanceType query param required' });
   }
+  const problems = collectInvalid([['instanceType', instanceType, 'token', { maxLength: 64 }]]);
+  if (problems.length > 0) return rejectInvalid(res, problems, 'GET /instance-info');
   try {
     const { getInstanceTypeInfo } = require('../utils/awsHelpers');
     const info = await getInstanceTypeInfo(instanceType);
@@ -66,6 +69,8 @@ router.get('/instance-efa', async (req, res) => {
   if (!instanceType) {
     return res.json({ success: false, error: 'instanceType query param required' });
   }
+  const problems = collectInvalid([['instanceType', instanceType, 'token', { maxLength: 64 }]]);
+  if (problems.length > 0) return rejectInvalid(res, problems, 'GET /instance-efa');
   try {
     const { getInstanceEfaCount } = require('../utils/awsHelpers');
     const count = await getInstanceEfaCount(instanceType);

@@ -1,5 +1,6 @@
 const fs = require('fs');
 const { execSync, execAsync: exec } = require('./exec');
+const { runAws } = require('./awsCli');
 const { isAwsRegion, isSafeBucketName } = require('./validateInput');
 
 // 工作机的默认 S3 bucket 信息。cli-min/pre-requisites/eks-hypd-workspace.yaml 在开发机上把
@@ -230,9 +231,13 @@ async function getInstanceTypeInfo(instanceType, region) {
     // 惰性 require 防止与 regionResolver 的加载顺序问题(后者只在函数内部 require 本模块)
     const { getEffectiveRegion } = require('./regionResolver');
     const r = region || getEffectiveRegion();
-    const { stdout } = await exec(
-      `aws ec2 describe-instance-types --instance-types ${ec2Type} --query 'InstanceTypes[0].{vCPUs: VCpuInfo.DefaultVCpus, MemoryMiB: MemoryInfo.SizeInMiB, GPUs: GpuInfo.Gpus[0].Count, GPUMemMiB: GpuInfo.TotalGpuMemoryInMiB, EfaSupported: NetworkInfo.EfaSupported, EfaInterfaces: NetworkInfo.EfaInfo.MaximumEfaInterfaces}' --output json --region ${r}`
-    );
+    const stdout = await runAws([
+      'ec2', 'describe-instance-types',
+      '--instance-types', ec2Type,
+      '--query', 'InstanceTypes[0].{vCPUs: VCpuInfo.DefaultVCpus, MemoryMiB: MemoryInfo.SizeInMiB, GPUs: GpuInfo.Gpus[0].Count, GPUMemMiB: GpuInfo.TotalGpuMemoryInMiB, EfaSupported: NetworkInfo.EfaSupported, EfaInterfaces: NetworkInfo.EfaInfo.MaximumEfaInterfaces}',
+      '--output', 'json',
+      '--region', r,
+    ]);
     const raw = JSON.parse(stdout.trim());
     const info = {
       vCPUs: raw.vCPUs || 0,

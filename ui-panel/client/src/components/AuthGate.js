@@ -30,8 +30,8 @@ export default function AuthGate({ children }) {
         if (!data.authDisabled) localStorage.setItem(AUTH_TOKEN_KEY, accessKey);
         setAuthed(true);
       }
-      return data.valid;
-    } catch { return false; }
+      return data;
+    } catch { return { valid: false }; }
   };
 
   useEffect(() => {
@@ -43,9 +43,9 @@ export default function AuthGate({ children }) {
   const handleSubmit = async () => {
     if (!token.trim() || submitting) return;
     setSubmitting(true);
-    const ok = await verify(token.trim());
+    const { valid, misconfigured } = await verify(token.trim());
     setSubmitting(false);
-    if (!ok) message.error(t('shell.auth.invalid'));
+    if (!valid) message.error(t(misconfigured ? 'shell.auth.misconfigured' : 'shell.auth.invalid'));
   };
 
   if (loading) return null;

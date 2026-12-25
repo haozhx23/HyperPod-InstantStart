@@ -261,7 +261,8 @@ const nodeGroupsSlice = createSlice({
         };
       })
       .addCase(createHyperPod.rejected, (state, action) => {
-        state.hyperPodCreationStatus = 'error';
+        // 不留 'error'：任何非空值都会被当成“正在创建”。失败记录由 checkHyperPodCreationStatus 取回
+        state.hyperPodCreationStatus = null;
         state.error = action.payload;
       })
 

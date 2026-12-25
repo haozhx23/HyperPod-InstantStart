@@ -2,6 +2,8 @@ const fs = require('fs-extra');
 const path = require('path');
 const yaml = require('yaml');
 const { exec, execAsync } = require('./utils/exec');
+const { runAws } = require('./utils/awsCli');
+const { listPvcsByCsiDriver } = require('./utils/csiVolumes');
 const { assertSafeToken } = require('./utils/validateInput');
 const { getEffectiveRegion } = require('./utils/regionResolver');
 const { getWorkspaceBucketInfo, getCurrentRegion } = require('./utils/awsHelpers');
@@ -117,15 +119,11 @@ class S3StorageManager {
    * @private
    */
   async _listS3Contents(bucketName, region) {
-    const awsCommand = `aws s3 ls s3://${bucketName}/ --region ${region}`;
-    console.log(`🔍 Executing: ${awsCommand}`);
+    console.log(`🔍 Listing s3://${bucketName}/ in ${region}`);
 
     try {
-      const { stdout, stderr } = await execAsync(awsCommand);
-
-      if (stderr) {
-        console.warn('AWS CLI stderr:', stderr);
-      }
+      // bucketName 和 region 可能来自 PV，内容不受面板控制
+      const stdout = await runAws(['s3', 'ls', `s3://${bucketName}/`, '--region', region]);
 
       const s3Data = [];
 
@@ -259,75 +257,22 @@ class S3StorageManager {
 
   // 检测现有的S3存储
   async detectExistingS3Storages() {
-    return new Promise((resolve) => {
-      exec('kubectl get pvc -o json', (error, stdout) => {
-        if (error) {
-          console.log('kubectl connection failed, returning empty storage list:', error.message);
-          resolve([]);
-          return;
-        }
-        
-        try {
-          const pvcList = JSON.parse(stdout);
-          const s3Storages = [];
-          
-          if (!pvcList.items || pvcList.items.length === 0) {
-            console.log('No PVCs found in cluster, returning empty storage list');
-            resolve([]);
-            return;
-          }
-          
-          let pendingChecks = pvcList.items.length;
-          let completedChecks = 0;
-          
-          if (pendingChecks === 0) {
-            resolve([]);
-            return;
-          }
-          
-          for (let pvc of pvcList.items) {
-            // 检查是否是S3存储（通过volumeName查找对应的PV）
-            if (pvc.spec.volumeName) {
-              exec(`kubectl get pv ${pvc.spec.volumeName} -o json`, (pvError, pvStdout) => {
-                completedChecks++;
-                if (!pvError) {
-                  try {
-                    const pv = JSON.parse(pvStdout);
-                    if (pv.spec.csi && pv.spec.csi.driver === 's3.csi.aws.com') {
-                      s3Storages.push({
-                        name: pvc.metadata.name,
-                        bucketName: pv.spec.csi.volumeAttributes?.bucketName || 'Unknown',
-                        region: this.extractRegionFromPV(pv),
-                        pvcName: pvc.metadata.name,
-                        pvName: pv.metadata.name,
-                        createdAt: pvc.metadata.creationTimestamp,
-                        source: 'detected'
-                      });
-                    }
-                  } catch (e) {
-                    console.warn('Error parsing PV JSON:', e);
-                  }
-                }
-                
-                // 所有检查完成后返回结果
-                if (completedChecks === pendingChecks) {
-                  console.log(`Detected ${s3Storages.length} S3 storages from ${pendingChecks} PVCs`);
-                  resolve(s3Storages);
-                }
-              });
-            } else {
-              completedChecks++;
-              if (completedChecks === pendingChecks) {
-                resolve(s3Storages);
-              }
-            }
-          }
-        } catch (e) {
-          console.error('Error parsing PVC list:', e);
-          resolve([]);
-        }
-      });
-    });
+    try {
+      const volumes = await listPvcsByCsiDriver('s3.csi.aws.com');
+      console.log(`Detected ${volumes.length} S3 storages`);
+      return volumes.map(({ pvc, pv }) => ({
+        name: pvc.metadata.name,
+        bucketName: pv.spec.csi.volumeAttributes?.bucketName || 'Unknown',
+        region: this.extractRegionFromPV(pv),
+        pvcName: pvc.metadata.name,
+        pvName: pv.metadata.name,
+        createdAt: pvc.metadata.creationTimestamp,
+        source: 'detected'
+      }));
+    } catch (error) {
+      console.log('kubectl connection failed, returning empty storage list:', error.message);
+      return [];
+    }
   }
 
   // 从PV中提取region信息

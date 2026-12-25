@@ -49,6 +49,16 @@ install_cli_tools() {
   fi
 }
 
+# 容器固定以 uid 1000 运行，读不了 auth.json 时后端会拒绝所有请求。文件属主不是 1000 时
+# （宿主用户的 uid 不是 1000，或者用 sudo 运行本脚本）改成 1000，并给当前用户的组保留读
+# 权限，否则下次启动读不到现有密钥，会重新生成一个。
+ensure_auth_file_readable() {
+  if [ "$(stat -c '%u' "$1")" != "1000" ]; then
+    sudo chown "1000:$(id -g)" "$1"
+    sudo chmod 640 "$1"
+  fi
+}
+
 generate_auth_hash() {
   local AUTH_FILE="$SCRIPT_DIR/config/auth.json"
   mkdir -p "$SCRIPT_DIR/config"
@@ -76,6 +86,7 @@ generate_auth_hash() {
 
   # Regeneration is controlled solely by the hash field; `enabled` is preserved.
   if [ -n "$EXISTING_HASH" ]; then
+    ensure_auth_file_readable "$AUTH_FILE"
     echo "🔑 Auth hash already exists, skipping generation."
     if [ "$EXISTING_ENABLED" = "false" ]; then
       echo "🔓 Auth disabled (enabled=false) — UI is open, no access key required."
@@ -92,18 +103,25 @@ generate_auth_hash() {
     || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 
   if [ "${#AUTH_HASH}" -ne 64 ]; then
-    # 不能静默跳过：缺少 hash 时后端 authMiddleware 会 fail-open，面板变成完全开放。
+    # 不能静默跳过：缺少 hash 时后端 authMiddleware 会拒绝所有请求。
     if [ "$EXISTING_ENABLED" = "false" ]; then
       echo "⚠️  无法生成访问密钥（openssl 与 /dev/urandom 都不可用），但 enabled=false，继续以开放模式启动。"
       return
     fi
     echo "❌ 无法生成访问密钥：openssl 与 /dev/urandom 都不可用。"
-    echo "   继续启动会让面板处于无鉴权状态，已中止。"
+    echo "   没有访问密钥时面板会拒绝所有请求，已中止。"
     exit 1
   fi
 
-  echo "{\"enabled\":$EXISTING_ENABLED,\"hash\":\"$AUTH_HASH\"}" > "$AUTH_FILE"
-  chmod 600 "$AUTH_FILE"
+  # 先写临时文件再改名：旧容器还在运行，每个请求都会读 auth.json，不能让它读到空文件。
+  # 临时文件放在 tmp/（mktemp 建的文件权限是 600），不放 config/：发布脚本只排除
+  # config/auth.json，中断后残留在 config/ 里的副本会被发布出去。
+  local TMP_FILE
+  mkdir -p "$SCRIPT_DIR/tmp"
+  TMP_FILE=$(mktemp "$SCRIPT_DIR/tmp/auth.XXXXXX")
+  echo "{\"enabled\":$EXISTING_ENABLED,\"hash\":\"$AUTH_HASH\"}" > "$TMP_FILE"
+  ensure_auth_file_readable "$TMP_FILE"
+  mv -f "$TMP_FILE" "$AUTH_FILE"
   echo "🔑 Auth hash generated (32 random bytes)."
   if [ "$EXISTING_ENABLED" = "false" ]; then
     echo "🔓 Auth disabled (enabled=false) — UI is open. Hash stored for future use: $AUTH_HASH"

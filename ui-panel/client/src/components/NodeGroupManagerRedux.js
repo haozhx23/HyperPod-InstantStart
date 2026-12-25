@@ -51,6 +51,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   // const error = useSelector(selectNodeGroupsError); // Unused
   const hyperPodCreationStatus = useSelector(selectHyperPodCreationStatus);
   const hyperPodDeletionStatus = useSelector(selectHyperPodDeletionStatus);
+  // 失败记录带着原因留在后端，直到重试或关闭提示；它不算“正在创建”
+  const hyperPodCreationFailed = hyperPodCreationStatus?.status === 'FAILED';
+  const hyperPodCreating = !!hyperPodCreationStatus && !hyperPodCreationFailed;
   const clusterConfig = useSelector(selectClusterConfig);
 
   // Local state for UI
@@ -346,7 +349,14 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       message.info(t('nodeGroups.instanceGroups.createStarted'));
     } catch (error) {
       message.error(t('nodeGroups.instanceGroups.createFailed', { error: String(error) }));
+      // 失败原因、或者另一个请求正在创建的状态，都以后端记录为准
+      dispatch(checkHyperPodCreationStatus());
     }
+  };
+
+  const handleDismissCreationFailure = async () => {
+    await fetch(`/api/cluster/creating-hyperpod-clusters/${activeCluster}`, { method: 'DELETE' });
+    dispatch(checkHyperPodCreationStatus());
   };
 
   const handleScale = (record, type) => {
@@ -645,8 +655,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
 
   // 渲染HyperPod集群级操作按钮
   const renderHyperPodClusterActions = () => {
-    // 只有当HyperPod存在且没有创建状态时才显示集群级操作
-    if (hyperPodGroups.length === 0 || hyperPodCreationStatus) return null;
+    // 只有当HyperPod存在且不在创建中时才显示集群级操作
+    if (hyperPodGroups.length === 0 || hyperPodCreating) return null;
 
     // 获取第一个Instance Group的集群信息（所有Instance Group属于同一个集群）
     const clusterInfo = hyperPodGroups[0];
@@ -710,7 +720,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 fetchClusterInfo(); // 确保获取最新信息
               }}
               disabled={
-                !!hyperPodCreationStatus ||  // 创建中时禁用
+                hyperPodCreating ||  // 创建中时禁用
                 !!hyperPodDeletionStatus ||  // 删除中时禁用
                 hyperPodGroups.length === 0 ||   // 没有HyperPod时禁用
                 clusterInfo.isTerraform ||   // Terraform 管理时禁用
@@ -720,7 +730,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               title={
                 clusterInfo.isTerraform
                   ? t('nodeGroups.instanceGroups.managedByTerraform')
-                  : hyperPodCreationStatus
+                  : hyperPodCreating
                   ? t('nodeGroups.instanceGroups.creationInProgress')
                   : hyperPodDeletionStatus
                     ? t('nodeGroups.instanceGroups.deletionInProgress')
@@ -742,13 +752,13 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 fetchClusterInfo(); // 确保获取最新信息
               }}
               disabled={
-                !!hyperPodCreationStatus ||  // 创建中时禁用
+                hyperPodCreating ||  // 创建中时禁用
                 !!hyperPodDeletionStatus ||  // 删除中时禁用
                 hyperPodGroups.length > 0    // 已存在HyperPod时禁用
               }
               loading={hyperPodCreationStatus === 'creating'}
               title={
-                hyperPodCreationStatus
+                hyperPodCreating
                   ? t('nodeGroups.instanceGroups.creationInProgress')
                   : hyperPodDeletionStatus
                     ? t('nodeGroups.instanceGroups.deletionInProgress')
@@ -787,7 +797,23 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           </Space>
         }
       >
-        {hyperPodCreationStatus && typeof hyperPodCreationStatus === 'object' && hyperPodCreationStatus.stackName && (
+        {hyperPodCreationFailed && (
+          <Alert
+            type="error"
+            showIcon
+            closable
+            onClose={handleDismissCreationFailure}
+            style={{ marginBottom: '16px' }}
+            message={t('nodeGroups.instanceGroups.creationFailedTitle')}
+            description={
+              <>
+                <div style={{ overflowWrap: 'anywhere' }}>{hyperPodCreationStatus.error}</div>
+                <div>{t('nodeGroups.instanceGroups.creationFailedHint')}</div>
+              </>
+            }
+          />
+        )}
+        {hyperPodCreating && typeof hyperPodCreationStatus === 'object' && hyperPodCreationStatus.stackName && (
           <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-success-bg)', border: '1px solid var(--theme-success-border)', borderRadius: '6px' }}>
             <Space>
               <Tag color="processing">{t('nodeGroups.instanceGroups.creating')}</Tag>

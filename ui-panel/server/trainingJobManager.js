@@ -1871,7 +1871,7 @@ router.get('/rayjobs/:jobName/pods', async (req, res) => {
 
     // 获取属于该RayCluster的所有pods（如果RayCluster存在）
     if (rayClusterName) {
-      const rayClusterPodsOutput = await executeKubectl(`get pods -l ray.io/cluster=${rayClusterName} -o json`);
+      const rayClusterPodsOutput = await executeKubectl(['get', 'pods', '-l', `ray.io/cluster=${rayClusterName}`, '-o', 'json']);
       const rayClusterResult = JSON.parse(rayClusterPodsOutput);
 
       const rayClusterPods = rayClusterResult.items.map(pod => ({

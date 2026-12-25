@@ -4,6 +4,7 @@
  */
 
 const { execSync } = require('./exec');
+const { runAws } = require('./awsCli');
 const fs = require('fs-extra');
 const path = require('path');
 const YAML = require('yaml');
@@ -59,14 +60,12 @@ class CloudFormationManager {
         throw new Error(`CloudFormation template not found: ${templatePath}`);
       }
       
-      // 构建AWS CLI命令
-      const command = this.buildCreateStackCommand(finalStackName, templatePath, awsRegion, parameters);
+      const args = this.buildCreateStackArgs(finalStackName, templatePath, awsRegion, parameters);
       
       console.log(`Creating CloudFormation stack: ${finalStackName}`);
-      console.log(`Command: ${command}`);
+      console.log(`Command: aws ${args.join(' ')}`);
       
-      // 执行创建命令
-      const result = execSync(command, { encoding: 'utf8' });
+      const result = await runAws(args);
       
       return {
         success: true,
@@ -91,8 +90,10 @@ class CloudFormationManager {
    */
   static async getStackStatus(stackName, region) {
     try {
-      const command = `aws cloudformation describe-stacks --stack-name ${stackName} --region ${region}`;
-      const result = execSync(command, { encoding: 'utf8' });
+      const result = await runAws(
+        ['cloudformation', 'describe-stacks', '--stack-name', stackName, '--region', region],
+        { timeout: 30000 }
+      );
       const stacks = JSON.parse(result).Stacks;
       
       if (stacks.length === 0) {
@@ -203,22 +204,22 @@ class CloudFormationManager {
   }
 
   /**
-   * 构建创建Stack的AWS CLI命令
+   * 创建Stack的 aws CLI 参数。用数组而不是命令字符串：参数值来自请求体。
    * @param {string} stackName - Stack名称
    * @param {string} templatePath - 模板文件路径
    * @param {string} region - AWS区域
-   * @param {Array} parameters - 参数数组
-   * @returns {string} AWS CLI命令
+   * @param {Array} parameters - `ParameterKey=…,ParameterValue=…` 数组
+   * @returns {string[]}
    */
-  static buildCreateStackCommand(stackName, templatePath, region, parameters) {
-    const parameterString = parameters.join(' ');
-    
-    return `aws cloudformation create-stack \\
-      --stack-name ${stackName} \\
-      --template-body file://${templatePath} \\
-      --region ${region} \\
-      --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \\
-      --parameters ${parameterString}`;
+  static buildCreateStackArgs(stackName, templatePath, region, parameters) {
+    return [
+      'cloudformation', 'create-stack',
+      '--stack-name', stackName,
+      '--template-body', `file://${templatePath}`,
+      '--region', region,
+      '--capabilities', 'CAPABILITY_IAM', 'CAPABILITY_NAMED_IAM',
+      '--parameters', ...parameters,
+    ];
   }
 
   /**
@@ -702,17 +703,8 @@ class CloudFormationManager {
         )
       ];
       
-      const parameterString = parameters.join(' ');
-      
-      const command = `aws cloudformation create-stack \\
-        --stack-name ${stackName} \\
-        --template-body file://${templatePath} \\
-        --region ${region} \\
-        --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM \\
-        --parameters ${parameterString}`;
-      
       console.log(`Creating HyperPod stack: ${stackName}`);
-      const result = execSync(command, { encoding: 'utf8' });
+      const result = await runAws(this.buildCreateStackArgs(stackName, templatePath, region, parameters));
       
       return {
         success: true,

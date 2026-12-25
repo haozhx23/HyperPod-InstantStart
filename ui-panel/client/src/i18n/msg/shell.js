@@ -44,6 +44,7 @@ export default bilingual({
     placeholder: 'Access key',
     submit: 'Sign In',
     invalid: 'Invalid access key',
+    misconfigured: 'The server cannot read its access key configuration. Check the server log.',
   },
   refresh: {
     button: 'Refresh all',
@@ -110,6 +111,7 @@ export default bilingual({
     placeholder: '访问密钥',
     submit: '登录',
     invalid: '访问密钥无效',
+    misconfigured: '服务器无法读取访问密钥配置，请查看服务端日志',
   },
   refresh: {
     button: '刷新全部',

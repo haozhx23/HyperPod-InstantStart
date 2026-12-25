@@ -33,6 +33,11 @@ function initialize(deps) {
   NetworkManager = deps.NetworkManager;
 }
 
+// 用户自带 CIDR 配置时必须给全的网段，每个都会成为 CloudFormation 参数
+const CIDR_FIELDS = [
+  'vpcCidr', 'publicSubnet1Cidr', 'publicSubnet2Cidr', 'eksPrivateSubnet1Cidr', 'eksPrivateSubnet2Cidr',
+];
+
 // ==================== 辅助函数 ====================
 
 /**
@@ -255,8 +260,11 @@ async function configureNewClusterDependencies(clusterTag) {
 
 /**
  * 清理创建中的 metadata
+ * @param {string} clusterTag
+ * @param {object} [options]
+ * @param {boolean} [options.removeDir=true] 目录在这次创建之前就存在时传 false，只删跟踪记录
  */
-function cleanupCreatingMetadata(clusterTag) {
+function cleanupCreatingMetadata(clusterTag, { removeDir = true } = {}) {
   try {
     console.log(`Cleaning up creating metadata for: ${clusterTag}`);
 
@@ -268,8 +276,8 @@ function cleanupCreatingMetadata(clusterTag) {
     });
 
     // 删除集群目录（恢复到空白状态）
-    const clusterDir = path.join(__dirname, '../managed_clusters_info', clusterTag);
-    if (fs.existsSync(clusterDir)) {
+    const clusterDir = clusterManager.getClusterDir(clusterTag);
+    if (removeDir && fs.existsSync(clusterDir)) {
       fs.rmSync(clusterDir, { recursive: true, force: true });
       console.log(`Removed cluster directory: ${clusterDir}`);
     }
@@ -300,6 +308,9 @@ router.post('/create-eks', async (req, res) => {
     ]);
     if (customVpcCidr !== undefined && customVpcCidr !== null && customVpcCidr !== '') {
       problems.push(...collectInvalid([['customVpcCidr', customVpcCidr, 'cidr']]));
+    }
+    if (userCidrConfig?.vpcCidr) {
+      problems.push(...collectInvalid(CIDR_FIELDS.map(field => [`cidrConfig.${field}`, userCidrConfig[field], 'cidr'])));
     }
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /create-eks');
 
@@ -332,6 +343,19 @@ router.post('/create-eks', async (req, res) => {
       awsRegion,
       customVpcCidr: customVpcCidr || 'auto-generated'
     };
+
+    // tag 是集群目录名和 stack 名。已登记或正在创建的 tag 不能再用：继续下去 create-stack 会报
+    // AlreadyExists，随后的失败清理会把那个集群的目录整个删掉。从这里到写入跟踪记录之间没有
+    // await，两个并发请求不会都通过检查。
+    const clusterDir = clusterManager.getClusterDir(clusterTag);
+    if (getCreatingEksClusters()[clusterTag] ||
+        fs.existsSync(path.join(clusterManager.getClusterMetadataDir(clusterTag), 'cluster_info.json'))) {
+      return res.status(409).json({
+        success: false,
+        error: `Cluster tag "${clusterTag}" is already in use. Choose a different tag.`
+      });
+    }
+    const dirExisted = fs.existsSync(clusterDir);
 
     // 创建集群目录结构
     clusterManager.createClusterDirs(clusterTag);
@@ -392,7 +416,7 @@ router.post('/create-eks', async (req, res) => {
     } catch (stackError) {
       // CloudFormation 创建失败，清理 metadata
       console.error(`CloudFormation stack creation failed for ${clusterTag}:`, stackError);
-      cleanupCreatingMetadata(clusterTag);
+      cleanupCreatingMetadata(clusterTag, { removeDir: !dirExisted });
       throw stackError; // 重新抛出异常到外层 catch
     }
 

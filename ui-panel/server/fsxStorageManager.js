@@ -3,6 +3,7 @@ const path = require('path');
 const yaml = require('yaml');
 const AWSHelpers = require('./utils/awsHelpers');
 const { execAsync } = require('./utils/exec');
+const { listPvcsByCsiDriver } = require('./utils/csiVolumes');
 const { assertSafeToken } = require('./utils/validateInput');
 
 class FSxStorageManager {
@@ -66,44 +67,22 @@ class FSxStorageManager {
    */
   async detectExistingFSxStorages() {
     try {
-      const { stdout } = await execAsync('kubectl get pvc -o json');
-      const pvcList = JSON.parse(stdout);
-
-      if (!pvcList.items || pvcList.items.length === 0) {
-        return [];
-      }
-
-      const fsxStorages = [];
-
-      for (let pvc of pvcList.items) {
-        if (pvc.spec.volumeName) {
-          try {
-            const { stdout: pvStdout } = await execAsync(`kubectl get pv ${pvc.spec.volumeName} -o json`);
-            const pv = JSON.parse(pvStdout);
-
-            if (pv.spec.csi && pv.spec.csi.driver === 'fsx.csi.aws.com') {
-              const volumeAttributes = pv.spec.csi.volumeAttributes || {};
-
-              fsxStorages.push({
-                type: 'fsx-lustre',
-                name: pvc.metadata.name,
-                fileSystemId: pv.spec.csi.volumeHandle || 'Unknown',
-                dnsName: volumeAttributes.dnsname || 'Unknown',
-                mountName: volumeAttributes.mountname || 'fsx',
-                pvcName: pvc.metadata.name,
-                pvName: pv.metadata.name,
-                createdAt: pvc.metadata.creationTimestamp,
-                source: 'detected'
-              });
-            }
-          } catch (error) {
-            // PV 不存在或无法访问，跳过
-          }
-        }
-      }
-
-      console.log(`Detected ${fsxStorages.length} FSx storages`);
-      return fsxStorages;
+      const volumes = await listPvcsByCsiDriver('fsx.csi.aws.com');
+      console.log(`Detected ${volumes.length} FSx storages`);
+      return volumes.map(({ pvc, pv }) => {
+        const volumeAttributes = pv.spec.csi.volumeAttributes || {};
+        return {
+          type: 'fsx-lustre',
+          name: pvc.metadata.name,
+          fileSystemId: pv.spec.csi.volumeHandle || 'Unknown',
+          dnsName: volumeAttributes.dnsname || 'Unknown',
+          mountName: volumeAttributes.mountname || 'fsx',
+          pvcName: pvc.metadata.name,
+          pvName: pv.metadata.name,
+          createdAt: pvc.metadata.creationTimestamp,
+          source: 'detected'
+        };
+      });
     } catch (error) {
       console.error('Error detecting FSx storages:', error);
       return [];

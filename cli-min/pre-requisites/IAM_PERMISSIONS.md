@@ -47,6 +47,20 @@ Use the existing workspace deployment procedure and `CAPABILITY_NAMED_IAM`. No a
 
 An existing workspace receives the new permissions only when its CloudFormation stack is updated with this template. Keep its existing parameter values when updating. Editing or pulling repository files does not change a deployed IAM role.
 
+### Check for instance replacement before you update
+
+**Updating the stack can delete the workspace instance and everything on it.** `LatestUbuntu2204AMI` is an SSM parameter, and CloudFormation [uses its latest value on every stack update](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-supplied-parameter-types.html), even if you keep the existing parameter value. If a newer Ubuntu AMI has been published, the update replaces the EC2 instance. The root volume is deleted with it, including the cluster metadata in `managed_clusters_info`, the panel access key, the kubeconfig and any local code.
+
+1. Create a change set. Do not update the stack directly.
+2. Find `EC2Instance` in the change set. If its **Replacement** value is `True` or `Conditional`, do not execute the change set.
+3. To get the new permissions and keep the instance, save the AMI ID that the instance uses now in your own SSM parameter:
+
+   ```bash
+   aws ssm put-parameter --name /instantstart/workspace-ami --type String --data-type aws:ec2:image --value <current AMI ID>
+   ```
+
+4. Create a new change set with `LatestUbuntu2204AMI` set to `/instantstart/workspace-ami`, and check `EC2Instance` again before you execute it.
+
 The preserved role and profile names allow the permissions to be updated without intentionally replacing those resources. Any customer-added policies remain outside this template's control and should be considered when checking the deployed role's effective permissions.
 
 ## Permission troubleshooting

@@ -1,4 +1,5 @@
 const { execAsync } = require('./exec');
+const { runAws } = require('./awsCli');
 const fs = require('fs');
 const path = require('path');
 const InferenceOperatorManager = require('./inferenceOperatorManager');
@@ -388,10 +389,8 @@ class ManagedFeaturesManager {
 
       // Verify the IAM role exists
       const roleName = roleArn.split('/').pop();
-      const { stdout: roleStatus } = await execAsync(
-        `aws iam get-role --role-name ${roleName} --query "Role.RoleName" --output text 2>/dev/null || echo "NOT_FOUND"`
-      );
-      const installed = roleStatus.trim() !== 'NOT_FOUND';
+      // roleName 来自 ServiceAccount 注解，内容不受 Kubernetes 校验
+      const installed = await runAws(['iam', 'get-role', '--role-name', roleName]).then(() => true, () => false);
       return { installed, status: installed ? 'ACTIVE' : 'NOT_FOUND', saName, roleArn: installed ? roleArn : null, roleName: installed ? roleName : null };
     } catch {
       return { installed: false, status: 'NOT_FOUND', saName };

@@ -1,4 +1,5 @@
 const { execSync } = require('./exec');
+const { runKubectl } = require('./kubectl');
 const fs = require('fs');
 const path = require('path');
 const EKSServiceHelper = require('./eksServiceHelper');
@@ -757,9 +758,9 @@ ${portsSection}`;
                 console.log(`Found router selector: ${modelSelector} for ${deploymentName}`);
 
                 // 根据selector查找对应的模型deployment
-                const modelCmd = `kubectl get deployments -l "${modelSelector}" -o json`;
-                const modelResult = execSync(modelCmd, { encoding: 'utf8' });
-                const modelDeployments = JSON.parse(modelResult);
+                const modelDeployments = JSON.parse(
+                  await runKubectl(['get', 'deployments', '-l', modelSelector, '-o', 'json'])
+                );
 
                 if (modelDeployments.items && modelDeployments.items.length > 0) {
                   modelDeploymentName = modelDeployments.items[0].metadata.name;

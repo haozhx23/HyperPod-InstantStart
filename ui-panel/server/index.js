@@ -5,8 +5,8 @@ process.env.KUBECONFIG = require('./utils/kubeconfigPaths').PANEL_KUBECONFIG;
 const express = require('express');
 const cors = require('cors');
 const WebSocket = require('ws');
-// exec 不再直接用：kubectl 一律走 runKubectl，execSync 仍用于两处 aws CLI 同步查询
-const { spawn, execSync } = require('./utils/exec');
+// exec 不再直接用：kubectl 一律走 runKubectl
+const { spawn } = require('./utils/exec');
 // 唯一的 kubectl 执行层：统一 maxBuffer/超时/在飞去重/错误规整，并注入 --context
 const { runKubectl } = require('./utils/kubectl');
 // 路由错误的唯一兜底响应点（E8）；挂载在文件末尾、所有路由之后
@@ -58,6 +58,7 @@ const ssrfGuard = require('./utils/ssrfGuard');
 
 // 引入 HyperPod API 管理模块
 const hyperpodApiManager = require('./hyperpodApiManager');
+const { checkCreatingHyperPodClusters } = require('./utils/hyperPodCreationMonitor');
 
 // 引入 NodeGroup API 管理模块
 const nodeGroupApiManager = require('./nodeGroupApiManager');
@@ -79,7 +80,7 @@ const trainingJobManager = require('./trainingJobManager');
 const deploymentManager = require('./deploymentManager');
 
 const http = require('http');
-const { authMiddleware, verifyHandler, isAuthActive, getAuthConfig, safeCompare } = require('./utils/authMiddleware');
+const { authMiddleware, verifyHandler, verifyWebSocketClient } = require('./utils/authMiddleware');
 const app = express();
 // Unified single-port design: HTTP (static + /api) and WebSocket (/ws) share one TCP port.
 // Production (client/build exists) listens on PORT (default 3099, which start-prod.sh, the
@@ -110,7 +111,7 @@ if (IS_PRODUCTION) {
 
 // Unified HTTP server; WebSocket attaches to it at path /ws (same origin, same port).
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: '/ws' });
+const wss = new WebSocket.Server({ server, path: '/ws', verifyClient: verifyWebSocketClient });
 
 // 日志路径统一由 logStreamManager 负责：它做名称白名单 + 目录包含性校验。
 // 这里曾经有一份重复的 LOGS_BASE_DIR / ensureLogDirectory，且没有任何校验，
@@ -610,16 +611,7 @@ app.post('/api/proxy-request-portforward', async (req, res) => {
 // /api/test-model 已迁移至 deploymentManager.js
 
 // WebSocket连接处理 - 优化版本，减少日志污染
-wss.on('connection', (ws, req) => {
-  if (isAuthActive()) {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const token = url.searchParams.get('token');
-    const { hash } = getAuthConfig();
-    if (!safeCompare(token, hash)) {
-      ws.close(4401, 'Unauthorized');
-      return;
-    }
-  }
+wss.on('connection', (ws) => {
   console.log('WebSocket client connected');
   
   // 发送状态更新的函数
@@ -761,138 +753,9 @@ function broadcastStatusUpdate() {
 // helm 安装依赖，分钟级、不可重入、且不能依赖浏览器是否开着。
 
 // 🔄 定时检查创建中的HyperPod集群状态 - 每20秒检查一次
-const hyperPodStatusCheckInterval = setInterval(async () => {
-  try {
-    const creatingClusters = hyperpodApiManager.getCreatingHyperPodClusters();
-    
-    for (const [clusterTag, clusterInfo] of Object.entries(creatingClusters)) {
-      if (clusterInfo.stackName && clusterInfo.region) {
-        try {
-          // 检查是否已经在配置依赖
-          if (clusterInfo.phase === 'CONFIGURING_DEPENDENCIES') {
-            console.log(`[Auto-Check] ${clusterTag} is already configuring dependencies, skipping...`);
-            continue;
-          }
-
-          // 跳过正在创建 CF Stack 的集群（create-stack API 可能尚未完成，此时 describe-stacks 会返回 "does not exist"）
-          if (clusterInfo.phase === 'CREATING_STACK') {
-            console.log(`[Auto-Check] ${clusterTag} is still creating CF stack, skipping...`);
-            continue;
-          }
-
-          // 跳过正在删除的集群（由删除流程自行管理）
-          if (clusterInfo.phase === 'DELETING_STACK') {
-            try {
-              const delCheckCmd = `aws cloudformation describe-stacks --stack-name ${clusterInfo.stackName} --region ${clusterInfo.region} --query 'Stacks[0].StackStatus' --output text`;
-              const delStatus = execSync(delCheckCmd, { encoding: 'utf8', timeout: 10000 }).trim();
-
-              if (delStatus === 'DELETE_COMPLETE') {
-                console.log(`[Auto-Check] HyperPod stack ${clusterInfo.stackName} deletion completed`);
-                broadcast({ type: 'hyperpod_deletion_completed', clusterTag, stackName: clusterInfo.stackName });
-                hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-              } else {
-                console.log(`[Auto-Check] ${clusterTag} is deleting (${delStatus}), skipping...`);
-              }
-            } catch (delError) {
-              if (delError.message && delError.message.includes('does not exist')) {
-                console.log(`[Auto-Check] HyperPod stack ${clusterInfo.stackName} deleted (no longer exists)`);
-                broadcast({ type: 'hyperpod_deletion_completed', clusterTag, stackName: clusterInfo.stackName });
-                hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-              } else {
-                console.error(`[Auto-Check] Error checking deletion status for ${clusterTag}:`, delError);
-              }
-            }
-            continue;
-          }
-          
-          const checkCmd = `aws cloudformation describe-stacks --stack-name ${clusterInfo.stackName} --region ${clusterInfo.region} --query 'Stacks[0].StackStatus' --output text`;
-          const stackStatus = execSync(checkCmd, { encoding: 'utf8', timeout: 10000 }).trim();
-          
-          if (stackStatus === 'CREATE_COMPLETE') {
-            console.log(`[Auto-Check] HyperPod cluster ${clusterTag} creation completed, starting dependency configuration...`);
-
-            // 立即更新状态为"配置中"，防止重复触发
-            hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, {
-              ...clusterInfo,
-              phase: 'CONFIGURING_DEPENDENCIES',
-              dependencyConfigStartedAt: new Date().toISOString()
-            });
-
-            // 执行依赖配置
-            try {
-              await hyperpodApiManager.registerCompletedHyperPod(clusterTag);
-              
-              broadcast({
-                type: 'hyperpod_creation_completed',
-                status: 'success',
-                message: `HyperPod cluster created successfully: ${clusterInfo.stackName}`,
-                clusterTag: clusterTag
-              });
-            } catch (error) {
-              console.error(`[Auto-Check] Failed to configure dependencies for ${clusterTag}:`, error);
-              
-              broadcast({
-                type: 'hyperpod_creation_completed',
-                status: 'warning',
-                message: `HyperPod cluster created, but dependency config failed: ${error.message}`,
-                clusterTag: clusterTag
-              });
-            }
-            
-            // 无论成功失败都删除记录（集群已创建成功）
-            hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-          }
-          // 处理 CloudFormation 创建失败
-          else if (stackStatus.includes('FAILED') || stackStatus.includes('ROLLBACK')) {
-            console.log(`[Auto-Check] HyperPod cluster ${clusterTag} creation failed: ${stackStatus}`);
-
-            // [FIX] 清理创建时写入的 hyperpod-config.json，避免残留影响下次创建
-            // 相关：hyperpodApiManager.js saveHyperPodConfig() 在创建发起时写入此文件
-            try {
-              const metadataDir = path.join(__dirname, '../managed_clusters_info', clusterTag, 'metadata');
-              const hpConfigPath = path.join(metadataDir, 'hyperpod-config.json');
-              if (fs.existsSync(hpConfigPath)) {
-                fs.unlinkSync(hpConfigPath);
-                console.log(`[Auto-Check] Cleaned up residual hyperpod-config.json for ${clusterTag}`);
-              }
-            } catch (cleanupError) {
-              console.warn(`[Auto-Check] Failed to cleanup hyperpod-config.json: ${cleanupError.message}`);
-            }
-
-            broadcast({
-              type: 'hyperpod_creation_failed',
-              status: 'error',
-              message: `HyperPod creation failed: ${stackStatus}`,
-              clusterTag: clusterTag,
-              stackName: clusterInfo.stackName
-            });
-
-            // 清理临时状态记录
-            hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-          }
-        } catch (error) {
-          // 处理 stack 不存在的情况（可能被手动删除）
-          if (error.message && error.message.includes('does not exist')) {
-            console.log(`[Auto-Check] HyperPod stack ${clusterInfo.stackName} does not exist, cleaning up record`);
-
-            broadcast({
-              type: 'hyperpod_creation_failed',
-              status: 'error',
-              message: `HyperPod stack no longer exists: ${clusterInfo.stackName}`,
-              clusterTag: clusterTag,
-              stackName: clusterInfo.stackName
-            });
-
-            hyperpodApiManager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-          } else {
-            console.error(`[Auto-Check] Error checking HyperPod ${clusterTag}:`, error);
-          }
-        }
-      }
-    }
-  } catch (error) {
-    console.error('[Auto-Check] Error in HyperPod status check:', error);
-  }
+const hyperPodStatusCheckInterval = setInterval(() => {
+  checkCreatingHyperPodClusters({ manager: hyperpodApiManager, broadcast })
+    .catch(error => console.error('[Auto-Check] Error in HyperPod status check:', error));
 }, 20000);
 
 // ❤️ WebSocket心跳检测 - 每30秒检查一次连接状态
@@ -951,7 +814,7 @@ function gracefulShutdown(signal) {
     console.log('✅ WebSocket heartbeat interval cleared');
   }
 
-  // 清理 HyperPod 创建状态轮询：它会 execSync 调 CloudFormation 并写 metadata，
+  // 清理 HyperPod 创建状态轮询：它会查 CloudFormation 并写 metadata，
   // 关机过程中再触发一次可能写出半完成状态
   if (typeof hyperPodStatusCheckInterval !== 'undefined') {
     clearInterval(hyperPodStatusCheckInterval);

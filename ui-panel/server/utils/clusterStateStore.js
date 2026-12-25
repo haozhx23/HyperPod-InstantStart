@@ -6,7 +6,8 @@
 const path = require('path');
 const { readJsonSync, updateJsonFileSync } = require('./jsonFileStore');
 
-const DEFAULT_BASE_DIR = path.join(__dirname, '..', 'managed_clusters_info');
+// 必须是 start-prod.sh 挂载到宿主机的那个目录，否则重建容器会丢掉创建中的记录
+const DEFAULT_BASE_DIR = path.join(__dirname, '..', '..', 'managed_clusters_info');
 
 function createClusterStateStore(baseDir = DEFAULT_BASE_DIR) {
   const paths = {

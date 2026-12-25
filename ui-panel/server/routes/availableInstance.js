@@ -13,6 +13,7 @@ const router = express.Router();
 router.get('/cluster/cluster-available-instance', async (req, res) => {
   try {
     const { execSync } = require('../utils/exec');
+    const { runKubectl } = require('../utils/kubectl');
     const { getEffectiveRegion } = require('../utils/regionResolver');
 
     console.log('Fetching cluster available instance types...');
@@ -105,33 +106,36 @@ router.get('/cluster/cluster-available-instance', async (req, res) => {
       const nodePoolsJson = execSync('kubectl get nodepool -o json', { encoding: 'utf8', timeout: 10000 });
       const nodePoolsData = JSON.parse(nodePoolsJson);
 
+      // HyperpodNodeClass 整体取回再按名字匹配，不把 NodePool 里的 nodeClassRef.name 拼进命令：
+      // 引用字段的内容不受 Kubernetes 校验
+      const nodeClassByName = new Map();
+      if (nodePoolsData.items.some(np => np.spec?.template?.spec?.nodeClassRef?.kind === 'HyperpodNodeClass')) {
+        try {
+          const nodeClasses = JSON.parse(await runKubectl(['get', 'hyperpodnodeclass', '-o', 'json'], { timeout: 5000 }));
+          nodeClasses.items.forEach(nc => nodeClassByName.set(nc.metadata.name, nc));
+        } catch (ncError) {
+          console.warn('Failed to list HyperpodNodeClass:', ncError.message);
+        }
+      }
+
       nodePoolsData.items.forEach(nodePool => {
         const nodePoolName = nodePool.metadata.name;
         const nodeClassRef = nodePool.spec?.template?.spec?.nodeClassRef;
         
         // 检查是否是 HyperpodNodeClass
         if (nodeClassRef?.kind === 'HyperpodNodeClass') {
-          // 从 HyperpodNodeClass 获取实例类型
-          try {
-            const nodeClassName = nodeClassRef.name;
-            const nodeClassJson = execSync(`kubectl get hyperpodnodeclass ${nodeClassName} -o json`, { encoding: 'utf8', timeout: 5000 });
-            const nodeClassData = JSON.parse(nodeClassJson);
-            
-            // 从 status.instanceGroups 获取实例类型
-            const statusInstanceGroups = nodeClassData.status?.instanceGroups || [];
-            statusInstanceGroups.forEach(ig => {
-              const instanceTypes = ig.instanceTypes || [];
-              instanceTypes.forEach(instanceType => {
-                result.data.karpenterHyperPod.push({
-                  type: instanceType,
-                  nodePool: nodePoolName,
-                  available: true
-                });
+          // 从 HyperpodNodeClass 的 status.instanceGroups 获取实例类型
+          const statusInstanceGroups = nodeClassByName.get(nodeClassRef.name)?.status?.instanceGroups || [];
+          statusInstanceGroups.forEach(ig => {
+            const instanceTypes = ig.instanceTypes || [];
+            instanceTypes.forEach(instanceType => {
+              result.data.karpenterHyperPod.push({
+                type: instanceType,
+                nodePool: nodePoolName,
+                available: true
               });
             });
-          } catch (ncError) {
-            console.warn(`Failed to get HyperpodNodeClass for NodePool ${nodePoolName}:`, ncError.message);
-          }
+          });
         }
       });
 

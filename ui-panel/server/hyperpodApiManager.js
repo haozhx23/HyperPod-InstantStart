@@ -132,9 +132,40 @@ function updateCreatingHyperPodStatus(clusterTag, statusUpdate) {
 }
 
 /**
- * 注册已完成的 HyperPod 集群
+ * 把创建记录标成失败并通知前端。记录保留到用户重试（被新记录替换）或关闭提示，
+ * 页面据此显示失败原因；status 为 FAILED 时“创建 HyperPod”可用。
  */
-async function registerCompletedHyperPod(clusterTag) {
+function markHyperPodCreationFailed(clusterTag, error) {
+  updateCreatingHyperPodStatus(clusterTag, {
+    type: 'hyperpod',
+    status: 'FAILED',
+    phase: 'FAILED',
+    error,
+    failedAt: new Date().toISOString()
+  });
+  broadcast({
+    type: 'hyperpod_creation_failed',
+    status: 'error',
+    message: `HyperPod creation failed: ${error}`,
+    clusterTag
+  });
+}
+
+/** 删除创建时写入的 hyperpod-config.json（见 clusterManager.saveHyperPodConfig），避免残留影响下次创建 */
+function removeHyperPodConfig(clusterTag) {
+  try {
+    fs.removeSync(path.join(clusterManager.getClusterMetadataDir(clusterTag), 'hyperpod-config.json'));
+  } catch (error) {
+    console.warn(`Failed to cleanup hyperpod-config.json: ${error.message}`);
+  }
+}
+
+/**
+ * 注册已完成的 HyperPod 集群
+ * @param {string} clusterTag
+ * @param {string} stackName 创建记录里的 HyperPod stack 名
+ */
+async function registerCompletedHyperPod(clusterTag, stackName) {
   try {
     console.log(`HyperPod cluster ${clusterTag} creation completed`);
 
@@ -149,14 +180,6 @@ async function registerCompletedHyperPod(clusterTag) {
     const region = clusterInfo.region;
 
     // 获取 HyperPod CloudFormation Stack 输出
-    const hyperPodConfigPath = path.join(metadataDir, 'hyperpod-config.json');
-    if (!fs.existsSync(hyperPodConfigPath)) {
-      throw new Error(`HyperPod config not found: ${hyperPodConfigPath}`);
-    }
-
-    const hyperPodConfig = JSON.parse(fs.readFileSync(hyperPodConfigPath, 'utf8'));
-    const stackName = hyperPodConfig.hyperPodCluster?.stackName || hyperPodConfig.stackName;
-    
     const stackOutputs = await CloudFormationManager.getStackOutputs(stackName, region);
     
     // 从 CloudFormation 输出获取 HyperPod 集群信息
@@ -220,6 +243,8 @@ async function registerCompletedHyperPod(clusterTag) {
  * POST /api/cluster/create-hyperpod
  */
 router.post('/create-hyperpod', async (req, res) => {
+  // 整个过程只用这一个 tag：提交 stack 之前要装几分钟组件，期间用户可能切换活跃集群
+  const activeCluster = clusterManager.getActiveCluster();
   try {
     const { userConfig } = req.body;
 
@@ -244,11 +269,17 @@ router.post('/create-hyperpod', async (req, res) => {
       if (problems.length > 0) return rejectInvalid(res, problems, 'POST /create-hyperpod');
     }
 
-    // 获取当前活跃集群信息
-    const activeCluster = clusterManager.getActiveCluster();
     console.log('Active cluster:', activeCluster);
     if (!activeCluster) {
       return res.status(400).json({ success: false, error: 'No active cluster selected' });
+    }
+
+    const inProgress = getCreatingHyperPodClusters()[activeCluster];
+    if (inProgress && inProgress.status !== 'FAILED') {
+      return res.status(409).json({
+        success: false,
+        error: `HyperPod for ${activeCluster} is already being created or deleted (phase: ${inProgress.phase})`
+      });
     }
 
     // 🛡️ 防重复创建：检查是否已有 HyperPod 集群
@@ -367,7 +398,8 @@ router.post('/create-hyperpod', async (req, res) => {
       console.log(`Using compute subnet: ${computeSubnetId} (created: ${subnetResult.created})`);
     }
 
-    // 记录创建状态
+    // 记录创建状态。先清掉上一次失败的记录，避免它的 error 等字段留下来
+    updateCreatingHyperPodStatus(activeCluster, 'COMPLETED');
     updateCreatingHyperPodStatus(activeCluster, {
       type: 'hyperpod',
       status: 'IN_PROGRESS',
@@ -445,21 +477,7 @@ router.post('/create-hyperpod', async (req, res) => {
   } catch (error) {
     console.error('Error creating HyperPod cluster:', error);
 
-    const activeCluster = clusterManager.getActiveCluster();
-    if (activeCluster) {
-      updateCreatingHyperPodStatus(activeCluster, {
-        status: 'FAILED',
-        phase: 'FAILED',
-        error: error.message,
-        failedAt: new Date().toISOString()
-      });
-    }
-
-    broadcast({
-      type: 'hyperpod_creation_failed',
-      status: 'error',
-      message: `HyperPod creation failed: ${error.message}`
-    });
+    if (activeCluster) markHyperPodCreationFailed(activeCluster, error.message);
 
     res.status(500).json({ success: false, error: error.message });
   }
@@ -959,8 +977,8 @@ router.get('/hyperpod-creation-status/:clusterTag', async (req, res) => {
       return res.json({ success: true, status: null });
     }
 
-    // 正在创建 CF Stack 时跳过查询（create-stack API 可能尚未完成）
-    if (status.phase === 'CREATING_STACK') {
+    // 正在创建 CF Stack 时跳过查询（create-stack API 可能尚未完成）；失败记录原样返回，带着原因
+    if (status.phase === 'CREATING_STACK' || status.status === 'FAILED') {
       return res.json({ success: true, status });
     }
 
@@ -1020,6 +1038,22 @@ router.get('/creating-hyperpod-clusters', async (req, res) => {
     console.error('Error getting creating HyperPod clusters:', error);
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+/**
+ * 关闭创建失败的提示：只删除 FAILED 记录，进行中的不受影响
+ * DELETE /api/cluster/creating-hyperpod-clusters/:clusterTag
+ */
+router.delete('/creating-hyperpod-clusters/:clusterTag', (req, res) => {
+  const { clusterTag } = req.params;
+
+  const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
+  if (problems.length > 0) return rejectInvalid(res, problems, req.path);
+
+  if (getCreatingHyperPodClusters()[clusterTag]?.status === 'FAILED') {
+    updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
+  }
+  res.json({ success: true });
 });
 
 /**
@@ -1301,6 +1335,8 @@ module.exports = {
   // 导出辅助函数供其他模块使用
   getCreatingHyperPodClusters,
   updateCreatingHyperPodStatus,
+  markHyperPodCreationFailed,
+  removeHyperPodConfig,
   registerCompletedHyperPod,
 
   // 导出扩展点函数

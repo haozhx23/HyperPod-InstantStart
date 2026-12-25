@@ -1,4 +1,5 @@
 const { execSync } = require('./exec');
+const { isSafeToken } = require('./validateInput');
 const YAML = require('yaml');
 
 /**
@@ -104,7 +105,12 @@ class HyperPodKarpenterManager {
       const nodePoolOutput = execSync(getNodePoolCmd, { encoding: 'utf8' });
       const nodePoolData = JSON.parse(nodePoolOutput);
       
-      const nodeClassRef = nodePoolData.spec?.template?.spec?.nodeClassRef?.name;
+      let nodeClassRef = nodePoolData.spec?.template?.spec?.nodeClassRef?.name;
+      // 引用字段的内容不受 Kubernetes 校验，可能带 shell 字符，或者是 `--all` 这样的选项
+      if (nodeClassRef && !isSafeToken(nodeClassRef)) {
+        console.warn(`NodePool ${nodePoolName} has an invalid nodeClassRef.name, HyperpodNodeClass not deleted: ${JSON.stringify(nodeClassRef)}`);
+        nodeClassRef = null;
+      }
       
       // 2. 删除 NodePool
       const deleteNodePoolCmd = `kubectl delete nodepool ${nodePoolName}`;
