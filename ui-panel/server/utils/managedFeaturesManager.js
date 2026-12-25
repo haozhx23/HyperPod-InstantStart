@@ -8,6 +8,7 @@ const InferenceOperatorManager = require('./inferenceOperatorManager');
 const EnvInjector = require('./envInjector');
 const { cleanInstanceGroupForUpdate } = require('./instanceGroupUtils');
 const HyperPodKarpenterInstaller = require('./hyperpodKarpenterInstaller');
+const HyperPodKarpenterManager = require('./hyperpodKarpenterManager');
 const dependencyConfig = require('./dependencyConfigLoader');
 const { assertSafeToken } = require('./validateInput');
 
@@ -506,16 +507,11 @@ class ManagedFeaturesManager {
    * 解析 Karpenter AutoScaling 配置
    */
   _parseKarpenterConfig(autoScaling, localMeta) {
-    const defaults = {
-      consolidationPolicy: 'WhenEmptyOrUnderutilized',
-      consolidateAfter: '0s',
-      budgetNodes: '90%'
-    };
     return {
       enabled: autoScaling?.Mode === 'Enable',
       status: autoScaling?.Status || null,
       roleName: localMeta?.roleName || null,
-      disruption: localMeta?.disruption || defaults
+      disruption: localMeta?.disruption || HyperPodKarpenterManager.DEFAULT_DISRUPTION
     };
   }
 
@@ -535,12 +531,14 @@ class ManagedFeaturesManager {
     const clusterData = JSON.parse(stdout);
     const currentEnabled = clusterData.AutoScaling?.Mode === 'Enable';
 
-    // 无变化 → 仅保存 disruption 配置
     if (karpenter.enabled === currentEnabled) {
-      if (karpenter.enabled && karpenter.disruption) {
-        await this._saveKarpenterDisruption(activeClusterName, karpenter.disruption);
+      if (!karpenter.enabled || !karpenter.disruption) {
+        return { success: true, message: 'No changes detected', skipped: true };
       }
-      return { success: true, message: 'No changes detected', skipped: true };
+      // 先改集群再保存：中途失败时界面仍显示旧值，用户改完能再次提交
+      const nodePools = await HyperPodKarpenterManager.applyDisruption(karpenter.disruption);
+      this._saveKarpenterDisruption(activeClusterName, karpenter.disruption);
+      return { success: true, action: 'disruption-updated', nodePools };
     }
 
     if (karpenter.enabled) {
@@ -557,9 +555,9 @@ class ManagedFeaturesManager {
     // 复用 installer 的安装逻辑（创建 IAM Role + Policy + update-cluster）
     const result = await HyperPodKarpenterInstaller.installHyperPodKarpenter(clusterTag, hyperPodCluster.ClusterName);
 
-    // 保存 disruption 默认配置
+    // 之后创建的 NodePool 使用这份设置
     if (karpenter.disruption) {
-      await this._saveKarpenterDisruption(clusterTag, karpenter.disruption);
+      this._saveKarpenterDisruption(clusterTag, karpenter.disruption);
     }
 
     return { success: true, action: 'enabled', ...result };
@@ -658,17 +656,13 @@ class ManagedFeaturesManager {
   /**
    * 保存 Karpenter disruption 配置到 metadata
    */
-  async _saveKarpenterDisruption(clusterTag, disruption) {
+  _saveKarpenterDisruption(clusterTag, disruption) {
     const metadataFile = path.join(this.clusterManager.getClusterDir(clusterTag), 'metadata', 'cluster_info.json');
-    try {
-      const metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8'));
-      metadata.hyperpodKarpenter = metadata.hyperpodKarpenter || {};
-      metadata.hyperpodKarpenter.disruption = disruption;
-      metadata.lastModified = new Date().toISOString();
-      fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2));
-    } catch (error) {
-      console.error('Failed to save Karpenter disruption config:', error.message);
-    }
+    const metadata = JSON.parse(fs.readFileSync(metadataFile, 'utf8'));
+    metadata.hyperpodKarpenter = metadata.hyperpodKarpenter || {};
+    metadata.hyperpodKarpenter.disruption = disruption;
+    metadata.lastModified = new Date().toISOString();
+    fs.writeFileSync(metadataFile, JSON.stringify(metadata, null, 2));
   }
 
   /**

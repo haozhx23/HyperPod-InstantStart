@@ -14,15 +14,34 @@ const ALLOWED_INSTANCE_GROUP_FIELDS = [
   'ExecutionRole', 'ThreadsPerCore', 'InstanceStorageConfigs',
   'OnStartDeepHealthChecks', 'TrainingPlanArn', 'OverrideVpcConfig',
   'ScheduledUpdateConfig', 'ImageId', 'ImageReleaseVersion', 'CapacityRequirements',
+  // update-cluster 不带 AutoPatchConfig 就等于关闭自动安全补丁，扩缩容时必须原样带上
+  'AutoPatchConfig', 'KubernetesConfig', 'InstanceRequirements',
   // 更新已有 IG 时必须保留其 NetworkInterface desired configuration。
   // 修改该字段不会原地转换运行节点的 ENI，实际生效仍需重建节点和 customer ENI。
   'NetworkInterface'
 ];
 
+// 这三个字段在 describe-cluster 里分 Current / Desired 两份，结构和 update-cluster 接受的不同。
+const FROM_DETAILS = {
+  AutoPatchConfig: ({ CurrentPatchSchedule, DesiredPatchSchedule, ...config }) => {
+    const nextPatchDate = (DesiredPatchSchedule ?? CurrentPatchSchedule)?.NextPatchDate;
+    // 用户可能推迟过补丁日期，要带上；已经过去的日期不能再提交
+    return new Date(nextPatchDate) > new Date() ? { ...config, PatchSchedule: { NextPatchDate: nextPatchDate } } : config;
+  },
+  KubernetesConfig: ({ CurrentLabels, DesiredLabels, CurrentTaints, DesiredTaints }) => ({
+    Labels: DesiredLabels ?? CurrentLabels,
+    Taints: DesiredTaints ?? CurrentTaints,
+  }),
+  InstanceRequirements: ({ CurrentInstanceTypes, DesiredInstanceTypes }) => ({
+    InstanceTypes: DesiredInstanceTypes ?? CurrentInstanceTypes,
+  }),
+};
+
 /**
  * 将 describe-cluster 返回的 InstanceGroup 清理为 update-cluster 接受的格式
  * - 使用白名单过滤字段
  * - 将 TargetCount 映射为 InstanceCount
+ * - 将 FROM_DETAILS 里的字段转换成 update-cluster 的结构
  */
 function cleanInstanceGroupForUpdate(instanceGroup) {
   const cleaned = {};
@@ -50,7 +69,7 @@ function cleanInstanceGroupForUpdate(instanceGroup) {
         cleaned.ImageReleaseVersion = imageReleaseVersion;
       }
     } else if (instanceGroup.hasOwnProperty(field)) {
-      cleaned[field] = instanceGroup[field];
+      cleaned[field] = FROM_DETAILS[field] ? FROM_DETAILS[field](instanceGroup[field]) : instanceGroup[field];
     }
   });
 

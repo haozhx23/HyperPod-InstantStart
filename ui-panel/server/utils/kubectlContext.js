@@ -15,12 +15,11 @@
  * ——那正是 `aws eks update-kubeconfig` 默认生成的 context 名，形如
  * `arn:aws:eks:<region>:<account>:cluster/<name>`，因此不需要额外记录映射。
  *
- * **边界（务必先读）**：本模块在 **exec 时刻** 解析活跃集群。它消除的是「命令不带
- * context、完全听凭全局 current-context」这一层，也让日志能看出目标集群；它**不能**
- * 把一个多步操作钉在操作开始时的那个集群上——那需要把 context 一路透传到调用点。
- * `utils/kubectl.js` 的 `runKubectl(cmd, { context })` 接受显式目标；状态查询已通过
+ * **多步操作（务必先读）**：本模块在 **exec 时刻** 解析活跃集群，所以同一个操作的前后两条
+ * 命令之间有人切换集群时，目标会变。写请求由 `utils/targetCluster.js` 用 `runWithCluster()`
+ * 把请求开始时的集群固定到整个请求，包括它启动的后台任务。读请求不固定：状态查询用
  * `resolveClusterTarget()` 捕获目标，导入/连接测试使用 describe-cluster 返回的 ARN。
- * 其他没有透传目标的多步操作仍有这个边界。
+ * 不在请求里运行的代码（定时器、WebSocket 消息）要自己先取一次 context 再传给每条命令。
  *
  * 解析失败（没有活跃集群、metadata 缺 ARN、ARN 形状不合法）时**不注入**并告警一次，
  * 行为退回改动前——即沿用全局 current-context。这是刻意的：exec 层抛错会让一个
@@ -30,6 +29,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
 
 // 与 clusterManager.js 的 baseDir 指向同一目录（那边是 server/ 下的 __dirname）
 const BASE_DIR = path.join(__dirname, '..', '..', 'managed_clusters_info');
@@ -74,7 +74,16 @@ function readContextFromMetadata(baseDir, clusterTag) {
   return isValidContextName(arn) ? arn : null;
 }
 
+const requestCluster = new AsyncLocalStorage();
+
+/** 执行 fn。在它里面、以及它启动的异步任务和定时器里，活跃集群都是 clusterTag，不受切换影响。 */
+function runWithCluster(clusterTag, fn) {
+  return requestCluster.run(clusterTag, fn);
+}
+
 function readActiveClusterTag(baseDir) {
+  const pinned = requestCluster.getStore();
+  if (pinned) return pinned;
   try {
     const data = JSON.parse(fs.readFileSync(path.join(baseDir, 'active_cluster.json'), 'utf8'));
     return data?.activeCluster || null;
@@ -299,6 +308,7 @@ module.exports = {
   hasHelmInvocation,
   isInjectionEnabled,
   readContextFromMetadata,
+  runWithCluster,
   readActiveClusterTag,
   resolveClusterTarget,
   resolveActiveContext,

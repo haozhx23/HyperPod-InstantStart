@@ -13,6 +13,7 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs');
 const path = require('path');
+const kubectlContext = require('./utils/kubectlContext');
 
 // 日志存储目录
 const LOGS_BASE_DIR = path.join(__dirname, '..', 'logs');
@@ -31,19 +32,29 @@ function isSafeName(value) {
 }
 
 /**
- * 校验并解析日志文件的绝对路径。
+ * 校验并解析日志文件的绝对路径：logs/[集群/]作业/[命名空间/]Pod.log
+ *
+ * 不同集群、不同命名空间里可以有同名的作业和 Pod。写文件时会跳过已经有的行，
+ * 混在一个文件里就会漏掉另一个 Pod 的日志，所以路径必须分开。
  *
  * 白名单已经排除了 `/` 和 `\`，但 `..` 整体是合法名字，所以必须再做一次包含性校验
  * ——两层都要有，缺哪一层都能被绕过。
  *
  * @returns {string|null} 绝对路径；参数非法或结果越出 LOGS_BASE_DIR 时返回 null
  */
-function resolveLogFilePath(jobName, podName) {
+function resolveLogFilePath(jobName, podName, { clusterTag, namespace } = {}) {
   if (!isSafeName(jobName) || !isSafeName(podName)) return null;
+  const dirs = [clusterTag, jobName, namespace].filter(Boolean);
+  if (dirs.some(dir => !isSafeName(dir) || dir === '.' || dir === '..')) return null;
 
-  const resolved = path.resolve(LOGS_BASE_RESOLVED, jobName, `${podName}.log`);
+  const resolved = path.resolve(LOGS_BASE_RESOLVED, ...dirs, `${podName}.log`);
   if (!resolved.startsWith(LOGS_BASE_RESOLVED + path.sep)) return null;
   return resolved;
+}
+
+/** 页面查看和下载的是活跃集群上的日志 */
+function activeLogFilePath(jobName, podName) {
+  return resolveLogFilePath(jobName, podName, { clusterTag: kubectlContext.readActiveClusterTag(kubectlContext.BASE_DIR) });
 }
 
 /**
@@ -55,8 +66,8 @@ function resolveLogFilePath(jobName, podName) {
  * @throws {Error} 名称非法时
  * @returns {string} 日志文件完整路径
  */
-function ensureLogDirectory(jobName, podName) {
-  const logFilePath = resolveLogFilePath(jobName, podName);
+function ensureLogDirectory(jobName, podName, scope) {
+  const logFilePath = resolveLogFilePath(jobName, podName, scope);
   if (!logFilePath) {
     throw new Error(
       `非法的日志路径参数: jobName=${JSON.stringify(jobName)} podName=${JSON.stringify(podName)}；` +
@@ -92,7 +103,7 @@ function rejectInvalidName(res, jobName, podName) {
 router.get('/:jobName/:podName', (req, res) => {
   try {
     const { jobName, podName } = req.params;
-    const logFilePath = resolveLogFilePath(jobName, podName);
+    const logFilePath = activeLogFilePath(jobName, podName);
     if (!logFilePath) return rejectInvalidName(res, jobName, podName);
 
     if (fs.existsSync(logFilePath)) {
@@ -122,7 +133,7 @@ router.get('/:jobName/:podName', (req, res) => {
 router.get('/:jobName/:podName/download', (req, res) => {
   try {
     const { jobName, podName } = req.params;
-    const logFilePath = resolveLogFilePath(jobName, podName);
+    const logFilePath = activeLogFilePath(jobName, podName);
     if (!logFilePath) return rejectInvalidName(res, jobName, podName);
 
     if (fs.existsSync(logFilePath)) {
@@ -160,7 +171,7 @@ router.get('/:jobName/:podName/download', (req, res) => {
 router.get('/:jobName/:podName/info', (req, res) => {
   try {
     const { jobName, podName } = req.params;
-    const logFilePath = resolveLogFilePath(jobName, podName);
+    const logFilePath = activeLogFilePath(jobName, podName);
     if (!logFilePath) return rejectInvalidName(res, jobName, podName);
 
     if (fs.existsSync(logFilePath)) {

@@ -152,7 +152,8 @@ router.post('/cluster/hyperpod-karpenter/create-resource', async (req, res) => {
       return rejectInvalid(res, problems, 'POST /cluster/hyperpod-karpenter/create-resource');
     }
 
-    const result = await HyperPodKarpenterManager.createHyperPodKarpenterResource(instanceGroups);
+    const { disruption } = await HyperPodKarpenterInstaller.getInstallationStatus(clusterManager.getActiveCluster());
+    const result = await HyperPodKarpenterManager.createHyperPodKarpenterResource(instanceGroups, disruption);
 
     res.json(result);
   } catch (error) {

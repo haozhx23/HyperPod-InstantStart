@@ -4,6 +4,7 @@ import { Outlet } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import AppHeader from './AppHeader';
 import AppSidebar from './AppSidebar';
+import ActiveClusterNotice from './ActiveClusterNotice';
 import { selectConnectionStatus } from '../store/selectors';
 
 const { Content } = Layout;
@@ -28,6 +29,7 @@ export default function NewRoot() {
 
   return (
     <Layout className="app-layout">
+      <ActiveClusterNotice />
       <AppHeader
         connectionStatus={connectionStatus}
         getConnectionStatusIndicator={() => getConnectionStatusIndicator(connectionStatus)}

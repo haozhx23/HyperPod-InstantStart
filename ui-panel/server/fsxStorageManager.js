@@ -3,6 +3,7 @@ const path = require('path');
 const yaml = require('yaml');
 const AWSHelpers = require('./utils/awsHelpers');
 const { execAsync } = require('./utils/exec');
+const kubectlContext = require('./utils/kubectlContext');
 const { listPvcsByCsiDriver, deletePvcAndPv } = require('./utils/csiVolumes');
 
 class FSxStorageManager {
@@ -283,14 +284,7 @@ class FSxStorageManager {
 
   getActiveClusterStorageConfigPath() {
     try {
-      const activeClusterPath = path.join(this.managedClustersPath, 'active_cluster.json');
-      if (!fs.existsSync(activeClusterPath)) {
-        return null;
-      }
-
-      const activeClusterInfo = fs.readJsonSync(activeClusterPath);
-      const activeCluster = activeClusterInfo.activeCluster;
-
+      const activeCluster = kubectlContext.readActiveClusterTag(this.managedClustersPath);
       if (!activeCluster) {
         return null;
       }

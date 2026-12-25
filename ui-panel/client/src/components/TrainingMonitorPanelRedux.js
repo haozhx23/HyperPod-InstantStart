@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import i18n, { localeTag } from '../i18n';
-import { getAuthToken } from './AuthGate';
+import usePodLogStreams from '../hooks/usePodLogStreams';
+import { MAX_LOG_LINES } from '../utils/podLogs';
+import LogLine from './LogLine';
 import {
   Card,
   Select,
@@ -48,9 +50,6 @@ import TrainingGoodputStrip from './TrainingGoodputStrip';
 const { Option } = Select;
 const { Text, Title } = Typography;
 
-// Log display configuration
-const MAX_DISPLAY_LINES = 1000; // Maximum lines to display in frontend
-
 // Define colors for different pods
 const POD_COLORS = [
   '#1890ff', // blue
@@ -78,80 +77,9 @@ const TrainingMonitorPanelRedux = () => {
   const [selectedJob, setSelectedJob] = useState(null);
   const [jobPods, setJobPods] = useState([]);
   const [podsLoading, setPodsLoading] = useState(false);
-  const [logs, setLogs] = useState({});
-  const [logStreaming, setLogStreaming] = useState({});
-  const [websocket, setWebsocket] = useState(null);
-  const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [autoScroll, setAutoScroll] = useState(true); // Auto-scroll toggle
   const logContainerRef = useRef(null);
-  const handleWebSocketMessageRef = useRef(null);
   const selectedJobInfo = trainingJobs.find(job => job.name === selectedJob);
-
-  // Create WebSocket connection
-  useEffect(() => {
-    console.log('Creating WebSocket connection for training monitor');
-    setConnectionStatus('connecting');
-
-    // 重连会换新的 WebSocket 对象，cleanup 必须关当前这条；卸载后不再重连。
-    let unmounted = false;
-    let currentWs = null;
-    let reconnectTimer = null;
-
-    const connectWebSocket = () => {
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const wsUrl = `${protocol}//${window.location.host}/ws${token ? `?token=${token}` : ''}`;
-
-      console.log(`Training Monitor connecting to WebSocket: ${wsUrl}`);
-      const ws = new WebSocket(wsUrl);
-      currentWs = ws;
-
-      ws.onopen = () => {
-        console.log('WebSocket connected for training monitor');
-        setWebsocket(ws);
-        setConnectionStatus('connected');
-      };
-
-      ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        // 这个 effect 只跑一次，直接引用 handleWebSocketMessage 会永远拿到首次渲染的闭包（selectedJob 恒为 null）
-        handleWebSocketMessageRef.current(data);
-      };
-
-      ws.onclose = (event) => {
-        if (unmounted) return;
-        console.log('WebSocket disconnected for training monitor, code:', event.code);
-        setWebsocket(null);
-        setConnectionStatus('disconnected');
-
-        // Auto reconnect (if not normal close)
-        if (event.code !== 1000) {
-          console.log('Attempting to reconnect WebSocket in 3 seconds...');
-          reconnectTimer = setTimeout(() => {
-            setConnectionStatus('connecting');
-            connectWebSocket();
-          }, 3000);
-        }
-      };
-
-      ws.onerror = (error) => {
-        console.error('WebSocket error for training monitor:', error);
-        setConnectionStatus('error');
-      };
-    };
-
-    connectWebSocket();
-
-    return () => {
-      unmounted = true;
-      clearTimeout(reconnectTimer);
-      if (currentWs.readyState === WebSocket.OPEN) {
-        currentWs.send(JSON.stringify({ type: 'stop_all_log_streams' }));
-      }
-      // CONNECTING 状态下 close() 同样有效（连接建立后不会再打开）
-      currentWs.close(1000, 'Component unmounting');
-    };
-  }, []);
 
   // Auto scroll to bottom
   const scrollToBottom = () => {
@@ -174,28 +102,11 @@ const TrainingMonitorPanelRedux = () => {
     }
   };
 
-  // Auto scroll when logs update
-  useEffect(() => {
-    scrollToBottom();
-  }, [logs, autoScroll]);
-
-  // Handle WebSocket messages
+  // Messages on the log connection that change more than the log lines
   const handleWebSocketMessage = (data) => {
     switch (data.type) {
-      case 'log_data':
-        handleLogData(data);
-        break;
-      case 'log_error':
-        handleLogError(data);
-        break;
-      case 'log_stream_closed':
-        handleLogStreamClosed(data);
-        break;
       case 'log_stream_error':
-        handleLogStreamError(data);
-        break;
-      case 'log_stream_stopped':
-        handleLogStreamStopped(data);
+        message.error(i18n.t('monitoring.trainingMonitor.streamError', { pod: data.podName, error: data.error }));
         break;
       case 'training_job_deleted':
         if (data.status === 'success') {
@@ -205,7 +116,7 @@ const TrainingMonitorPanelRedux = () => {
             dispatch(setActiveJob(null));
             setSelectedJob(null);
             setJobPods([]);
-            setLogs({});
+            stopAll();
           }
         } else {
           message.error(data.message);
@@ -233,82 +144,22 @@ const TrainingMonitorPanelRedux = () => {
         break;
     }
   };
-  handleWebSocketMessageRef.current = handleWebSocketMessage;
+  const { status: connectionStatus, pods: podLogs, start, stop, stopAll, clear } = usePodLogStreams({ onMessage: handleWebSocketMessage });
+  const isStreaming = (podName) => connectionStatus === 'connected' && !!podLogs[podName]?.streaming;
 
-  // 处理日志数据
-  const handleLogData = (data) => {
-    const { podName, data: logData, timestamp } = data;
-    setLogs(prevLogs => {
-      const podLogs = prevLogs[podName] || [];
-      const newLog = {
-        timestamp,
-        data: logData.split('\r').pop(),
-        type: 'log'
-      };
+  // 所有 Pod 的行按时间合并。每个 Pod 自己的行已经有序，时间是等宽的 UTC 字符串，可以直接比较
+  const shownLines = useMemo(() => jobPods
+    .flatMap((pod, index) => (podLogs[pod.name]?.lines || []).map(line => ({ line, podName: pod.name, color: POD_COLORS[index % POD_COLORS.length] })))
+    .sort((a, b) => (a.line.timestamp < b.line.timestamp ? -1 : a.line.timestamp > b.line.timestamp ? 1 : 0)),
+  [jobPods, podLogs]);
+  const unfinishedLines = jobPods
+    .map((pod, index) => ({ line: podLogs[pod.name]?.partial, podName: pod.name, color: POD_COLORS[index % POD_COLORS.length] }))
+    .filter(({ line }) => line);
 
-      const updatedLogs = [...podLogs, newLog];
-
-      // 限制显示行数，保持最新的日志
-      if (updatedLogs.length > MAX_DISPLAY_LINES) {
-        return {
-          ...prevLogs,
-          [podName]: updatedLogs.slice(-MAX_DISPLAY_LINES)
-        };
-      }
-
-      return {
-        ...prevLogs,
-        [podName]: updatedLogs
-      };
-    });
-  };
-
-  // 处理日志错误
-  const handleLogError = (data) => {
-    const { podName, error, timestamp } = data;
-    setLogs(prevLogs => {
-      const podLogs = prevLogs[podName] || [];
-      const newLog = {
-        timestamp,
-        data: i18n.t('monitoring.logs.errorLine', { error }),
-        type: 'error'
-      };
-      return {
-        ...prevLogs,
-        [podName]: [...podLogs, newLog]
-      };
-    });
-  };
-
-  // 处理日志流关闭
-  const handleLogStreamClosed = (data) => {
-    const { podName } = data;
-    setLogStreaming(prev => ({
-      ...prev,
-      [podName]: false
-    }));
-    console.log(`Log stream closed for pod: ${podName}`);
-  };
-
-  // 处理日志流错误
-  const handleLogStreamError = (data) => {
-    const { podName, error } = data;
-    setLogStreaming(prev => ({
-      ...prev,
-      [podName]: false
-    }));
-    message.error(i18n.t('monitoring.trainingMonitor.streamError', { pod: podName, error }));
-  };
-
-  // 处理日志流停止
-  const handleLogStreamStopped = (data) => {
-    const { podName } = data;
-    setLogStreaming(prev => ({
-      ...prev,
-      [podName]: false
-    }));
-    console.log(`Log stream stopped for pod: ${podName}`);
-  };
+  // Auto scroll when logs update
+  useEffect(() => {
+    scrollToBottom();
+  }, [podLogs, autoScroll]);
 
   // 获取训练任务的pods - 根据作业类型调用不同API
   const fetchJobPods = async (jobName) => {
@@ -333,9 +184,6 @@ const TrainingMonitorPanelRedux = () => {
 
       if (result.success) {
         setJobPods(result.pods);
-        // 清空之前的日志
-        setLogs({});
-        setLogStreaming({});
       } else {
         // 如果是资源未找到，显示为 info 而不是 error
         if (result.error && result.error.includes('Resource not found')) {
@@ -356,48 +204,8 @@ const TrainingMonitorPanelRedux = () => {
 
   // 开始日志流
   const startLogStream = (podName) => {
-    if (connectionStatus === 'connecting') {
-      message.warning(t('monitoring.trainingMonitor.wsConnecting'));
-      return;
-    }
-
-    if (websocket && websocket.readyState === WebSocket.OPEN) {
-      websocket.send(JSON.stringify({
-        type: 'start_log_stream',
-        jobName: selectedJob,
-        podName: podName
-      }));
-
-      setLogStreaming(prev => ({
-        ...prev,
-        [podName]: true
-      }));
-
-      message.success(t('monitoring.logs.streamStarted', { pod: podName }));
-    } else {
-      message.error(t('monitoring.trainingMonitor.wsUnavailable', { status: connectionStatus }));
-    }
-  };
-
-  // 停止日志流
-  const stopLogStream = (podName) => {
-    if (websocket && websocket.readyState === WebSocket.OPEN) {
-      websocket.send(JSON.stringify({
-        type: 'stop_log_stream',
-        jobName: selectedJob,
-        podName: podName
-      }));
-    }
-
-    setLogStreaming(prev => ({
-      ...prev,
-      [podName]: false
-    }));
-  };
-
-  // 清空日志
-  const clearLogs = () => {
-    setLogs({});
+    start(podName, { jobName: selectedJob });
+    message.success(t('monitoring.logs.streamStarted', { pod: podName }));
   };
 
   // 获取完整日志
@@ -466,14 +274,10 @@ const TrainingMonitorPanelRedux = () => {
   // 处理训练任务选择
   const handleJobSelect = (jobName) => {
     // 停止之前的所有日志流
-    if (websocket && websocket.readyState === WebSocket.OPEN) {
-      websocket.send(JSON.stringify({ type: 'stop_all_log_streams' }));
-    }
+    stopAll();
 
     dispatch(setActiveJob(jobName));
     setSelectedJob(jobName);
-    setLogs({});
-    setLogStreaming({});
 
     if (jobName) {
       fetchJobPods(jobName);
@@ -494,15 +298,9 @@ const TrainingMonitorPanelRedux = () => {
       dispatch(setActiveJob(null));
       setSelectedJob(null);
       setJobPods([]);
-      setLogs({});
-      setLogStreaming({});
-      
-      // Stop all log streams
-      if (websocket && websocket.readyState === WebSocket.OPEN) {
-        websocket.send(JSON.stringify({ type: 'stop_all_log_streams' }));
-      }
+      stopAll();
     }
-  }, [trainingJobs.length, selectedJob, dispatch, websocket]);
+  }, [trainingJobs.length, selectedJob, dispatch, stopAll]);
 
   // 渲染日志内容
   const renderLogs = () => {
@@ -515,24 +313,7 @@ const TrainingMonitorPanelRedux = () => {
       );
     }
 
-    const allLogs = [];
-
-    // 合并所有pod的日志并按时间排序
-    jobPods.forEach((pod, index) => {
-      const podLogs = logs[pod.name] || [];
-      const color = POD_COLORS[index % POD_COLORS.length];
-
-      podLogs.forEach(log => {
-        allLogs.push({
-          ...log,
-          podName: pod.name,
-          color: color
-        });
-      });
-    });
-
-    // 按时间戳排序
-    allLogs.sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+    const isEmpty = shownLines.length === 0 && unfinishedLines.length === 0;
 
     return (
       <div
@@ -551,34 +332,15 @@ const TrainingMonitorPanelRedux = () => {
           borderRadius: '4px'
         }}
       >
-        {allLogs.length === 0 ? (
+        {isEmpty && (
           <div style={{ color: 'var(--theme-text-muted)', textAlign: 'center', padding: '20px' }}>
             {t('monitoring.trainingMonitor.noLogs')}
           </div>
-        ) : (
-          allLogs.map((log, index) => (
-            <div key={index} style={{ marginBottom: '2px' }}>
-              <span style={{ color: 'var(--theme-text-muted)', fontSize: '10px' }}>
-                {new Date(log.timestamp).toLocaleTimeString(localeTag())}
-              </span>
-              <span
-                style={{
-                  color: log.color,
-                  fontWeight: 'bold',
-                  marginLeft: '8px',
-                  marginRight: '8px'
-                }}
-              >
-                [{log.podName}]
-              </span>
-              <span style={{ color: log.type === 'error' ? '#ff7875' : 'var(--theme-code-text)', whiteSpace: 'pre-wrap' }}>
-                {log.data}
-              </span>
-            </div>
-          ))
         )}
+        {shownLines.map(({ line, podName, color }) => <LogLine key={line.id} line={line} podName={podName} color={color} />)}
+        {unfinishedLines.map(({ line, podName, color }) => <LogLine key={podName} line={line} podName={podName} color={color} />)}
         {/* 自动滚动状态指示器 */}
-        {allLogs.length > 0 && (
+        {!isEmpty && (
           <div style={{
             position: 'sticky',
             bottom: 0,
@@ -658,11 +420,7 @@ const TrainingMonitorPanelRedux = () => {
           onClick={() => {
             dispatch(fetchTrainingJobs());
             if (selectedJob) {
-              if (websocket && websocket.readyState === WebSocket.OPEN) {
-                websocket.send(JSON.stringify({ type: 'stop_all_log_streams' }));
-              }
-              setLogs({});
-              setLogStreaming({});
+              stopAll();
               fetchJobPods(selectedJob);
             }
           }}
@@ -682,7 +440,7 @@ const TrainingMonitorPanelRedux = () => {
             </Col>
             {jobPods.map((pod, index) => {
               const color = POD_COLORS[index % POD_COLORS.length];
-              const isStreaming = logStreaming[pod.name];
+              const streaming = isStreaming(pod.name);
 
               return (
                 <Col key={pod.name}>
@@ -695,13 +453,13 @@ const TrainingMonitorPanelRedux = () => {
                     </Tag>
                     <Button
                       size="small"
-                      type={isStreaming ? "primary" : "default"}
-                      icon={isStreaming ? <StopOutlined /> : <PlayCircleOutlined />}
-                      onClick={() => isStreaming ? stopLogStream(pod.name) : startLogStream(pod.name)}
+                      type={streaming ? "primary" : "default"}
+                      icon={streaming ? <StopOutlined /> : <PlayCircleOutlined />}
+                      onClick={() => streaming ? stop(pod.name) : startLogStream(pod.name)}
                       loading={podsLoading}
-                      disabled={!isStreaming && connectionStatus !== 'connected'}
+                      disabled={!streaming && connectionStatus !== 'connected'}
                     >
-                      {isStreaming ? t('monitoring.trainingMonitor.stopStreaming') : t('monitoring.trainingMonitor.startStreaming')}
+                      {streaming ? t('monitoring.trainingMonitor.stopStreaming') : t('monitoring.trainingMonitor.startStreaming')}
                     </Button>
                   </Space>
                 </Col>
@@ -721,11 +479,11 @@ const TrainingMonitorPanelRedux = () => {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <Space>
               <Text strong>{t('monitoring.trainingMonitor.logsTitle', { job: selectedJob })}</Text>
-              {Object.values(logStreaming).some(streaming => streaming) && (
+              {jobPods.some(pod => isStreaming(pod.name)) && (
                 <Tag color="green">{t('monitoring.trainingMonitor.liveStreaming')}</Tag>
               )}
               <Text type="secondary" style={{ fontSize: '12px' }}>
-                {t('monitoring.trainingMonitor.showingLast', { n: MAX_DISPLAY_LINES })}
+                {t('monitoring.trainingMonitor.showingLast', { n: MAX_LOG_LINES })}
               </Text>
             </Space>
             <Space>
@@ -748,7 +506,7 @@ const TrainingMonitorPanelRedux = () => {
               <Button
                 size="small"
                 icon={<ClearOutlined />}
-                onClick={clearLogs}
+                onClick={clear}
               >
                 {t('monitoring.trainingMonitor.clearLogs')}
               </Button>

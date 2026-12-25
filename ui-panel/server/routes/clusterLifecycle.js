@@ -3,7 +3,7 @@
  *
  * 从 index.js 抽离（Phase 3 波6）。
  * 多集群列表/切换 + 集群导入/创建/配置/日志/状态查询。
- * 全部委托 multiClusterAPIs / multiClusterStatus 两个自建实例，零注入。
+ * 全部委托 multiClusterAPIs / multiClusterStatus 两个自建实例；只注入 broadcast。
  *
  * 被委托的 handler 是 async。Express 5 会把它们返回的 rejected Promise 交给
  * index.js 末尾的 routeErrorHandler（E8），所以这里直接返回 Promise 即可，不需要
@@ -16,7 +16,13 @@ const router = express.Router();
 const MultiClusterAPIs = require('../multiClusterApis');
 const MultiClusterStatus = require('../multiClusterStatus');
 
-const multiClusterAPIs = new MultiClusterAPIs();
+let broadcast = () => {};
+
+function initialize(deps) {
+  broadcast = deps.broadcast;
+}
+
+const multiClusterAPIs = new MultiClusterAPIs({ broadcast: message => broadcast(message) });
 const multiClusterStatus = new MultiClusterStatus();
 
 // 多集群管理API
@@ -44,4 +50,4 @@ router.get('/cluster/cloudformation-status', (req, res) => multiClusterStatus.ha
 // 启动时由 index.js 调用一次：把活跃集群写进面板自己的 kubeconfig
 const ensurePanelKubeconfig = () => multiClusterAPIs.ensurePanelKubeconfig();
 
-module.exports = { router, ensurePanelKubeconfig };
+module.exports = { router, initialize, ensurePanelKubeconfig };

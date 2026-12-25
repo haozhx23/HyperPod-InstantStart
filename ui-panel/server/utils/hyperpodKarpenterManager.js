@@ -4,6 +4,19 @@ const kubectlContext = require('./kubectlContext');
 const { isSafeToken } = require('./validateInput');
 const YAML = require('yaml');
 
+// “高级功能”里节点回收设置的默认值。NodePool 不写 disruption 时用的是 Karpenter 的默认值，
+// 和界面上显示的不同（例如同时最多回收 10% 的节点）。
+const DEFAULT_DISRUPTION = {
+  consolidationPolicy: 'WhenEmptyOrUnderutilized',
+  consolidateAfter: '0s',
+  budgetNodes: '90%',
+};
+
+/** 界面上的回收设置 → NodePool 的 spec.disruption */
+function toDisruptionSpec({ consolidationPolicy, consolidateAfter, budgetNodes }) {
+  return { consolidationPolicy, consolidateAfter, budgets: [{ nodes: budgetNodes }] };
+}
+
 /**
  * HyperPod Karpenter 资源管理器
  * 管理 HyperpodNodeClass 和关联的 NodePool
@@ -135,8 +148,10 @@ class HyperPodKarpenterManager {
 
   /**
    * 创建 HyperPod Karpenter 资源（NodeClass + NodePool）
+   * @param {string[]} instanceGroups
+   * @param {object} [disruption] - “高级功能”里保存的节点回收设置
    */
-  static async createHyperPodKarpenterResource(instanceGroups) {
+  static async createHyperPodKarpenterResource(instanceGroups, disruption = DEFAULT_DISRUPTION) {
     try {
       // 使用第一个 instance group 作为基础名称
       const baseName = instanceGroups[0];
@@ -171,6 +186,7 @@ class HyperPodKarpenterManager {
         kind: 'NodePool',
         metadata: { name: nodePoolName },
         spec: {
+          disruption: toDisruptionSpec(disruption),
           template: {
             spec: {
               nodeClassRef: {
@@ -203,6 +219,19 @@ class HyperPodKarpenterManager {
       console.error('Failed to create HyperPod Karpenter resource:', error.message);
       throw new Error(`Failed to create resource: ${error.message}`);
     }
+  }
+
+  /**
+   * 把节点回收设置应用到已有的 HyperPod NodePool
+   * @returns {Promise<string[]>} 更新了的 NodePool
+   */
+  static async applyDisruption(disruption) {
+    const { nodePools } = await this.getHyperPodKarpenterResources();
+    const patch = JSON.stringify({ spec: { disruption: toDisruptionSpec(disruption) } });
+    for (const { name } of nodePools) {
+      await runKubectl(['patch', 'nodepool', name, '--type', 'merge', '-p', patch]);
+    }
+    return nodePools.map(np => np.name);
   }
 
   /**
@@ -242,4 +271,4 @@ class HyperPodKarpenterManager {
   }
 }
 
-module.exports = HyperPodKarpenterManager;
+module.exports = Object.assign(HyperPodKarpenterManager, { DEFAULT_DISRUPTION });

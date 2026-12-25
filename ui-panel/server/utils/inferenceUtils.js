@@ -62,6 +62,7 @@ function generateNLBAnnotations(isExternal) {
  * @returns {string[]} returns.command - K8s container.command 部分（entrypoint tokens）
  * @returns {string[]} returns.args - K8s container.args 部分（entrypoint 之后的参数；custom 时为空）
  * @returns {string} returns.commandType - 命令类型: 'vllm' | 'sglang' | 'custom'
+ * @returns {{name: string, value: string}[]} returns.env - 命令开头的 NAME=value，要设成容器的环境变量
  *
  * 拆分规则（"全局唯一一种写法"，无向后兼容）：
  *   - vllm serve <args>                                       → command=['vllm','serve'],                                      args=<args>
@@ -72,6 +73,9 @@ function generateNLBAnnotations(isExternal) {
  *
  * 设计意图：textarea 写啥，K8s 就跑啥（"host 体验"）。command 覆盖 ENTRYPOINT，
  * 不依赖镜像作者的 ENTRYPOINT 设计。
+ *
+ * 容器直接执行这条命令，中间没有 shell。只有 shell 才认识的写法（$VAR、管道、重定向、注释等）
+ * 一律报错，不能悄悄改成别的内容；需要 shell 时用 bash -c '...'。
  *
  * @example
  * parseInferenceCommand('vllm serve --model /opt/ml/model --tensor-parallel-size 4')
@@ -93,21 +97,29 @@ function parseInferenceCommand(commandString) {
     .trim();
 
   // 使用 shell-quote 进行健壮的命令解析，正确处理引号内的 JSON 参数
-  const parsed = parse(cleanCommand);
-  const parts = parsed.map(token => {
-    // shell-quote 可能返回对象，我们需要转换为字符串
-    if (typeof token === 'string') {
-      return token;
-    } else if (token.op) {
-      // 处理操作符 (如重定向)
-      return token.op;
-    } else {
-      return String(token);
-    }
-  }).filter(part => part.trim());
+  const unsupported = new Set();
+  const parts = parse(cleanCommand, name => { if (name) unsupported.add(`$${name}`); }).map(token => {
+    if (typeof token === 'string') return token;
+    if (token.op === 'glob') return token.pattern;  // 没有 shell 展开通配符，原样传给程序
+    unsupported.add(token.op || '#');
+    return '';
+  });
+
+  if (unsupported.size > 0) {
+    throw new Error(
+      `The container runs this command directly, not through a shell, so these parts would not work: ${[...unsupported].join(' ')}. ` +
+      `Write values in place, set environment variables as NAME=value before the command, or use a shell: bash -c '...'`
+    );
+  }
+
+  const env = [];
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(parts[0])) {
+    const [name, ...value] = parts.shift().split('=');
+    env.push({ name, value: value.join('=') });
+  }
 
   // 检查命令是否为空
-  if (parts.length === 0) {
+  if (!parts[0]) {
     throw new Error('Command cannot be empty');
   }
 
@@ -153,7 +165,7 @@ function parseInferenceCommand(commandString) {
     ? 'vllm'
     : (isSglangCommand ? 'sglang' : 'custom');
 
-  return { command, args, commandType };
+  return { command, args, commandType, env };
 }
 
 

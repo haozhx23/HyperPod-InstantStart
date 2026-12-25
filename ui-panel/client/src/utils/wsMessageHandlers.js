@@ -2,6 +2,7 @@ import { notification } from 'antd';
 import i18n from '../i18n';
 import { setPodsServices } from '../store/slices/appStatusSlice';
 import { setDeploymentStatus } from '../store/slices/webSocketSlice';
+import { activeClusterReported } from '../store/slices/clustersSlice';
 import resourceEventBus from './resourceEventBus';
 
 // 1:1 port of the WebSocket message switch that used to live in App.js (94-454).
@@ -33,6 +34,11 @@ export function handleWsMessage(data, ctx) {
         operationType: 'websocket-broadcast',
         refreshType: 'immediate',
       });
+      break;
+
+    // On connecting and after every switch, from any page, user or agent
+    case 'active_cluster':
+      dispatch(activeClusterReported(data.activeCluster));
       break;
 
     case 'pong':

@@ -5,6 +5,7 @@
 
 // 集群相关选择器
 export const selectActiveCluster = state => state.clusters.activeCluster;
+export const selectClusterChangedTo = state => state.clusters.changedTo;
 export const selectClustersList = state => state.clusters.list;
 export const selectClusterLoading = state => state.clusters.loading;
 export const selectClusterError = state => state.clusters.error;

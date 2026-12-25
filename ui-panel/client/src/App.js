@@ -8,6 +8,7 @@ import ScaleDebugOverlay from './components/debug/ScaleDebugOverlay';
 import useWebSocket from './hooks/useWebSocket';
 import { loadRefreshConfig } from './hooks/useAutoRefresh';
 import { fetchAppStatusConfig } from './store/slices/appStatusSlice';
+import { fetchClusters } from './store/slices/clustersSlice';
 import './utils/authFetch';
 import './App.css';
 import './styles/dynamic-theme.css';
@@ -34,6 +35,8 @@ function AppBootstrap({ children }) {
   const dispatch = useDispatch();
   useEffect(() => {
     dispatch(fetchAppStatusConfig());
+    // 标题栏显示当前集群；写请求也要带上它（utils/authFetch.js）
+    dispatch(fetchClusters());
     // 周期性自动刷新的间隔来自 config/refresh-config.json（默认 60s）。
     // 失败时 useAutoRefresh 保留内置默认值，不阻塞启动。
     loadRefreshConfig();

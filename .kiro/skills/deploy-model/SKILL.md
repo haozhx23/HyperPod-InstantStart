@@ -41,16 +41,19 @@ Ask user for:
 
 User can override docker image if they specify one explicitly.
 
+The container runs the command directly, without a shell. `$VAR`, pipes, redirections, `&&` and comments are refused; `NAME=value` before the command sets an environment variable.
+
 ## Step 3: Confirm and Deploy
 
-1. Show parsed parameters summary:
+1. Call `cluster_list_all` for the active cluster's tag, then show parsed parameters summary:
+   - Cluster
    - Docker image (inferred or user-specified)
    - Deployment command
    - GPU count × replicas
    - Port
    - Service type
    - Instance types (if any)
-2. After user confirms, call `inference_deploy_container`
+2. After user confirms, call `inference_deploy_container` with `clusterTag`. If it is refused because the active cluster has changed, nothing was deployed: tell the user and stop
 
 ## Step 4: Verify
 

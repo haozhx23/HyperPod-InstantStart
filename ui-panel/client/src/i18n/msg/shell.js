@@ -6,6 +6,14 @@ export default bilingual({
   header: {
     subtitle: 'Unified Platform',
     version: 'Version: {{version}}',
+    activeCluster: 'Cluster: {{name}}',
+  },
+  // components/ActiveClusterNotice.js. {{current}} is the cluster that is active now, {{shown}} the one this page shows.
+  clusterChanged: {
+    title: 'The active cluster has changed',
+    content: 'The panel was switched to {{current}} in another window or by another user. This page still shows {{shown}}, and changes you submit here are refused. Reload the page to continue with {{current}}.',
+    reload: 'Reload',
+    later: 'Later',
   },
   connection: {
     connected: 'Connected',
@@ -73,6 +81,13 @@ export default bilingual({
   header: {
     subtitle: 'Unified Platform',
     version: 'Version: {{version}}',
+    activeCluster: '当前集群：{{name}}',
+  },
+  clusterChanged: {
+    title: '当前集群已切换',
+    content: '面板已在另一个窗口或由其他用户切换到 {{current}}。本页显示的仍是 {{shown}}，在这里提交的操作会被拒绝。重新加载页面后可继续操作 {{current}}。',
+    reload: '重新加载',
+    later: '稍后',
   },
   connection: {
     connected: '已连接',

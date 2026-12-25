@@ -12,7 +12,7 @@ User wants to install HyperPod Karpenter or enable auto-scaling for the cluster.
 
 1. Call `hyperpod_karpenter_get_status` to check if already installed
 2. If already installed, inform user and show current status
-3. If not installed, call `hyperpod_karpenter_install` (uses the active cluster's metadata; no parameters are needed)
+3. If not installed, call `hyperpod_karpenter_install` with the active cluster's `clusterTag` (from `cluster_list_all`)
 4. The tool waits for IAM setup and submits the HyperPod configuration update
 5. Poll `hyperpod_karpenter_get_status` every **60 seconds** (call `wait_seconds(60)` between polls) until `installed: true`
 6. Show final status to user

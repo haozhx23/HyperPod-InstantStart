@@ -47,7 +47,9 @@ const clustersSlice = createSlice({
   name: 'clusters',
   initialState: {
     list: [],
-    activeCluster: null,
+    activeCluster: null, // the cluster this page shows
+    switchingTo: null,   // this page is switching to it
+    changedTo: null,     // it was switched to this one somewhere else; the page is out of date
     creatingClusters: {},
     loading: false,
     error: null
@@ -59,6 +61,15 @@ const clustersSlice = createSlice({
       if (state.creatingClusters[clusterTag]) {
         state.creatingClusters[clusterTag].status = status;
       }
+    },
+    // The server says which cluster is active: on connecting, after every switch, and when it refused a change.
+    activeClusterReported(state, action) {
+      const current = action.payload;
+      const known = [state.activeCluster, state.switchingTo].includes(current);
+      state.changedTo = state.activeCluster && current && !known ? current : null;
+    },
+    clusterChangeDismissed(state) {
+      state.changedTo = null;
     },
   },
   extraReducers: (builder) => {
@@ -72,6 +83,7 @@ const clustersSlice = createSlice({
         state.list = action.payload.clusters || action.payload;
         if (action.payload.activeCluster) {
           state.activeCluster = action.payload.activeCluster;
+          state.changedTo = null;
         }
         state.loading = false;
       })
@@ -81,20 +93,24 @@ const clustersSlice = createSlice({
       })
 
     // 处理切换活跃集群
-      .addCase(switchCluster.pending, (state) => {
+      .addCase(switchCluster.pending, (state, action) => {
+        state.switchingTo = action.meta.arg.clusterTag;
+        state.changedTo = null;
         state.loading = true;
         state.error = null;
       })
       .addCase(switchCluster.fulfilled, (state, action) => {
         state.activeCluster = action.payload.clusterTag;
+        state.switchingTo = null;
         state.loading = false;
       })
       .addCase(switchCluster.rejected, (state, action) => {
+        state.switchingTo = null;
         state.loading = false;
         state.error = action.payload;
       });
   },
 });
 
-export const { updateCreatingClusterStatus } = clustersSlice.actions;
+export const { updateCreatingClusterStatus, activeClusterReported, clusterChangeDismissed } = clustersSlice.actions;
 export default clustersSlice.reducer;

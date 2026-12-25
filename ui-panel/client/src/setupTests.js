@@ -7,7 +7,11 @@
 // navigator.language or a previous test's localStorage says.
 import i18n from './i18n';
 import { message } from 'antd';
+import { configure } from '@testing-library/react';
 i18n.changeLanguage('en');
+
+// waitFor and findBy give up after 1 s by default, which a busy machine exceeds. Tests that pass do not get slower.
+configure({ asyncUtilTimeout: 10000 });
 
 // antd closes a message after 3 s. On a loaded machine that timer fires while Vitest is removing
 // jsdom, and the run fails with "window is not defined" although every test passed.

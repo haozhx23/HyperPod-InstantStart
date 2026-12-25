@@ -231,28 +231,27 @@ router.post('/scale-deployment', async (req, res) => {
           const podsResult = await executeKubectl(`get pods -l model-id=${modelId} --no-headers -o custom-columns="NAME:.metadata.name,BUSINESS:.metadata.labels.business"`);
           const podLines = podsResult.trim().split('\n').filter(line => line.trim());
 
-          // 计算 unassigned 和 assigned pods
-          let unassignedCount = 0;
-          let assignedCount = 0;
-
+          const unassigned = [];
+          const assigned = [];
           podLines.forEach(line => {
-            const parts = line.trim().split(/\s+/);
-            const business = parts[1];
-            if (!business || business === 'unassigned' || business === '<none>') {
-              unassignedCount++;
-            } else {
-              assignedCount++;
-            }
+            const [name, business] = line.trim().split(/\s+/);
+            const isUnassigned = !business || business === 'unassigned' || business === '<none>';
+            (isUnassigned ? unassigned : assigned).push(name);
           });
-
           const podsToRemove = currentReplicas - replicas;
 
-          if (unassignedCount < podsToRemove) {
+          if (unassigned.length < podsToRemove) {
             // 没有足够的 unassigned pod 可以删除
-            throw new Error(`Cannot scale down: ${assignedCount} pods are assigned to service bindings. Please unassign services before scaling down.`);
+            throw new Error(`Cannot scale down: ${assigned.length} pods are assigned to service bindings. Please unassign services before scaling down.`);
           }
 
-          console.log(`Scale down check passed: ${unassignedCount} unassigned pods available, need to remove ${podsToRemove} pods`);
+          // 删哪些 Pod 由 Kubernetes 挑选，先删 cost 低的。不设置的话，正在服务的 Pod 也可能被删。
+          // 已分配的要清掉标记：它可能是上次缩容后留下来、之后才分配出去的。
+          const cost = 'controller.kubernetes.io/pod-deletion-cost';
+          await executeKubectl(`annotate pod ${unassigned.join(' ')} ${cost}=-1 --overwrite`);
+          if (assigned.length > 0) await executeKubectl(`annotate pod ${assigned.join(' ')} ${cost}-`);
+
+          console.log(`Scale down check passed: ${unassigned.length} unassigned pods available, need to remove ${podsToRemove} pods`);
         }
       }
     }
@@ -993,6 +992,11 @@ router.post('/deploy/container', async (req, res) => {
       }));
     }
 
+    // 命令开头写的 NAME=value
+    for (const variable of parsedCommand?.env || []) {
+      extraPatches.push(P.append([...containerPath, 'env'], variable));
+    }
+
     // 混合调度的 nodeSelectorTerms
     extraPatches.push(P.set(
       ['spec', 'template', 'spec', 'affinity', 'nodeAffinity',
@@ -1201,6 +1205,11 @@ router.post('/deploy/managed-inference', async (req, res) => {
         name: 'SGLANG_DISABLE_USAGE_STATS',
         value: '1',
       }));
+    }
+
+    // 命令开头写的 NAME=value
+    for (const variable of parsedCommand.env) {
+      extraPatches.push(P.append(['spec', 'worker', 'environmentVariables'], variable));
     }
 
     // KV Cache

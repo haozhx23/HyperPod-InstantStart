@@ -1,6 +1,7 @@
 const { execAsync } = require('./exec');
 const { runAws } = require('./awsCli');
 const { runKubectl } = require('./kubectl');
+const kubectlContext = require('./kubectlContext');
 const fs = require('fs-extra');
 const path = require('path');
 const { getCurrentAccountId, getWorkspaceBucketInfo, getCurrentRoleArn, getCurrentRegion } = require('./awsHelpers');
@@ -13,14 +14,8 @@ class MLflowTrackingServerManager {
 
   // 获取活跃集群信息
   getActiveCluster() {
-    const activeClusterPath = path.join(this.managedClustersPath, 'active_cluster.json');
-    if (!fs.existsSync(activeClusterPath)) {
-      throw new Error('No active cluster found');
-    }
-    
-    const activeClusterInfo = fs.readJsonSync(activeClusterPath);
-    const activeCluster = activeClusterInfo.activeCluster;
-    
+    const activeCluster = kubectlContext.readActiveClusterTag(this.managedClustersPath);
+
     if (!activeCluster) {
       throw new Error('No active cluster selected');
     }

@@ -11,16 +11,19 @@ import React from 'react';
 import { Layout } from 'antd';
 import { CloudServerOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import { useSelector } from 'react-redux';
 import { getActiveTheme } from '../config/themeConfig';
 import GlobalRefreshButtonRedux from './GlobalRefreshButtonRedux';
 import ThemeModeToggle from './ThemeModeToggle';
 import LanguageToggle from './LanguageToggle';
+import { selectActiveCluster } from '../store/selectors';
 
 const { Header } = Layout;
 
 function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
   const theme = getActiveTheme();
   const { t } = useTranslation();
+  const activeCluster = useSelector(selectActiveCluster);
 
   return (
     <Header
@@ -48,7 +51,15 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
         </span>
       </h1>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '16px', minWidth: 0 }}>
+        {activeCluster && (
+          <span
+            title={activeCluster}
+            style={{ fontSize: '12px', color: '#fff', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            {t('shell.header.activeCluster', { name: activeCluster })}
+          </span>
+        )}
         <div style={{
           fontSize: '12px',
           lineHeight: '1',

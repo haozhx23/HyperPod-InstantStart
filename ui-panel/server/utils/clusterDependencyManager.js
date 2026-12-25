@@ -141,18 +141,14 @@ fi`;
   }
 
   /**
-   * 集群里是否已经有 HyperPod Helm chart 的 release。
-   * 只有 helm 明确报 "release: not found" 才算没有；集群连不上等其他错误直接抛出。
+   * HyperPod Helm chart 的 release 状态：'deployed'、'failed'、'pending-install' 等；没有 release 时为 null。
+   * 用 helm list 而不是 helm status：后者的 JSON 带整份 manifest，接近 1 MiB。
    */
-  static async hasHyperPodHelmRelease(context) {
-    try {
-      await execAsync(`helm status ${HYPERPOD_HELM_RELEASE} --namespace kube-system --kube-context ${context}`);
-      return true;
-    } catch (error) {
-      const stderr = String(error.stderr || '');
-      if (stderr.includes('release: not found')) return false;
-      throw new Error(`Failed to check helm release ${HYPERPOD_HELM_RELEASE}: ${stderr.trim() || error.message}`);
-    }
+  static async getHyperPodHelmReleaseStatus(context) {
+    const { stdout } = await execAsync(
+      `helm list --kube-context ${context} --namespace kube-system --filter '^${HYPERPOD_HELM_RELEASE}$' --deployed --failed --pending -o json`
+    );
+    return JSON.parse(stdout)[0]?.status || null;
   }
 
   /**
@@ -190,7 +186,7 @@ echo "=== Building HyperPod Helm chart dependencies ===" &&
 helm dependency build ${HYPERPOD_CHART_DIR} &&
 echo "=== Installing HyperPod Helm chart (release ${HYPERPOD_HELM_RELEASE}, context ${context}) ===" &&
 cat ${HYPERPOD_VALUES_FILE} &&
-helm install ${HYPERPOD_HELM_RELEASE} ${HYPERPOD_CHART_DIR} --kube-context ${context} --namespace kube-system -f ${HYPERPOD_VALUES_FILE} &&
+helm upgrade --install ${HYPERPOD_HELM_RELEASE} ${HYPERPOD_CHART_DIR} --kube-context ${context} --namespace kube-system -f ${HYPERPOD_VALUES_FILE} &&
 echo "=== HyperPod Helm chart installation completed ==="`;
 
     await this.executeNonBlocking(installCmd);
@@ -199,15 +195,22 @@ echo "=== HyperPod Helm chart installation completed ==="`;
   /**
    * 创建 HyperPod 前确保 HyperPod Helm chart 已安装。
    * 用 API 创建 HyperPod 时必须先装好这套 chart，否则创建可能失败；控制台创建的集群由
-   * CloudFormation 代装。release 已存在就跳过，不改动已有安装。
+   * CloudFormation 代装。release 已经装好就跳过，不改动已有安装；上次安装失败的重新安装。
    */
   static async ensureHyperPodHelmChart(clusterTag, clusterManager) {
     const configDir = this.getConfigDir(clusterTag, clusterManager);
     const { context } = kubectlContext.resolveClusterTarget(clusterTag);
 
-    if (await this.hasHyperPodHelmRelease(context)) {
+    const status = await this.getHyperPodHelmReleaseStatus(context);
+    if (status === 'deployed') {
       console.log(`HyperPod Helm chart release "${HYPERPOD_HELM_RELEASE}" already exists on ${clusterTag}, skipping`);
       return { installed: false };
+    }
+    if (status?.startsWith('pending')) {
+      throw new Error(
+        `Helm release "${HYPERPOD_HELM_RELEASE}" on ${clusterTag} is "${status}": another installation is running, or an earlier one was interrupted. ` +
+        `If none is running, run "helm uninstall ${HYPERPOD_HELM_RELEASE} --namespace kube-system --kube-context ${context}" and try again.`
+      );
     }
 
     // context 是 EKS 集群 ARN：arn:aws:eks:<region>:<account>:cluster/<name>

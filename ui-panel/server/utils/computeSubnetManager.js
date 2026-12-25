@@ -56,6 +56,7 @@ class ComputeSubnetManager {
     const existingSubnet = await this.findComputeSubnet(vpcId, availabilityZone, region);
     if (existingSubnet) {
       console.log(`[ComputeSubnetManager] Found existing compute subnet: ${existingSubnet.subnetId}`);
+      await this.completeRouting(existingSubnet.subnetId, subnetName, vpcId, region);
       return { subnetId: existingSubnet.subnetId, created: false };
     }
 
@@ -117,24 +118,61 @@ class ComputeSubnetManager {
     const subnetId = (await runAws(createSubnetCmd)).trim();
     console.log(`[ComputeSubnetManager] Created subnet: ${subnetId}`);
 
-    // 5. 创建路由表
-    const rtName = `${subnetName}-rt`;
-    const createRtCmd = [
-      'ec2', 'create-route-table',
+    // 5. 路由表、默认路由、S3 endpoint
+    const routeTableId = await this.createRouting(subnetId, subnetName, vpcId, region, natGwId);
+
+    return { subnetId, cidrBlock: cidr, routeTableId };
+  }
+
+  /**
+   * 复用已有子网前，确认它有出网路由。没有的话，里面的节点拉不到镜像，也加入不了集群。
+   * 上次创建在中途失败时，子网已经存在但路由没配完：从缺少的那一步继续。
+   */
+  static async completeRouting(subnetId, subnetName, vpcId, region) {
+    const routeTable = JSON.parse(await runAws([
+      'ec2', 'describe-route-tables',
       '--region', region,
-      '--vpc-id', vpcId,
-      '--tag-specifications', `ResourceType=route-table,Tags=[{Key=Name,Value=${rtName}}]`,
-      '--query', 'RouteTable.RouteTableId',
-      '--output', 'text',
-    ];
+      '--filters', `Name=association.subnet-id,Values=${subnetId}`,
+      '--query', "RouteTables[0].{id:RouteTableId,name:Tags[?Key=='Name']|[0].Value,routes:Routes}",
+      '--output', 'json',
+    ]));
+    if (routeTable?.routes.some(r => r.DestinationCidrBlock === '0.0.0.0/0' && r.State === 'active')) return;
 
-    const routeTableId = (await runAws(createRtCmd)).trim();
-    console.log(`[ComputeSubnetManager] Created route table: ${routeTableId}`);
+    // 关联的不是面板建的路由表：不带默认路由可能是有意隔离，不替用户打开出网
+    if (routeTable && routeTable.name !== `${subnetName}-rt`) {
+      throw new Error(
+        `Subnet ${subnetId} (${subnetName}) uses route table ${routeTable.id}, which has no active default route. ` +
+        `Nodes in it cannot pull images or join the cluster. Add a route for 0.0.0.0/0 to that table and try again.`
+      );
+    }
 
-    // 6. 关联路由表到子网
-    await runAws(['ec2', 'associate-route-table', '--region', region, '--route-table-id', routeTableId, '--subnet-id', subnetId]);
+    console.log(`[ComputeSubnetManager] ${subnetId} has no default route, completing its setup`);
+    const natGwId = await this.getNatGateway(vpcId, region);
+    await this.createRouting(subnetId, subnetName, vpcId, region, natGwId, routeTable?.id);
+  }
 
-    // 7. 添加默认路由到 NAT Gateway
+  /**
+   * 给子网配置路由表、到 NAT Gateway 的默认路由和 S3 endpoint。
+   * @param {string} [routeTableId] - 已经建好并关联的路由表；不传则新建并关联
+   */
+  static async createRouting(subnetId, subnetName, vpcId, region, natGwId, routeTableId) {
+    if (!routeTableId) {
+      const rtName = `${subnetName}-rt`;
+      const createRtCmd = [
+        'ec2', 'create-route-table',
+        '--region', region,
+        '--vpc-id', vpcId,
+        '--tag-specifications', `ResourceType=route-table,Tags=[{Key=Name,Value=${rtName}}]`,
+        '--query', 'RouteTable.RouteTableId',
+        '--output', 'text',
+      ];
+
+      routeTableId = (await runAws(createRtCmd)).trim();
+      console.log(`[ComputeSubnetManager] Created route table: ${routeTableId}`);
+
+      await runAws(['ec2', 'associate-route-table', '--region', region, '--route-table-id', routeTableId, '--subnet-id', subnetId]);
+    }
+
     await runAws([
       'ec2', 'create-route',
       '--region', region,
@@ -144,10 +182,8 @@ class ComputeSubnetManager {
     ]);
     console.log(`[ComputeSubnetManager] Added NAT Gateway route`);
 
-    // 8. 配置 S3 VPC Endpoint
     await this.configureS3Endpoint(vpcId, routeTableId, region);
-
-    return { subnetId, cidrBlock: cidr, routeTableId };
+    return routeTableId;
   }
 
   /**

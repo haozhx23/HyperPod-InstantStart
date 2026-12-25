@@ -82,6 +82,7 @@ const deploymentManager = require('./deploymentManager');
 
 const http = require('http');
 const { authMiddleware, verifyHandler, verifyWebSocketClient } = require('./utils/authMiddleware');
+const { targetCluster } = require('./utils/targetCluster');
 const app = express();
 // Unified single-port design: HTTP (static + /api) and WebSocket (/ws) share one TCP port.
 // Production (client/build exists) listens on PORT (default 3099, which start-prod.sh, the
@@ -103,6 +104,7 @@ applyRequestDefaults(app);
 // Auth middleware
 app.post('/api/auth/verify', verifyHandler);
 app.use('/api', authMiddleware);
+app.use('/api', targetCluster);
 
 // Production mode: serve React static build
 if (IS_PRODUCTION) {
@@ -118,6 +120,8 @@ const wss = new WebSocket.Server({ server, path: '/ws', verifyClient: verifyWebS
 // 这里曾经有一份重复的 LOGS_BASE_DIR / ensureLogDirectory，且没有任何校验，
 // 而参数直接来自 WebSocket 消息——能在 logs/ 之外建目录、写 .log 文件。
 const { ensureLogDirectory, isSafeName } = logStreamManager;
+const { PodLogLines, lastFrame, lastRecordedTimestamp } = require('./utils/podLogLines');
+const kubectlContext = require('./utils/kubectlContext');
 
 // 执行 kubectl 命令的辅助函数。
 //
@@ -149,49 +153,48 @@ app.get('/api/cluster-status/cache-status', handleCacheStatus);
 // 统一日志流管理 - 避免冲突
 const unifiedLogStreams = new Map(); // 统一管理所有日志流
 
+// 每条日志流保留最近的行，给后来打开同一个 Pod 的页面。与页面保留的行数一致。
+const RECENT_LOG_LINES = 1000;
+
 /**
  * streamKey 的唯一构造点。
  *
- * 注意这个 key 不可反解：jobName、namespace、podName 自身都含连字符，
- * `split('-')` 拿不回原始字段。需要 jobName/podName/namespace 时读 stream 记录里
- * 存的字段，需要删除时直接用 streamKey——不要再尝试从 key 反解。
- * （2026-09-20：`stopAllLogStreams` 曾用 split('-') 反解，导致所有含连字符的作业名
- * 都清理失败，kubectl logs -f 子进程永久泄漏。）
+ * 需要 jobName/podName/namespace 时读 stream 记录里存的字段，需要删除时直接用 streamKey，不要反解。
+ * 包含集群和 namespace：不同集群、不同 namespace 里可以有同名的 Pod。
  */
-function buildStreamKey(jobName, podName, namespace) {
-  // 包含 namespace，避免跨 ns 同名 pod 冲突（例如 kube-system 和 default 里都可能有 dns pod）
-  return namespace ? `${jobName}-${namespace}-${podName}` : `${jobName}-${podName}`;
+function buildStreamKey(clusterTag, jobName, podName, namespace) {
+  return JSON.stringify([clusterTag, jobName, namespace, podName]);
+}
+
+function sendToSocket(socket, message) {
+  if (socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ ...message, timestamp: new Date().toISOString() }));
+  }
 }
 
 // 启动统一日志流（WebSocket 流式传输，同时写日志文件）
 function startUnifiedLogStream(jobName, podName, options = {}) {
   const { ws = null, namespace = null } = options;
-  const streamKey = buildStreamKey(jobName, podName, namespace);
+  const clusterTag = kubectlContext.readActiveClusterTag(kubectlContext.BASE_DIR);
+  const streamKey = buildStreamKey(clusterTag, jobName, podName, namespace);
 
-  // 如果已经有该pod的日志流，添加WebSocket连接但不重启进程
-  if (unifiedLogStreams.has(streamKey)) {
-    const existing = unifiedLogStreams.get(streamKey);
+  // 如果已经有该pod的日志流，添加WebSocket连接但不重启进程，并补发最近的行
+  const existing = unifiedLogStreams.get(streamKey);
+  if (existing) {
     if (ws && !existing.webSockets.has(ws)) {
       existing.webSockets.add(ws);
       console.log(`Added WebSocket to existing log stream for ${streamKey}`);
-      
-      // 发送连接成功消息
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({
-          type: 'log_stream_started',
-          jobName: jobName,
-          podName: podName,
-          timestamp: new Date().toISOString()
-        }));
-      }
+      sendToSocket(ws, { type: 'log_stream_started', jobName, podName });
+      sendToSocket(ws, { type: 'log_data', jobName, podName, lines: existing.recent, partial: existing.partial });
     }
     return;
   }
-  
+
   console.log(`🚀 Starting unified log stream for pod: ${podName} in job: ${jobName}`);
   
   // 创建日志文件路径
-  const logFilePath = ensureLogDirectory(jobName, podName);
+  const logFilePath = ensureLogDirectory(jobName, podName, { clusterTag, namespace });
+  const recordedUntil = lastRecordedTimestamp(logFilePath);
   const logStream = fs.createWriteStream(logFilePath, { flags: 'a' });
   // 没有 error 监听时，一次写失败（磁盘满、权限）会成为 uncaughtException，走 gracefulShutdown 关掉整个面板。
   // 写失败只影响这个日志文件，WebSocket 推送照常。
@@ -200,9 +203,7 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
   });
 
   // 启动kubectl logs命令（带 namespace，如果没提供则走 kubectl 当前上下文默认 ns）
-  const kubectlArgs = namespace
-    ? ['logs', '-n', namespace, '-f', podName]
-    : ['logs', '-f', podName];
+  const kubectlArgs = ['logs', ...(namespace ? ['-n', namespace] : []), '-f', '--timestamps', podName];
   const logProcess = spawn('kubectl', kubectlArgs, {
     stdio: ['pipe', 'pipe', 'pipe']
   });
@@ -214,77 +215,56 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
   }
   
   // 存储统一的日志流信息
-  unifiedLogStreams.set(streamKey, {
+  const stream = {
     process: logProcess,
     logStream: logStream,
     webSockets: webSockets,
     jobName: jobName,
     podName: podName,
     namespace: namespace,   // 存下来，清理和诊断都不需要再反解 streamKey
+    recent: [],
+    partial: null,
     startTime: new Date().toISOString()
-  });
-  
+  };
+  unifiedLogStreams.set(streamKey, stream);
+
+  const toPage = ({ timestamp, text }) => ({ timestamp, text: lastFrame(text) });
+  const publish = (lines, partial) => {
+    // 退订时先 kill() 再 end()，kill 之前已缓冲的输出仍会到这里，不跳过就是 write-after-end。
+    if (!logStream.writableEnded) {
+      logStream.write(lines.filter(line => line.timestamp > recordedUntil).map(line => `[${line.timestamp}] ${line.text}\n`).join(''));
+    }
+    const shown = lines.map(toPage);
+    stream.partial = partial && toPage(partial);
+    stream.recent = stream.recent.concat(shown).slice(-RECENT_LOG_LINES);
+    webSockets.forEach(socket => sendToSocket(socket, { type: 'log_data', jobName, podName, lines: shown, partial: stream.partial }));
+  };
+
   // 处理标准输出
-  logProcess.stdout.on('data', (data) => {
-    const logLine = data.toString();
-    const timestamp = new Date().toISOString();
-    
-    // 写入文件（带时间戳）。退订时先 kill() 再 end()，kill 之前已缓冲的输出仍会到这里，
-    // 不跳过就是 write-after-end。
-    if (!logStream.writableEnded) logStream.write(`[${timestamp}] ${logLine}`);
-    
-    // 发送到所有连接的WebSocket
-    webSockets.forEach(socket => {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'log_data',
-          jobName: jobName,
-          podName: podName,
-          data: logLine,
-          timestamp: timestamp
-        }));
-      }
-    });
+  const output = new PodLogLines();
+  logProcess.stdout.setEncoding('utf8');
+  logProcess.stdout.on('data', (chunk) => {
+    const { lines, partial } = output.feed(chunk);
+    publish(lines, partial);
   });
-  
-  // 处理错误输出
+
+  // 处理错误输出：kubectl 自己的报错，不是 Pod 的日志。文件里不用 [时间] 开头，
+  // 那是用来判断 Pod 的日志写到了哪里的。
   logProcess.stderr.on('data', (data) => {
     const errorLine = data.toString();
-    const timestamp = new Date().toISOString();
-    
-    // 写入文件
-    if (!logStream.writableEnded) logStream.write(`[${timestamp}] ERROR: ${errorLine}`);
-    
-    // 发送错误到WebSocket
-    webSockets.forEach(socket => {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'log_error',
-          jobName: jobName,
-          podName: podName,
-          error: errorLine,
-          timestamp: timestamp
-        }));
-      }
-    });
+    if (!logStream.writableEnded) logStream.write(`kubectl (${new Date().toISOString()}): ${errorLine}`);
+    webSockets.forEach(socket => sendToSocket(socket, { type: 'log_error', jobName, podName, error: errorLine }));
   });
-  
+
   // 处理进程退出
   logProcess.on('close', (code) => {
     console.log(`Unified log stream for ${podName} exited with code ${code}`);
+    const lastLine = output.finish();
+    if (lastLine.length > 0) publish(lastLine, null);
     logStream.end();
     
     // 通知所有WebSocket连接
-    webSockets.forEach(socket => {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'log_stream_closed',
-          jobName: jobName,
-          podName: podName,
-          timestamp: new Date().toISOString()
-        }));
-      }
-    });
+    webSockets.forEach(socket => sendToSocket(socket, { type: 'log_stream_closed', jobName, podName }));
     
     // 退订后马上重新订阅时，同一个 key 下已经是新进程的条目，不能被旧进程删掉
     if (unifiedLogStreams.get(streamKey)?.process === logProcess) unifiedLogStreams.delete(streamKey);
@@ -296,31 +276,14 @@ function startUnifiedLogStream(jobName, podName, options = {}) {
     logStream.end();
     
     // 通知所有WebSocket连接
-    webSockets.forEach(socket => {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({
-          type: 'log_stream_error',
-          jobName: jobName,
-          podName: podName,
-          error: error.message,
-          timestamp: new Date().toISOString()
-        }));
-      }
-    });
+    webSockets.forEach(socket => sendToSocket(socket, { type: 'log_stream_error', jobName, podName, error: error.message }));
     
     // 退订后马上重新订阅时，同一个 key 下已经是新进程的条目，不能被旧进程删掉
     if (unifiedLogStreams.get(streamKey)?.process === logProcess) unifiedLogStreams.delete(streamKey);
   });
   
   // 发送启动成功消息
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'log_stream_started',
-      jobName: jobName,
-      podName: podName,
-      timestamp: new Date().toISOString()
-    }));
-  }
+  if (ws) sendToSocket(ws, { type: 'log_stream_started', jobName, podName });
 }
 
 /**
@@ -349,9 +312,11 @@ function detachWebSocketByStreamKey(ws, streamKey) {
   return false;
 }
 
-// 从统一日志流中移除WebSocket连接
-function removeWebSocketFromLogStream(ws, jobName, podName, namespace) {
-  detachWebSocketByStreamKey(ws, buildStreamKey(jobName, podName, namespace));
+// 从统一日志流中移除WebSocket连接。按记录里的字段找：切换集群以后，重新拼出的 key 指向的是另一个集群。
+function removeWebSocketFromLogStream(ws, jobName, podName, namespace = null) {
+  const found = [...unifiedLogStreams].find(([, stream]) => stream.webSockets.has(ws) &&
+    stream.jobName === jobName && stream.podName === podName && stream.namespace === namespace);
+  if (found) detachWebSocketByStreamKey(ws, found[0]);
 }
 
 // 修改原有的startLogStream函数，使用统一管理
@@ -618,6 +583,9 @@ wss.on('connection', (ws) => {
   // 存储WebSocket连接，用于按需广播
   ws.isAlive = true;
   ws.lastActivity = Date.now();
+
+  // 断线期间可能有人切换过集群，重连的页面要能发现
+  sendToSocket(ws, { type: 'active_cluster', activeCluster: kubectlContext.readActiveClusterTag(kubectlContext.BASE_DIR) });
   
   // 处理WebSocket消息
   ws.on('message', (message) => {
@@ -808,6 +776,8 @@ function gracefulShutdown(signal) {
     console.log(`🧹 Cleaning up ${unifiedLogStreams.size} active log streams...`);
     // 终止所有日志流进程
     unifiedLogStreams.forEach((stream, key) => {
+      // 日志没有结束，只是面板要退出：不通知页面“已结束”，页面重连后会重新订阅
+      stream.webSockets.clear();
       if (stream.process) {
         stream.process.kill('SIGTERM');
       }
@@ -1001,6 +971,7 @@ console.log('HAMi routes loaded');
 
 // 多集群 + 集群生命周期委托路由 — 自包含（Phase 3 波6）
 const clusterLifecycleRoutes = require('./routes/clusterLifecycle');
+clusterLifecycleRoutes.initialize({ broadcast });
 app.use('/api', clusterLifecycleRoutes.router);
 console.log('Cluster lifecycle routes loaded');
 

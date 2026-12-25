@@ -198,9 +198,6 @@ export default bilingual({
     fetchPodsFailedDetail: 'Failed to fetch pods: {{error}}',
     fetchPodsFailed: 'Failed to fetch job pods',
     fetchJobsFailed: 'Failed to fetch training jobs',
-    wsConnecting: 'WebSocket is connecting, please wait a moment...',
-    // {{status}} is the internal connection state (connecting, disconnected, error).
-    wsUnavailable: 'WebSocket connection not available ({{status}}). Please wait for connection.',
     fetchLogsFailed: 'Failed to fetch logs',
     fetchFullLogsFailed: 'Failed to fetch full logs: {{error}}',
     logDownloaded: 'Log file downloaded successfully',
@@ -449,8 +446,6 @@ export default bilingual({
     fetchPodsFailedDetail: '获取 Pod 失败：{{error}}',
     fetchPodsFailed: '获取作业的 Pod 失败',
     fetchJobsFailed: '获取训练作业失败',
-    wsConnecting: 'WebSocket 正在连接，请稍候…',
-    wsUnavailable: 'WebSocket 连接不可用 ({{status}})，请等待连接建立。',
     fetchLogsFailed: '获取日志失败',
     fetchFullLogsFailed: '获取完整日志失败：{{error}}',
     logDownloaded: '日志文件已下载',

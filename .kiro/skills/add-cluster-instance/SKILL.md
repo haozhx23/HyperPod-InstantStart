@@ -9,7 +9,7 @@ Add a new HyperPod instance group to the current active cluster. Corresponds to 
 
 ## Step 1: Collect Parameters
 
-1. Call `cluster_get_availability_zones` and `cluster_get_available_instances` in parallel
+1. Call `cluster_list_all` for the active cluster's tag, then `cluster_get_availability_zones` and `cluster_get_available_instances` in parallel
 2. Ask user for ALL of the following (show available options):
    - **instanceGroupName**: name for the new instance group
    - **instanceType**: GPU instance type (e.g. ml.g5.xlarge, ml.p4d.24xlarge)
@@ -25,11 +25,11 @@ Add a new HyperPod instance group to the current active cluster. Corresponds to 
 
 1. If user provides both a **trainingPlanArn** and an **availabilityZone**, extract the AZ from the Training Plan ARN and compare:
    - Training Plan ARNs encode the AZ info. If the user-specified AZ conflicts with the Training Plan's AZ, **use the Training Plan's AZ** and inform the user of the override.
-2. Confirm the final parameters with the user before proceeding.
+2. Confirm the cluster and the final parameters with the user before proceeding.
 
 ## Step 3: Add Instance Group
 
-1. Call `hyperpod_add_instance_group` with the validated parameters
+1. Call `hyperpod_add_instance_group` with the validated parameters and `clusterTag`. If it is refused because the active cluster has changed, nothing was added: tell the user and stop
 2. Inform user: estimated wait 5-15 minutes
 3. **MUST poll** `hyperpod_get_instance_group_status(name=instanceGroupName)` every **60 seconds** until `ready: true` or `failed: true`. This checks actual cluster state and current/target capacity; `hyperpod_get_creation_status` only checks the initial CloudFormation creation. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling.
 

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
-const { readJsonSync, updateJsonFileSync } = require('./utils/jsonFileStore');
+const { updateJsonFileSync } = require('./utils/jsonFileStore');
+const kubectlContext = require('./utils/kubectlContext');
 
 class ClusterManager {
   constructor() {
@@ -63,15 +64,9 @@ class ClusterManager {
     }
   }
 
-  // 获取活跃集群
+  // 获取活跃集群。处理写请求时是请求开始时的那个，见 utils/targetCluster.js
   getActiveCluster() {
-    try {
-      const data = readJsonSync(this.activeClusterFile, { fallback: null });
-      return data?.activeCluster || null;
-    } catch (error) {
-      console.warn('Failed to read active cluster:', error.message);
-    }
-    return null;
+    return kubectlContext.readActiveClusterTag(this.baseDir);
   }
 
   // 设置活跃集群

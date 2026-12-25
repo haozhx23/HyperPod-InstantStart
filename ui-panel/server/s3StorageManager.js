@@ -2,6 +2,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const yaml = require('yaml');
 const { exec, execAsync } = require('./utils/exec');
+const kubectlContext = require('./utils/kubectlContext');
 const { runAws } = require('./utils/awsCli');
 const { listPvcsByCsiDriver, deletePvcAndPv } = require('./utils/csiVolumes');
 const { getEffectiveRegion } = require('./utils/regionResolver');
@@ -175,14 +176,7 @@ class S3StorageManager {
   // 获取当前活跃集群的S3配置路径
   getActiveClusterStorageConfigPath() {
     try {
-      const activeClusterPath = path.join(this.managedClustersPath, 'active_cluster.json');
-      if (!fs.existsSync(activeClusterPath)) {
-        return null;
-      }
-      
-      const activeClusterInfo = fs.readJsonSync(activeClusterPath);
-      const activeCluster = activeClusterInfo.activeCluster;
-      
+      const activeCluster = kubectlContext.readActiveClusterTag(this.managedClustersPath);
       if (!activeCluster) {
         return null;
       }

@@ -48,13 +48,13 @@ Report the detected state to the user and confirm before continuing.
    - **AcceleratedInstanceCount**: number of instances
    - **availabilityZone**: which AZ to use
    - **Capacity type**: ask whether to use **on-demand** or **Training Plan (reserved capacity)**. If user chooses Training Plan, ask for the **AcceleratedTrainingPlanArn**.
-3. Call `hyperpod_create` with user's choices. `initInstanceGroupTag` is the initial instance group name prefix (the group is named `<tag>-ig`); auto-generate it from the instance type if user doesn't specify (e.g. `g5` → `g5-ig`). The call returns only after missing add-ons and the HyperPod Helm chart are installed, so the first call on a cluster can take several minutes. If it fails with a timeout, do NOT call it again; go to step 5 and poll.
+3. Call `hyperpod_create` with user's choices and `clusterTag` set to the new cluster's tag. `initInstanceGroupTag` is the initial instance group name prefix (the group is named `<tag>-ig`); auto-generate it from the instance type if user doesn't specify (e.g. `g5` → `g5-ig`). The call returns only after missing add-ons and the HyperPod Helm chart are installed, so the first call on a cluster can take several minutes. If it fails with a timeout, do NOT call it again; go to step 5 and poll.
 4. Inform user: estimated wait 5-15 minutes
 5. **MUST poll** `hyperpod_get_creation_status` every **60 seconds** for initial CloudFormation creation. Once `status.cfStatus` is `CREATE_COMPLETE`, or the creation record has been cleared, poll `hyperpod_get_instance_group_status` until `ready: true` or `failed: true`. The first tool reports CloudFormation creation; the second reports actual cluster and instance-group capacity. Stop and report any creation or runtime failure. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling or leave it to the user to check manually.
 
 ## Step 4: Configure S3 Storage
 
-1. Call `s3_storage_create` with no parameters (uses all defaults: s3-claim, auto-detected bucket and that bucket's region). The default bucket is the panel host's workspace bucket; if the cluster is in a different region, tell the user that pods will read it across regions.
+1. Call `s3_storage_create` with only `clusterTag` (all other values have defaults: s3-claim, auto-detected bucket and that bucket's region). The default bucket is the panel host's workspace bucket; if the cluster is in a different region, tell the user that pods will read it across regions.
 2. If successful, inform user that S3 storage is mounted
 3. If failed, report error but do NOT block — this is non-critical and can be configured later
 

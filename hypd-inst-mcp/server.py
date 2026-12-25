@@ -6,6 +6,7 @@ HyperPod InstantStart MCP Server
 from mcp.server import FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from contextvars import ContextVar
 from functools import wraps
 from typing import Annotated, Any, Literal
 import inspect
@@ -39,7 +40,7 @@ class HyperPodMCP(FastMCP):
 
 mcp = HyperPodMCP(
     name="hyperpod-manager",
-    instructions="HyperPod InstantStart 管理工具，提供集群管理、模型下载、推理部署和 Kubernetes Job 查询。操作默认针对面板当前活跃集群。"
+    instructions="HyperPod InstantStart 管理工具，提供集群管理、模型下载、推理部署和 Kubernetes Job 查询。操作针对面板当前的活跃集群，其他用户随时可能切换它：执行会改动集群的操作时传入 clusterTag，活跃集群已不是它时会被拒绝。"
 )
 
 BASE_URL = os.environ.get("HYPD_INST_API_BASE_URL", "http://127.0.0.1:3099").rstrip("/")
@@ -49,6 +50,10 @@ NonNegativeInt = Annotated[int, Field(ge=0, strict=True)]
 InstanceCount = Annotated[int, Field(ge=0, le=10000, strict=True)]
 VolumeSize = Annotated[int, Field(ge=1, le=65536, strict=True)]
 PortNumber = Annotated[int, Field(ge=1, le=65535, strict=True)]
+# 面板只有一个活跃集群，其他人随时可能切换它。写明集群后，后端发现活跃集群不是它就拒绝执行。
+ClusterTag = Annotated[str, Field(min_length=1, description=(
+    "要操作的集群标签（见 cluster_list_all）。面板的活跃集群不是它时拒绝执行，不会有任何改动"
+))]
 AutoResource = Annotated[int, Field(ge=-1, strict=True)]
 
 
@@ -74,11 +79,21 @@ class TieredStorageConfig(FeatureToggle):
         return self
 
 
+# 破坏性工具每次调用都要由人批准，bypassPermissions 等权限模式和 allow 规则都不能跳过：
+# https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool
+REQUIRES_APPROVAL = {"anthropic/requiresUserInteraction": True}
+
+CLUSTER_HEADER = "x-cluster-tag"
+# 本次调用实际操作的集群，后端写在写请求的响应头里
+_acted_cluster: ContextVar[str | None] = ContextVar("acted_cluster", default=None)
+
+
 def _tool(*, read_only=False, destructive=False, open_world=True):
-    """统一注册工具，保留参数 schema，并返回可直接读取的结构化结果。"""
+    """统一注册工具，保留参数 schema，并返回可直接读取的结构化结果。写操作的结果里带 clusterTag。"""
     def register(fn):
         @wraps(fn)
         async def invoke(*args, **kwargs):
+            _acted_cluster.set(None)
             try:
                 result = await fn(*args, **kwargs)
                 if not isinstance(result, dict):
@@ -91,6 +106,8 @@ def _tool(*, read_only=False, destructive=False, open_world=True):
                 result = _json_or_error(exc.response)
             except Exception as exc:
                 result = {"success": False, "error": str(exc) or type(exc).__name__}
+            if _acted_cluster.get():
+                result.setdefault("clusterTag", _acted_cluster.get())
             result = ToolResult.model_validate(result).model_dump(mode="json")
             return CallToolResult(
                 content=[TextContent(type="text", text=json.dumps(result, indent=2, ensure_ascii=False))],
@@ -101,12 +118,15 @@ def _tool(*, read_only=False, destructive=False, open_world=True):
         invoke.__signature__ = inspect.signature(fn).replace(
             return_annotation=Annotated[CallToolResult, ToolResult]
         )
-        mcp.tool(annotations=ToolAnnotations(
-            readOnlyHint=read_only,
-            destructiveHint=destructive,
-            idempotentHint=read_only,
-            openWorldHint=open_world,
-        ))(invoke)
+        mcp.tool(
+            annotations=ToolAnnotations(
+                readOnlyHint=read_only,
+                destructiveHint=destructive,
+                idempotentHint=read_only,
+                openWorldHint=open_world,
+            ),
+            meta=REQUIRES_APPROVAL if destructive else None,
+        )(invoke)
         return fn
     return register
 
@@ -131,6 +151,8 @@ def _auth_headers() -> dict[str, str]:
 
 async def _check_response(response: httpx.Response):
     await response.aread()
+    if CLUSTER_HEADER in response.headers:
+        _acted_cluster.set(response.headers[CLUSTER_HEADER])
     if not response.is_success:
         result = _json_or_error(response)
         raise httpx.HTTPStatusError(
@@ -138,10 +160,14 @@ async def _check_response(response: httpx.Response):
         )
 
 
-def api_client(**kwargs) -> httpx.AsyncClient:
+def api_client(cluster_tag: str | None = None, **kwargs) -> httpx.AsyncClient:
+    """cluster_tag: 写请求的目标集群，和面板的活跃集群不一致时后端返回 409。"""
     kwargs.setdefault("timeout", 60)
+    headers = _auth_headers()
+    if cluster_tag:
+        headers[CLUSTER_HEADER] = cluster_tag
     return httpx.AsyncClient(
-        headers=_auth_headers(), event_hooks={"response": [_check_response]}, **kwargs
+        headers=headers, event_hooks={"response": [_check_response]}, **kwargs
     )
 
 
@@ -391,7 +417,8 @@ async def hyperpod_create(
     availabilityZone: str,
     AcceleratedEBSVolumeSize: VolumeSize = 500,
     AcceleratedTrainingPlanArn: str = "",
-    computeSubnetId: str = ""
+    computeSubnetId: str = "",
+    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """创建 HyperPod 集群（需要先完成 EKS 集群创建并切换到该集群）。
     提交前会自动补齐基础组件并安装 HyperPod Helm chart（已存在则跳过），首次可能需要几分钟。
@@ -419,7 +446,7 @@ async def hyperpod_create(
         userConfig["computeSubnetId"] = computeSubnetId
 
     try:
-        async with api_client(timeout=900) as client:
+        async with api_client(clusterTag, timeout=900) as client:
             response = await client.post(f"{BASE_URL}/api/cluster/create-hyperpod", json={"userConfig": userConfig})
     except httpx.ReadTimeout:
         # 请求已送达，后端不会因连接断开而中止，仍在安装组件或提交 stack；再调一次会与它并发
@@ -531,11 +558,12 @@ async def hyperpod_get_advanced_features() -> dict[str, Any]:
 
 @_tool(destructive=True)
 async def hyperpod_update_advanced_features(
+    clusterTag: ClusterTag,
     tieredStorage: TieredStorageConfig | None = None,
     inferenceOperator: FeatureToggle | None = None,
     trainingOperator: FeatureToggle | None = None,
 ) -> dict[str, Any]:
-    """更新当前活跃 HyperPod 集群的高级功能配置，至少指定一项功能。
+    """更新 HyperPod 集群的高级功能配置，至少指定一项功能。关闭功能会卸载对应的组件。
     每项配置中的 enabled=true 开启功能，enabled=false 关闭功能。
     参数 schema 列出当前发行版本支持的功能及其配置字段。
     """
@@ -550,7 +578,7 @@ async def hyperpod_update_advanced_features(
     if not payload:
         return {"success": False, "error": "At least one feature must be specified"}
     
-    async with api_client(timeout=120) as client:
+    async with api_client(clusterTag, timeout=120) as client:
         response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/advanced-features", json=payload)
         return response.json()
 
@@ -564,7 +592,12 @@ async def s3_storage_get_defaults() -> dict[str, Any]:
         return response.json()
 
 @_tool()
-async def s3_storage_create(name: str | None = None, bucketName: str | None = None, region: str | None = None) -> dict[str, Any]:
+async def s3_storage_create(
+    name: str | None = None,
+    bucketName: str | None = None,
+    region: str | None = None,
+    clusterTag: ClusterTag | None = None,
+) -> dict[str, Any]:
     """创建 S3 存储挂载（PV + PVC）
 
     Args:
@@ -590,7 +623,7 @@ async def s3_storage_create(name: str | None = None, bucketName: str | None = No
     if not payload["bucketName"]:
         return {"success": False, "error": "No S3 bucket name provided and no default detected. Please specify bucketName."}
 
-    async with api_client(timeout=60) as client:
+    async with api_client(clusterTag, timeout=60) as client:
         response = await client.post(f"{BASE_URL}/api/s3-storages", json=payload)
         result = response.json()
         if result.get("success"):
@@ -625,7 +658,8 @@ async def model_download_enhanced(
     s3Storage: str | None = None,
     cpu: str = "4",
     memory: str = "16",
-    hfToken: str | None = None
+    hfToken: str | None = None,
+    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """从 HuggingFace 下载模型到集群存储
     
@@ -663,7 +697,7 @@ async def model_download_enhanced(
     if hfToken:
         payload["hfToken"] = hfToken
     
-    async with api_client(timeout=300) as client:
+    async with api_client(clusterTag, timeout=300) as client:
         response = await client.post(f"{BASE_URL}/api/download-model-enhanced", json=payload)
         result = response.json()
         
@@ -793,7 +827,8 @@ async def inference_deploy_container(
     huggingFaceToken: str = "",
     gpuMemory: AutoResource = -1,
     cpuRequest: AutoResource = -1,
-    memoryRequest: AutoResource = -1
+    memoryRequest: AutoResource = -1,
+    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """部署容器化推理服务（vLLM、SGLang 等）
 
@@ -830,7 +865,7 @@ async def inference_deploy_container(
     if huggingFaceToken:
         payload["huggingFaceToken"] = huggingFaceToken
 
-    async with api_client(timeout=120) as client:
+    async with api_client(clusterTag, timeout=120) as client:
         response = await client.post(f"{BASE_URL}/api/deploy/container", json=payload)
         result = response.json()
         if result.get("success"):
@@ -1069,9 +1104,9 @@ async def inference_call_model(
 
 # ============ HyperPod 节点操作工具 ============
 
-async def _hyperpod_node_action(action: str, nodeId: str) -> dict:
+async def _hyperpod_node_action(action: str, clusterTag: str, nodeId: str) -> dict:
     """内部辅助：调用 HyperPod 节点操作 API"""
-    async with api_client(timeout=60) as client:
+    async with api_client(clusterTag, timeout=60) as client:
         response = await client.post(
             f"{BASE_URL}/api/cluster/hyperpod/node/{action}",
             json={"nodeId": nodeId}
@@ -1082,16 +1117,16 @@ async def _hyperpod_node_action(action: str, nodeId: str) -> dict:
         return {**result, "success": False, "error": result.get("error") or result.get("message") or f"Failed to {action} node"}
 
 @_tool(destructive=True)
-async def hyperpod_node_reboot(nodeId: str) -> dict[str, Any]:
+async def hyperpod_node_reboot(clusterTag: ClusterTag, nodeId: str) -> dict[str, Any]:
     """重启 HyperPod 集群中的指定节点
     
     Args:
         nodeId: 节点 ID（格式：hyperpod-i-xxxxxxxxx 或 i-xxxxxxxxx）
     """
-    return await _hyperpod_node_action("reboot", nodeId)
+    return await _hyperpod_node_action("reboot", clusterTag, nodeId)
 
 @_tool(destructive=True)
-async def hyperpod_node_replace(nodeId: str) -> dict[str, Any]:
+async def hyperpod_node_replace(clusterTag: ClusterTag, nodeId: str) -> dict[str, Any]:
     """替换 HyperPod 集群中的指定节点（终止并用新实例替换）
     
     Args:
@@ -1100,13 +1135,13 @@ async def hyperpod_node_replace(nodeId: str) -> dict[str, Any]:
     Warning:
         ⚠️ 替换节点会永久删除所有实例卷数据，请确保已备份重要数据
     """
-    result = await _hyperpod_node_action("replace", nodeId)
+    result = await _hyperpod_node_action("replace", clusterTag, nodeId)
     if result.get("success"):
         result["warning"] = "⚠️ All instance volumes will be permanently deleted"
     return result
 
 @_tool(destructive=True)
-async def hyperpod_node_delete(nodeId: str) -> dict[str, Any]:
+async def hyperpod_node_delete(clusterTag: ClusterTag, nodeId: str) -> dict[str, Any]:
     """删除 HyperPod 集群中的指定节点
     
     Args:
@@ -1115,7 +1150,7 @@ async def hyperpod_node_delete(nodeId: str) -> dict[str, Any]:
     Warning:
         ⚠️ 删除节点会永久移除该节点及其所有数据，此操作不可逆
     """
-    result = await _hyperpod_node_action("delete", nodeId)
+    result = await _hyperpod_node_action("delete", clusterTag, nodeId)
     if result.get("success"):
         result["warning"] = "⚠️ Node permanently deleted"
     return result
@@ -1133,6 +1168,7 @@ async def hyperpod_add_instance_group(
     newSubnet: bool = False,
     computeSubnetId: str | None = None,
     subnetId: str | None = None,
+    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """向现有 HyperPod 集群添加新的实例组
 
@@ -1181,7 +1217,7 @@ async def hyperpod_add_instance_group(
     if selected_subnet:
         userConfig["subnetId"] = selected_subnet
 
-    async with api_client(timeout=300) as client:
+    async with api_client(clusterTag, timeout=300) as client:
         response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/add-instance-group", json={"userConfig": userConfig})
         result = response.json()
         if result.get("success"):
@@ -1234,14 +1270,14 @@ async def hyperpod_get_instance_group_status(
 
 
 @_tool(destructive=True)
-async def hyperpod_scale_instance_group(name: str, targetCount: InstanceCount) -> dict[str, Any]:
+async def hyperpod_scale_instance_group(clusterTag: ClusterTag, name: str, targetCount: InstanceCount) -> dict[str, Any]:
     """扩缩容 HyperPod 实例组
 
     Args:
         name: 实例组名称
         targetCount: 目标实例数量
     """
-    async with api_client(timeout=120) as client:
+    async with api_client(clusterTag, timeout=120) as client:
         response = await client.put(f"{BASE_URL}/api/cluster/hyperpod/instances/{name}/scale", json={"targetCount": targetCount})
         result = response.json()
         if result.get("success"):
@@ -1253,7 +1289,7 @@ async def hyperpod_scale_instance_group(name: str, targetCount: InstanceCount) -
         return result
 
 @_tool(destructive=True)
-async def hyperpod_delete_instance_group(instanceGroupName: str) -> dict[str, Any]:
+async def hyperpod_delete_instance_group(clusterTag: ClusterTag, instanceGroupName: str) -> dict[str, Any]:
     """删除 HyperPod 集群中的指定实例组
 
     Args:
@@ -1262,7 +1298,7 @@ async def hyperpod_delete_instance_group(instanceGroupName: str) -> dict[str, An
     Warning:
         ⚠️ 删除实例组会永久移除该组所有节点及数据，此操作不可逆
     """
-    async with api_client(timeout=120) as client:
+    async with api_client(clusterTag, timeout=120) as client:
         response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/delete-instance-group", json={"instanceGroupName": instanceGroupName})
         result = response.json()
         if result.get("success"):
@@ -1270,13 +1306,16 @@ async def hyperpod_delete_instance_group(instanceGroupName: str) -> dict[str, An
         return result
 
 @_tool(destructive=True)
-async def hyperpod_update_software(clusterArn: str) -> dict[str, Any]:
-    """更新 HyperPod 集群软件
+async def hyperpod_update_software(clusterTag: ClusterTag, clusterArn: str) -> dict[str, Any]:
+    """更新 HyperPod 集群软件：在所有节点上安装新镜像
 
     Args:
         clusterArn: HyperPod 集群 ARN
+
+    Warning:
+        ⚠️ 不会排空正在运行的 Pod，根卷上的数据会丢失，更新期间所有节点都是 NotReady。先停止工作负载并备份数据
     """
-    async with api_client(timeout=120) as client:
+    async with api_client(clusterTag, timeout=120) as client:
         response = await client.post(f"{BASE_URL}/api/cluster/hyperpod/update-software", json={"clusterArn": clusterArn})
         result = response.json()
         if result.get("success"):

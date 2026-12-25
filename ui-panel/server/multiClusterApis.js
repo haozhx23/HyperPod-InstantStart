@@ -27,8 +27,9 @@ function serializeClusterSwitch(fn) {
 
 // 多集群管理API
 class MultiClusterAPIs {
-  constructor() {
+  constructor({ broadcast } = {}) {
     this.clusterManager = new ClusterManager();
+    this.broadcast = broadcast;
   }
 
   // 获取所有集群列表
@@ -143,6 +144,9 @@ class MultiClusterAPIs {
           kubeconfigRollback: rollback
         });
       }
+
+      // 从这一刻起请求都发给新集群，其他已经打开的页面要马上知道
+      this.broadcast({ type: 'active_cluster', activeCluster: clusterTag });
 
       // 恢复该集群的配置到 CLI 目录。这里只复制本地文件，且 active cluster 已经
       // 提交成功；恢复失败不应再返回 500 让前端误以为切换没完成。
