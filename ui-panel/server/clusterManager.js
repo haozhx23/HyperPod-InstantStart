@@ -199,68 +199,6 @@ class ClusterManager {
     }
   }
 
-  // 保存导入集群配置
-  async saveImportConfig(clusterTag, importConfig, accessInfo = null, detectedState = null) {
-    const metadataDir = this.getClusterMetadataDir(clusterTag);
-    
-    // 创建导入元数据
-    const importMetadata = {
-      type: 'imported',
-      importedAt: new Date().toISOString(),
-      eksClusterName: importConfig.EKS_CLUSTER_NAME,
-      awsRegion: importConfig.AWS_REGION,
-      accessEntry: accessInfo ? {
-        action: accessInfo.action,
-        roleArn: accessInfo.roleArn,
-        policies: accessInfo.policies || [],
-        configuredAt: new Date().toISOString(),
-        message: accessInfo.message
-      } : null,
-      detectedState: detectedState || null
-    };
-    
-    fs.writeFileSync(
-      path.join(metadataDir, 'import_metadata.json'),
-      JSON.stringify(importMetadata, null, 2)
-    );
-    
-    // 创建cluster_info.json
-    const clusterInfo = {
-      clusterTag,
-      status: 'imported',
-      region: importConfig.AWS_REGION,
-      lastModified: new Date().toISOString(),
-      type: 'imported',
-      source: 'ui-panel-import',
-      hyperPodClusters: {
-        detected: detectedState?.hyperPodClusters || [],
-        userCreated: []
-      },
-      nodeGroups: {
-        detected: detectedState?.nodeGroups || [],
-        userCreated: []
-      },
-      detectedAt: detectedState?.detectedAt || null,
-      eksCluster: {
-        name: importConfig.EKS_CLUSTER_NAME,
-        arn: null,
-        vpcId: null,
-        securityGroupId: null
-      }
-    };
-    
-    fs.writeFileSync(
-      path.join(metadataDir, 'cluster_info.json'),
-      JSON.stringify(clusterInfo, null, 2)
-    );
-    
-    // 生成 cluster_envs 文件
-    const EnvInjector = require('./utils/envInjector');
-    EnvInjector.updateClusterEnvFile(clusterTag);
-    
-    console.log(`Saved import config and generated cluster_envs for cluster: ${clusterTag}`);
-  }
-
   // 保存基础导入配置（不包含检测状态）
   async saveImportConfigBasic(clusterTag, importConfig, accessInfo = null, hasHyperPod = false) {
     const metadataDir = this.getClusterMetadataDir(clusterTag);
@@ -286,20 +224,23 @@ class ClusterManager {
       JSON.stringify(importMetadata, null, 2)
     );
     
-    // 创建基础cluster_info.json
+    // 创建基础cluster_info.json。重新导入时保留已记录的内容（Karpenter、Inference Operator 等）
+    const recorded = await this.getClusterInfo(clusterTag);
     const clusterInfo = {
-      clusterTag,
-      region: importConfig.AWS_REGION,
       status: 'imported',
       type: 'imported',
       createdAt: new Date().toISOString(),
-      lastModified: new Date().toISOString(),
       source: 'ui-panel-import',
+      ...recorded,
+      clusterTag,
+      region: importConfig.AWS_REGION,
+      lastModified: new Date().toISOString(),
       eksCluster: {
-        name: importConfig.EKS_CLUSTER_NAME,
-        arn: importConfig.EKS_CLUSTER_ARN || null,
         vpcId: null,
-        securityGroupId: null
+        securityGroupId: null,
+        ...recorded?.eksCluster,
+        name: importConfig.EKS_CLUSTER_NAME,
+        arn: importConfig.EKS_CLUSTER_ARN || null
       }
     };
     
@@ -354,7 +295,6 @@ class ClusterManager {
     // 创建集群目录结构
     this.createClusterDirs(clusterTag);
     
-    const configDir = this.getClusterConfigDir(clusterTag);
     const metadataDir = this.getClusterMetadataDir(clusterTag);
     
     // 保存创建元数据
@@ -403,23 +343,6 @@ class ClusterManager {
     } catch (error) {
       console.error(`Error getting cluster info for ${clusterTag}:`, error);
       return null;
-    }
-  }
-
-  // 更新集群状态
-  async updateClusterStatus(clusterTag, status, additionalInfo = {}) {
-    try {
-      const clusterInfo = await this.getClusterInfo(clusterTag);
-      if (clusterInfo) {
-        clusterInfo.status = status;
-        clusterInfo.lastModified = new Date().toISOString();
-        Object.assign(clusterInfo, additionalInfo);
-        
-        const clusterInfoPath = path.join(this.getClusterMetadataDir(clusterTag), 'cluster_info.json');
-        fs.writeFileSync(clusterInfoPath, JSON.stringify(clusterInfo, null, 2));
-      }
-    } catch (error) {
-      console.error(`Error updating cluster status for ${clusterTag}:`, error);
     }
   }
 }

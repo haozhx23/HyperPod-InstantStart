@@ -1,5 +1,6 @@
 const { execAsync } = require('./exec');
 const kubectlContext = require('./kubectlContext');
+const dependencyConfig = require('./dependencyConfigLoader');
 const path = require('path');
 const fs = require('fs');
 
@@ -63,6 +64,7 @@ class HAMiManager {
   static async installHAMi(config) {
     const { splitCount, nodePolicy, gpuPolicy } = config;
     const context = kubectlContext.resolveActiveContext();
+    const chartVersion = dependencyConfig.requireVersion(dependencyConfig.load().hamiChartVersion, 'hamiChartVersion');
     
     this.writeLog('='.repeat(80));
     this.writeLog('Starting HAMi installation/configuration');
@@ -81,9 +83,10 @@ class HAMiManager {
       this.writeLog(`Helm repo operation: ${error.message}`);
     }
 
-    // 步骤2: 安装/升级 HAMi
+    // 步骤2: 安装/升级 HAMi。chart 2.11 起拒绝 devicePlugin.deviceSplitCount，
+    // 要改用 devices.nvidia.deviceSplitCount（下面 getRealTimeConfig 也读这个值）
     this.writeLog('Step 2: Installing/Upgrading HAMi via Helm...');
-    const helmCmd = `helm upgrade --install hami hami-charts/hami --set scheduler.kubeScheduler.imageTag=${kubeVersion} --set devicePlugin.deviceSplitCount=${splitCount} --set scheduler.defaultSchedulerPolicy.nodeSchedulerPolicy=${nodePolicy} --set scheduler.defaultSchedulerPolicy.gpuSchedulerPolicy=${gpuPolicy} --set scheduler.kubeScheduler.image.registry=registry.k8s.io --set scheduler.kubeScheduler.image.repository=kube-scheduler --set devicePlugin.image.registry=docker.io --set devicePlugin.image.repository=projecthami/hami -n kube-system --create-namespace --wait`;
+    const helmCmd = `helm upgrade --install hami hami-charts/hami --version ${chartVersion} --set scheduler.kubeScheduler.imageTag=${kubeVersion} --set devicePlugin.deviceSplitCount=${splitCount} --set scheduler.defaultSchedulerPolicy.nodeSchedulerPolicy=${nodePolicy} --set scheduler.defaultSchedulerPolicy.gpuSchedulerPolicy=${gpuPolicy} --set scheduler.kubeScheduler.image.registry=registry.k8s.io --set scheduler.kubeScheduler.image.repository=kube-scheduler --set devicePlugin.image.registry=docker.io --set devicePlugin.image.repository=projecthami/hami -n kube-system --create-namespace --wait`;
 
     this.writeLog('Executing HAMi installation...');
     const result = await run(helmCmd, context, { timeout: 300000 });

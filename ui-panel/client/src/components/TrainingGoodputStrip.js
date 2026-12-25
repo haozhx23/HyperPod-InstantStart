@@ -270,7 +270,7 @@ const TrainingGoodputStrip = ({ jobName, namespace }) => {
   return (
     <div
       data-testid="training-goodput-strip"
-      style={{ border: '1px solid var(--theme-border)', borderRadius: 6, padding: '8px 12px', marginBottom: 12, background: 'var(--theme-bg-surface)' }}
+      style={{ border: '1px solid var(--theme-border)', borderRadius: 'var(--theme-card-radius)', padding: '8px 12px', marginBottom: 12, background: 'var(--theme-bg-surface)' }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
         <Text style={{ fontSize: 12, color: INK.secondary }}>Goodput</Text>

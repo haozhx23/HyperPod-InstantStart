@@ -14,7 +14,6 @@ const S3StorageManager = ({ onStorageChange }) => {
   const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
-  const [defaultsLoaded, setDefaultsLoaded] = useState(false);
   // 集群所在 region。region 字段填的是 bucket 的 region，两者可以不同（面板管理别的 region 的集群时）
   const [clusterRegion, setClusterRegion] = useState('');
 
@@ -27,7 +26,6 @@ const S3StorageManager = ({ onStorageChange }) => {
         const { clusterRegion: defaultClusterRegion, ...fieldDefaults } = result.defaults;
         form.setFieldsValue(fieldDefaults);
         setClusterRegion(defaultClusterRegion || '');
-        setDefaultsLoaded(true);
       }
     } catch (error) {
       console.error('Error fetching S3 storage defaults:', error);
@@ -248,9 +246,10 @@ const S3StorageManager = ({ onStorageChange }) => {
             
             <Form.Item>
               <Button 
-                type="primary" 
-                htmlType="submit" 
+                type="primary"
+                htmlType="submit"
                 loading={createLoading}
+                className="form-submit"
               >
                 {t('storage.s3.form.submit')}
               </Button>
@@ -260,10 +259,11 @@ const S3StorageManager = ({ onStorageChange }) => {
 
         {/* S3存储列表 */}
         <Card 
+          size="small"
           title={t('storage.s3.listTitle')}
           extra={
-            <Button 
-              type="text" 
+            <Button
+              size="small"
               icon={<ReloadOutlined />}
               onClick={fetchStorages}
               loading={loading}
@@ -280,7 +280,7 @@ const S3StorageManager = ({ onStorageChange }) => {
             loading={loading}
             size="small"
             pagination={false}
-            scroll={{ y: 200 }}
+            scroll={{ x: 720, y: 200 }}
           />
         </Card>
       </Space>

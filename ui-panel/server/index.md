@@ -1,4 +1,6 @@
-## 📋 完整 API 列表（按功能分类）
+## 📋 常用 API（按功能分类）
+
+只列常用接口。全部接口在 `server/index.js`、`server/routes/` 和各个 `server/*Manager.js` 的 `router` 里。
 
 ### 1️⃣ 集群管理 (Cluster Management)
 
@@ -23,9 +25,6 @@ DELETE /api/cluster/:clusterTag/hyperpod      # 删除HyperPod
 
 ### 3️⃣ 节点组管理 (Node Groups)
 
-POST   /api/cluster/create-nodegroup          # 创建节点组
-DELETE /api/cluster/nodegroup/:nodeGroupName  # 删除节点组
-PUT    /api/cluster/nodegroups/:name/scale    # 扩缩容节点组
 PUT    /api/cluster/hyperpod/instances/:name/scale  # HyperPod扩缩容
 POST   /api/cluster/hyperpod/add-instance-group     # 添加实例组
 POST   /api/cluster/hyperpod/delete-instance-group  # 删除实例组
@@ -33,18 +32,16 @@ POST   /api/cluster/hyperpod/delete-instance-group  # 删除实例组
 
 ### 4️⃣ Karpenter 自动扩缩容
 
-POST   /api/cluster/karpenter/install         # 安装Karpenter
-GET    /api/cluster/karpenter/status          # Karpenter状态
-DELETE /api/cluster/karpenter/uninstall       # 卸载Karpenter
-GET    /api/cluster/karpenter/resources       # 资源列表
-POST   /api/cluster/karpenter/unified-resources  # 创建NodeClass+NodePool
-DELETE /api/cluster/karpenter/nodepool/:name  # 删除NodePool
-GET    /api/cluster/karpenter/nodes           # Karpenter节点列表
+POST   /api/cluster/hyperpod-karpenter/install    # 启用 HyperPod Karpenter
+GET    /api/cluster/hyperpod-karpenter/status     # HyperPod Karpenter 状态
+GET    /api/cluster/hyperpod-karpenter/resources  # NodeClass 和 NodePool 列表
 
 
 ### 5️⃣ 模型推理 (Inference)
 
-POST   /api/deploy                            # 部署推理服务
+POST   /api/deploy/container                  # 部署推理服务（自带容器）
+POST   /api/deploy/managed-inference          # 部署托管推理端点
+POST   /api/undeploy                          # 删除推理部署
 POST   /api/deploy-service                    # 部署Service
 POST   /api/deploy-advanced-scaling           # 部署SGLang Router
 DELETE /api/delete-service/:serviceName       # 删除服务
@@ -91,8 +88,7 @@ DELETE /api/keda/scaledobject/:name           # 删除ScaledObject
 
 ### 9️⃣ 模型下载与存储
 
-POST   /api/download-model                    # 下载模型
-POST   /api/download-model-enhanced           # 增强下载
+POST   /api/download-model-enhanced           # 下载模型到 S3 或 FSx
 GET    /api/s3-storages                       # S3存储列表
 POST   /api/s3-storages                       # 添加S3存储
 DELETE /api/s3-storages/:name                 # 删除S3存储

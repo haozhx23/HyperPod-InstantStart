@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   Card,
@@ -11,7 +11,6 @@ import {
   message,
   Select,
   Modal,
-  Drawer,
   Tabs,
   Row,
   Col,
@@ -27,7 +26,6 @@ import {
 import {
   CloudServerOutlined,
   ReloadOutlined,
-  PlayCircleOutlined,
   CheckCircleOutlined,
   ImportOutlined,
   InfoCircleOutlined,
@@ -51,13 +49,12 @@ import {
   selectActiveCluster,
   selectClustersList,
   selectClusterLoading,
-  selectClusterError,
   selectHyperPodGroups
 } from '../store/selectors';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import AwsRegionInput, { awsRegionRules } from './AwsRegionInput';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 const { Option } = Select;
 
 /**
@@ -204,7 +201,6 @@ const ClusterManagementRedux = () => {
   const clusters = Array.isArray(clustersFromStore) ? clustersFromStore : [];
   const activeCluster = useSelector(selectActiveCluster);
   const loading = useSelector(selectClusterLoading);
-  // const error = useSelector(selectClusterError); // Unused
 
   const hyperPodGroups = useSelector(selectHyperPodGroups);
 
@@ -232,9 +228,6 @@ const ClusterManagementRedux = () => {
   // 打开弹窗时读到的 form 值，提交时与它比较
   const [loadedAddons, setLoadedAddons] = useState({});
 
-  const [form] = Form.useForm();
-  const [currentStep, setCurrentStep] = useState(0);
-
   // 打开导入弹窗时，region 默认填面板主机所在的 region；集群在别的 region 时由用户改掉
   useEffect(() => {
     if (!showImportModal || importForm.getFieldValue('awsRegion')) return;
@@ -260,7 +253,8 @@ const ClusterManagementRedux = () => {
 
       const result = await response.json();
       if (result.success) {
-        message.success(t('cluster.import.success', { name: values.eksClusterName }));
+        const hyperPod = result.detectedState.hyperPodClusters[0]?.name;
+        message.success(t(hyperPod ? 'cluster.import.successWithHyperPod' : 'cluster.import.success', { name: values.eksClusterName, hyperPod }));
         (result.warnings || []).forEach(w => message.warning(w, 10));
         setShowImportModal(false);
         importForm.resetFields();
@@ -589,7 +583,7 @@ const ClusterManagementRedux = () => {
                       loading={loading}
                       allowClear
                       showSearch
-                      optionFilterProp="children"
+                      optionFilterProp="value"
                     >
                       {clusters.map(cluster => (
                         <Option key={cluster.clusterTag} value={cluster.clusterTag}>
@@ -608,9 +602,6 @@ const ClusterManagementRedux = () => {
                         </Option>
                       ))}
                     </Select>
-                    <Tag color="blue" style={{ margin: 0, fontSize: '14px', padding: '2px 10px' }}>
-                      {clusters.length}
-                    </Tag>
                     <Button
                       size="small"
                       icon={<ReloadOutlined />}
@@ -634,11 +625,12 @@ const ClusterManagementRedux = () => {
 
                   <Row gutter={24} style={{ height: '100%' }}>
                     {/* 左侧：集群选择和管理 */}
-                    <Col xs={24} lg={10}>
+                    <Col flex="1 1 420px">
                       <div>
                         {/* 集群操作按钮 */}
                         <Space style={{ marginBottom: 16 }} wrap>
                           <Button
+                            size="small"
                             icon={<ImportOutlined />}
                             onClick={() => setShowImportModal(true)}
                           >
@@ -646,6 +638,7 @@ const ClusterManagementRedux = () => {
                           </Button>
                           {activeCluster && (
                             <Button
+                              size="small"
                               icon={<AppstoreOutlined />}
                               onClick={handleOpenAddons}
                             >
@@ -678,39 +671,39 @@ const ClusterManagementRedux = () => {
                                 <Row gutter={[16, 16]}>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>{t('cluster.info.customTag')}</Text>
+                                      <Text type="secondary">{t('cluster.info.customTag')}</Text>
                                       <br />
-                                      <Text code>{clusterTag}</Text>
+                                      <Text>{clusterTag}</Text>
                                     </div>
                                   </Col>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>{t('cluster.info.awsRegion')}</Text>
+                                      <Text type="secondary">{t('cluster.info.awsRegion')}</Text>
                                       <br />
-                                      <Text code>{region}</Text>
+                                      <Text>{region}</Text>
                                     </div>
                                   </Col>
                                 </Row>
                                 <Row gutter={[16, 16]}>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>{t('cluster.info.eksClusterName')}</Text>
+                                      <Text type="secondary">{t('cluster.info.eksClusterName')}</Text>
                                       <br />
-                                      <Text code>{eksClusterName}</Text>
+                                      <Text>{eksClusterName}</Text>
                                     </div>
                                   </Col>
                                   <Col span={12}>
                                     <div>
-                                      <Text strong>{t('cluster.info.clusterVpc')}</Text>
+                                      <Text type="secondary">{t('cluster.info.clusterVpc')}</Text>
                                       <br />
-                                      <Text code>{vpcId}</Text>
+                                      <Text>{vpcId}</Text>
                                     </div>
                                   </Col>
                                 </Row>
                                 <Row gutter={[16, 16]}>
                                   <Col span={24}>
                                     <div>
-                                      <Text strong>Grafana:</Text>
+                                      <Text type="secondary">Grafana</Text>
                                       <br />
                                       {cluster.quickLinks?.grafana ? (
                                         <a href={cluster.quickLinks.grafana} target="_blank" rel="noopener noreferrer">
@@ -731,7 +724,7 @@ const ClusterManagementRedux = () => {
 
                     {/* 右侧：Node Groups（仅在已选中集群时显示） */}
                     {activeCluster && (
-                      <Col xs={24} lg={14}>
+                      <Col flex="1 1 700px">
                         <NodeGroupManager
                           activeCluster={activeCluster}
                           refreshTrigger={refreshTrigger}

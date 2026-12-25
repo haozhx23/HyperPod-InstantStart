@@ -274,9 +274,10 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
           <Input placeholder="" />
         </Form.Item>
 
-        {/* 高级配置 - 可折叠 */}
+        {/* 高级配置 - 可折叠。forceRender：折叠着的字段也要注册，否则提交和保存时会丢掉它的值 */}
         <Collapse ghost>
           <Panel 
+            forceRender
             header={
               <Space>
                 <SettingOutlined />
@@ -319,9 +320,7 @@ const ScriptRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadi
             icon={<PlayCircleOutlined />}
             loading={loading}
             disabled={infoLoading}
-            size="large"
-            className="training-btn"
-            block
+            className="form-submit"
           >
             {t('training.script.launch')}
           </Button>

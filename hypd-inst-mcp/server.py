@@ -247,7 +247,7 @@ async def cluster_create_eks(clusterTag: str | None = None, region: str | None =
                 "clusterTag": clusterTag,
                 "region": region,
                 "estimatedTime": "8-12 minutes",
-                "tip": "Use 'cluster_get_eks_creation_status' to monitor progress, then 'cluster_switch' to switch to the new cluster"
+                "tip": f"Use cluster_get_eks_creation_status(clusterTag='{clusterTag}') to monitor progress, then 'cluster_switch' to switch to the new cluster"
             }
         else:
             return result
@@ -304,7 +304,7 @@ async def cluster_create_eks_with_cidr(
                 "region": region,
                 "cidrConfig": cidrConfig,
                 "estimatedTime": "8-12 minutes",
-                "tip": "Use 'cluster_get_eks_creation_status' to monitor progress"
+                "tip": f"Use cluster_get_eks_creation_status(clusterTag='{clusterTag}') to monitor progress"
             }
         else:
             return result
@@ -379,13 +379,14 @@ async def cluster_test_connection(eksClusterName: str, region: str) -> dict[str,
 async def cluster_import(eksClusterName: str, region: str, hyperPodClusters: str | None = None, computeSecurityGroup: str | None = None) -> dict[str, Any]:
     """导入一个已有的 EKS（+ HyperPod）集群，集群可以和面板主机不在同一个 AWS 区域
 
-    导入不会切换活跃集群；导入成功后用 cluster_switch(clusterTag) 切换。结果里的 warnings
-    列出需要注意的问题（如 EKS API endpoint 只开私有访问）。
+    导入不会切换活跃集群；导入成功后用 cluster_switch(clusterTag) 切换。结果里的
+    detectedState.hyperPodClusters 是关联的 HyperPod 集群，warnings 列出需要注意的问题
+    （如 EKS API endpoint 只开私有访问）。
 
     Args:
         eksClusterName: EKS 集群名称（导入后即为 clusterTag）
         region: 集群所在的 AWS 区域（如 us-east-1），不是面板主机的区域
-        hyperPodClusters: 关联的 HyperPod 集群名，多个用逗号分隔（可选，默认自动检测）
+        hyperPodClusters: 关联的 HyperPod 集群名（可选，默认自动检测）
         computeSecurityGroup: 计算节点安全组 ID（可选，默认自动检测）
     """
     payload = {"eksClusterName": eksClusterName, "awsRegion": region}
@@ -399,15 +400,30 @@ async def cluster_import(eksClusterName: str, region: str, hyperPodClusters: str
 
 
 @_tool()
-async def cluster_get_eks_creation_status() -> dict[str, Any]:
-    """获取正在创建的 EKS 集群状态（CloudFormation stack 状态）"""
+async def cluster_get_eks_creation_status(clusterTag: str | None = None) -> dict[str, Any]:
+    """查询 EKS 集群的创建进度。stack 建好后，由这次查询把集群登记到面板。
+
+    Args:
+        clusterTag: 要查询的集群标签。state 为 creating（进行中）、created（已建好并登记，可以切换过去）
+            或 failed（失败，原因在 error）；terminal 为 true 时不用再查。
+            省略时列出所有正在创建和创建失败的集群，不包含已建好的
+    """
     async with api_client() as client:
         response = await client.get(f"{BASE_URL}/api/cluster/creating-clusters")
-        data = response.json()
-        clusters = data.get("clusters", {})
-        if not clusters:
-            return {"success": True, "message": "No EKS clusters currently being created", "clusters": {}}
-        return {"success": True, "clusters": clusters}
+        clusters = {
+            tag: {**record, "state": "failed" if record.get("status") == "FAILED" else "creating"}
+            for tag, record in response.json()["clusters"].items()
+        }
+        if clusterTag is None:
+            return {"success": True, "clusters": clusters}
+        if clusterTag in clusters:
+            record = clusters[clusterTag]
+            return {**record, "success": True, "clusterTag": clusterTag, "terminal": record["state"] == "failed"}
+        # 登记成功后创建记录才会删除，所以在集群列表里就是建好了
+        response = await client.get(f"{BASE_URL}/api/multi-cluster/list")
+        if any(cluster.get("clusterTag") == clusterTag for cluster in response.json()["clusters"]):
+            return {"success": True, "clusterTag": clusterTag, "state": "created", "terminal": True}
+        return {"success": False, "error": f"No cluster '{clusterTag}': it is neither being created nor registered in the panel"}
 
 @_tool()
 async def hyperpod_create(
@@ -818,10 +834,10 @@ async def job_list_all(
 async def inference_deploy_container(
     deploymentCommand: str,
     gpuCount: NonNegativeInt,
+    instanceTypes: Annotated[str, Field(min_length=1)],
     dockerImage: str | None = None,
     deploymentName: str = "",
     replicas: NonNegativeInt = 1,
-    instanceTypes: str = "",
     serviceType: Literal["clusterip", "external", "modelpool"] = "clusterip",
     port: PortNumber = 8000,
     huggingFaceToken: str = "",
@@ -833,12 +849,14 @@ async def inference_deploy_container(
     """部署容器化推理服务（vLLM、SGLang 等）
 
     Args:
-        deploymentCommand: 部署命令，如 'vllm serve /s3/model --tensor-parallel-size 1'
+        deploymentCommand: 部署命令，如 'vllm serve /s3/model --tensor-parallel-size 1'。
+            服务要监听 0.0.0.0 和下面的 port：SGLang 默认是 127.0.0.1:30000，必须写 --host 0.0.0.0 --port 8000
         gpuCount: GPU 数量
+        instanceTypes: 可以调度到的机型，逗号分隔如 'ml.g5.xlarge,ml.g5.2xlarge'。
+            只能用集群里已有的机型（cluster_get_status），否则 Pod 会一直 Pending
         dockerImage: Docker 镜像（可选，省略时使用后端默认的 vLLM 镜像）
         deploymentName: 部署名称（可选，自动生成）
         replicas: 副本数（默认 1）
-        instanceTypes: 调度到指定机型，逗号分隔如 'ml.g5.xlarge,ml.g5.2xlarge'（可选）
         serviceType: 服务类型，必须是以下值之一: clusterip / external / modelpool（默认 clusterip）
         port: 容器端口（默认 8000）
         huggingFaceToken: HuggingFace Token（可选，私有模型用）
@@ -849,6 +867,7 @@ async def inference_deploy_container(
     payload = {
         "deploymentCommand": deploymentCommand,
         "gpuCount": gpuCount,
+        "instanceTypes": [t.strip() for t in instanceTypes.split(",") if t.strip()],
         "replicas": replicas,
         "serviceType": serviceType,
         "port": port,
@@ -860,8 +879,6 @@ async def inference_deploy_container(
         payload["deploymentName"] = deploymentName
     if dockerImage:
         payload["dockerImage"] = dockerImage
-    if instanceTypes:
-        payload["instanceTypes"] = [t.strip() for t in instanceTypes.split(",")]
     if huggingFaceToken:
         payload["huggingFaceToken"] = huggingFaceToken
 
@@ -875,9 +892,56 @@ async def inference_deploy_container(
                 "deploymentTag": result.get("deploymentTag"),
                 "deploymentType": result.get("deploymentType"),
                 "accessType": result.get("accessType"),
-                "tip": "Use 'inference_list_services' to check service status"
+                "tip": "The Pods are not running yet. Poll 'inference_get_deployment_status' with this deploymentTag until ready is true"
             }
         return result
+
+def _pod_problem(pod: dict[str, Any]) -> str | None:
+    """Pod 没有就绪的原因，已就绪时是 None。"""
+    status = pod.get("status", {})
+    conditions = {c["type"]: c for c in status.get("conditions", [])}
+    if conditions.get("Ready", {}).get("status") == "True":
+        return None
+    for container in status.get("initContainerStatuses", []) + status.get("containerStatuses", []):
+        state = container.get("state", {}).get("waiting") or container.get("state", {}).get("terminated") or {}
+        if state.get("reason") not in (None, "Completed", "PodInitializing", "ContainerCreating"):
+            return f"{state['reason']}: {state.get('message') or 'see the container log'}"
+    scheduled = conditions.get("PodScheduled", {})
+    if scheduled.get("status") == "False":
+        return f"{scheduled.get('reason')}: {scheduled.get('message')}"
+    return status.get("reason") or "starting"
+
+@_tool(read_only=True)
+async def inference_get_deployment_status(deploymentTag: str, clusterTag: ClusterTag | None = None) -> dict[str, Any]:
+    """查询推理部署的 Pod 是否就绪。Service 建好不代表模型可用：Pod 可能排不上节点、拉不到镜像或启动失败
+
+    ready 为 true 时才能调用模型。pods[].problem 是没有就绪的原因；"starting" 表示正在启动，
+    其余（如 Unschedulable、ImagePullBackOff、CrashLoopBackOff）等待通常不会自己恢复。
+
+    Args:
+        deploymentTag: inference_deploy_container 返回的 deploymentTag，或 Deployment 的完整名称
+    """
+    async with api_client(clusterTag) as client:
+        deployments = (await client.get(f"{BASE_URL}/api/deployments")).json()
+        if isinstance(deployments, dict):
+            return {"success": False, "error": deployments.get("error") or "Cannot list deployments"}
+        deployment = next((d for d in deployments if deploymentTag in (d["deploymentName"], d["labels"].get("deployment-tag"))), None)
+        if deployment is None:
+            return {"success": False, "error": f"Deployment {deploymentTag} not found"}
+        status = (await client.get(f"{BASE_URL}/api/v2/app-status", params={"force": "true"})).json()
+    if (status.get("errors") or {}).get("pods") or "pods" not in status:
+        return {"success": False, "error": f"Cannot list Pods: {(status.get('errors') or {}).get('pods') or status.get('error')}"}
+    pods = [pod for pod in status["pods"] if pod["metadata"].get("namespace") == deployment["namespace"]
+            and pod["metadata"].get("labels", {}).get("app") == deployment["labels"].get("app", deployment["deploymentName"])]
+    return {
+        "success": True,
+        "deploymentName": deployment["deploymentName"],
+        "ready": deployment["status"] == "Ready",
+        "replicas": deployment["replicas"],
+        "readyReplicas": deployment["readyReplicas"],
+        "serviceName": deployment["serviceName"],
+        "pods": [{"name": p["metadata"]["name"], "phase": p.get("status", {}).get("phase"), "problem": _pod_problem(p)} for p in pods],
+    }
 
 @_tool(read_only=True)
 async def inference_list_services() -> dict[str, Any]:
@@ -1002,7 +1066,7 @@ async def _inference_services(client: httpx.AsyncClient) -> list[dict[str, Any]]
     services_error = (data.get("errors") or {}).get("services")
     if services_error:
         raise ValueError(f"Cannot query inference services: {services_error}")
-    return data.get("rawServices", data.get("services", []))
+    return data.get("services", [])
 
 
 async def _proxy_model_request(
@@ -1068,7 +1132,7 @@ async def inference_call_model(
     """
     if model is not None and not model.strip():
         return {"success": False, "error": "model must be a non-empty model ID"}
-    async with api_client(timeout=120) as client:
+    async with api_client(timeout=620) as client:  # 面板最多等模型回答 600 秒
         services = await _inference_services(client)
         target = next((svc for svc in services if
             svc.get("metadata", {}).get("name") == service_name and

@@ -82,12 +82,20 @@ function verifyHandler(req, res) {
  *
  * 以前是先接受连接、再在 connection 回调里关闭，未登录的人能用两种方式让进程退出：
  * 非法的 Host 头让 `new URL()` 抛异常；被拒的连接没有 error 监听，再发一个非法帧就是未捕获错误。
- * 这里只解析查询串，不使用请求里的 Host。
+ *
+ * 浏览器建 WebSocket 时只能设置子协议这一个请求头，密钥以 `key.<base64url>` 的形式放在里面，
+ * 不放在 URL 里：URL 会被浏览器控制台和代理记进日志。见 client/src/utils/panelSocket.js。
  */
 function verifyWebSocketClient({ req }, done) {
-  const token = new URLSearchParams(req.url.split('?')[1]).get('token');
-  const access = checkAccess(token);
+  const offered = (req.headers['sec-websocket-protocol'] || '').split(',').map(name => name.trim());
+  const key = offered.find(name => name.startsWith('key.'));
+  const access = checkAccess(key && Buffer.from(key.slice(4), 'base64url').toString());
   done(access === 'ok', access === 'misconfigured' ? 503 : 401);
 }
 
-module.exports = { authMiddleware, verifyHandler, verifyWebSocketClient, getAuthConfig, safeCompare };
+/** 服务端必须从页面提出的子协议里选一个答复；不能选带密钥的那个 */
+function selectWebSocketProtocol(offered) {
+  return offered.has('instantstart') && 'instantstart';
+}
+
+module.exports = { authMiddleware, verifyHandler, verifyWebSocketClient, selectWebSocketProtocol, getAuthConfig, safeCompare };

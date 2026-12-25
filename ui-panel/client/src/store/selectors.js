@@ -2,6 +2,7 @@
  * 全局选择器文件
  * 包含跨越多个 state slices 的复杂选择器
  */
+import { createSelector } from '@reduxjs/toolkit';
 
 // 集群相关选择器
 export const selectActiveCluster = state => state.clusters.activeCluster;
@@ -59,11 +60,9 @@ export const selectClusterStatusError = state => state.clusterStatus?.error;
 export const selectClusterLastUpdate = state => state.clusterStatus?.lastUpdate;
 export const selectClusterStats = state => state.clusterStatus?.stats;
 
-// 计算集群统计信息的选择器
-export const selectCalculatedClusterStats = state => {
-  const nodes = selectClusterNodes(state);
-  const pendingGPUs = selectPendingGPUs(state);
-
+// 计算集群统计信息的选择器。节点没变时返回同一个对象：每次都返回新对象的话，
+// store 里任何变化都会让整张节点表重新渲染
+export const selectCalculatedClusterStats = createSelector([selectClusterNodes, selectPendingGPUs], (nodes, pendingGPUs) => {
   const stats = nodes.reduce((acc, node) => ({
     totalNodes: acc.totalNodes + 1,
     readyNodes: acc.readyNodes + (node.nodeReady ? 1 : 0),
@@ -86,7 +85,7 @@ export const selectCalculatedClusterStats = state => {
     ...stats,
     pendingGPUs
   };
-};
+});
 
 // 应用状态相关选择器
 export const selectAppPods = state => state.appStatus?.pods || [];

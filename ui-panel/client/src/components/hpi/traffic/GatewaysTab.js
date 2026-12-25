@@ -126,7 +126,7 @@ export default function GatewaysTab({ onTest, onDeployNew, onDeployReplacement, 
       setGws({ loading: false, loaded: true, error: null, items: r.items || [], notice: r.notice || null });
       return r;
     } catch (err) {
-      setGws({ loading: false, loaded: false, error: err.message, items: [], notice: null });
+      setGws((s) => ({ ...s, loading: false, error: err.message })); // 保留上次读到的网关
       return null;
     }
   }, []);
@@ -137,7 +137,7 @@ export default function GatewaysTab({ onTest, onDeployNew, onDeployReplacement, 
       setGig({ loading: false, error: null, data });
       return data;
     } catch (err) {
-      setGig({ loading: false, error: err.message, data: null });
+      setGig((s) => ({ ...s, loading: false, error: err.message }));
       return null;
     }
   }, []);
@@ -170,8 +170,8 @@ export default function GatewaysTab({ onTest, onDeployNew, onDeployReplacement, 
   const replaceGig = (g) => setGig((s) => ({ ...s, data: { ...s.data, items: s.data.items.map((x) => (x.id === g.id ? { ...x, ...g, members: x.members } : x)) } }));
   const gigs = gig.data ? gig.data.items : [];
   const region = gig.data ? gig.data.region : t('managedInference.hpi.traffic.thisRegion');
-  // 全局网关读不到时不分组：所有网关放进最后一组，上面写明原因
-  const { groups, standalone } = groupGateways(gws.items, gig.error ? [] : gigs);
+  // 全局网关从没读到过时不分组：所有网关放进最后一组，上面写明原因
+  const { groups, standalone } = groupGateways(gws.items, gigs);
   const listedGigs = new Set(gigs.map((x) => x.id));
   const firstLoad = (gws.loading && !gws.loaded) || (gig.loading && !gig.data && !gig.error);
 
@@ -203,16 +203,16 @@ export default function GatewaysTab({ onTest, onDeployNew, onDeployReplacement, 
           <Button size="small" type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>{t('managedInference.hpi.traffic.createGateway')}</Button>
         </Space>
       </div>
-      {gws.error ? <Alert type="error" showIcon message={gws.error} style={{ marginBottom: 12 }} /> : null}
+      {gws.error ? <Alert type={gws.loaded ? 'warning' : 'error'} showIcon message={gws.loaded ? t('managedInference.hpi.traffic.refreshFailed', { error: gws.error }) : gws.error} style={{ marginBottom: 12 }} /> : null}
       {gws.notice ? <Alert type="info" showIcon message={gws.notice} style={{ marginBottom: 12 }} /> : null}
-      {gig.error ? <Alert type="error" showIcon style={{ marginBottom: 12 }} message={t('managedInference.hpi.traffic.globalLoadFailed', { region })} description={gig.error} /> : null}
+      {gig.error ? <Alert type={gig.data ? 'warning' : 'error'} showIcon style={{ marginBottom: 12 }} message={gig.data ? t('managedInference.hpi.traffic.globalRefreshFailed', { error: gig.error }) : t('managedInference.hpi.traffic.globalLoadFailed', { region })} description={gig.data ? null : gig.error} /> : null}
       {firstLoad ? <Spin /> : (
         <>
           {groups.map((gr) => (
             <GlobalGroup key={gr.gig.id} group={gr} defaults={gig.data.presets && gig.data.presets.default} region={gig.data.region} onTest={onTest} onUpdated={replaceGig} renderGateway={renderGateway} />
           ))}
           {gws.items.length ? <Typography.Title level={5} style={{ margin: groups.length ? '20px 0 8px' : '0 0 8px' }}>
-            {gig.error ? t('managedInference.hpi.traffic.ungroupedTitle') : (
+            {!gig.data ? t('managedInference.hpi.traffic.ungroupedTitle') : (
               <>
                 {t('managedInference.hpi.traffic.standaloneTitle')}{' '}
                 <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 'normal' }}>{t('managedInference.hpi.traffic.standaloneSubtitle', { region })}</Typography.Text>

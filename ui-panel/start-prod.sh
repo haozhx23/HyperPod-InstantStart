@@ -39,10 +39,29 @@ if [ "$USE_LOCAL" = false ] && [ -z "$REMOTE_REPO" ]; then
 fi
 IMAGE_REF=$([ "$USE_LOCAL" = true ] && echo "$LOCAL_IMAGE" || echo "$REMOTE_REPO")
 
+# Kiro CLI, pinned like the tools in the Dockerfile. To upgrade, take the version and the sha256 of
+# kirocli-x86_64-linux.zip from https://prod.download.cli.kiro.dev/stable/latest/manifest.json
+KIRO_CLI_VERSION=3.14.0
+KIRO_CLI_SHA256=71ff4460f103fc482eb5e4a44906e8355b95b3ce6594f26e62f1c93744360c40
+
+install_kiro_cli() {
+  local dir status=0
+  dir=$(mktemp -d)
+  curl -fsSLo "$dir/kirocli.zip" "https://prod.download.cli.kiro.dev/stable/$KIRO_CLI_VERSION/kirocli-x86_64-linux.zip" \
+    && echo "$KIRO_CLI_SHA256  $dir/kirocli.zip" | sha256sum -c - \
+    && unzip -q "$dir/kirocli.zip" -d "$dir" \
+    && KIRO_CLI_SKIP_SETUP=1 sh "$dir/kirocli/install.sh" || status=$?
+  rm -rf "$dir"
+  return $status
+}
+
 install_cli_tools() {
   if ! command -v kiro-cli &> /dev/null; then
-    echo "📦 Installing Kiro CLI..."
-    curl -fsSL https://cli.kiro.dev/install | bash
+    echo "📦 Installing Kiro CLI $KIRO_CLI_VERSION..."
+    if ! install_kiro_cli; then
+      echo "⚠️  Kiro CLI was not installed, see the error above. The panel works without it."
+      return
+    fi
     export PATH="$HOME/.local/bin:$PATH"
     kiro-cli settings chat.defaultModel claude-opus-4.6 2>/dev/null || true
     kiro-cli settings chat.enableTodoList true 2>/dev/null || true
@@ -157,7 +176,7 @@ if [ "$USE_LOCAL" = true ]; then
     echo "   Context: $BUILD_CONTEXT"
     # Base images come from public.ecr.aws; a stale login there fails with 403.
     bash "$SCRIPT_DIR/check-base-images.sh" "$DOCKERFILE"
-    (cd "$BUILD_CONTEXT" && docker build -t "$LOCAL_IMAGE" .)
+    (cd "$BUILD_CONTEXT" && docker build --build-arg SOURCE_COMMIT="$(bash "$SCRIPT_DIR/source-commit.sh")" -t "$LOCAL_IMAGE" .)
     if ! docker image inspect "$LOCAL_IMAGE" > /dev/null 2>&1; then
       echo "❌ Build finished but image $LOCAL_IMAGE is still missing. Aborting."
       exit 1
@@ -170,11 +189,6 @@ else
   aws ecr-public get-login-password --region us-east-1 2>/dev/null | docker login --username AWS --password-stdin public.ecr.aws 2>/dev/null || true
   docker pull $REMOTE_REPO
 fi
-
-# Stop and remove old container
-echo "Stopping old container (if running)..."
-docker stop $CONTAINER_NAME 2>/dev/null || true
-docker rm $CONTAINER_NAME 2>/dev/null || true
 
 # Ensure mount source dirs exist with correct ownership (UID 1000)
 # Prevents Docker from auto-creating them as root, which breaks container writes.
@@ -197,15 +211,22 @@ if [ ! -f "$SCRIPT_DIR/client/user.env" ]; then
   exit 1
 fi
 
-# Get public IP for display
-TOKEN=$(curl -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600" 2>/dev/null)
-PUBLIC_IP=$(curl -H "X-aws-ec2-metadata-token: $TOKEN" -s http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null)
+# Get public IP for display. Not on EC2, or no public IP: no address, and no reason to stop.
+TOKEN=$(curl -sf -m 2 -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 60" || true)
+PUBLIC_IP=$(curl -sf -m 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4 || true)
+
+# Stop and remove old container. Last step before the new one starts: when anything above
+# fails, the panel that is running keeps running.
+echo "Stopping old container (if running)..."
+docker stop $CONTAINER_NAME 2>/dev/null || true
+docker rm $CONTAINER_NAME 2>/dev/null || true
 
 # Start container with runtime-only mounts
 echo "Starting container..."
 docker run -d \
   --name $CONTAINER_NAME \
   --restart unless-stopped \
+  --log-driver json-file --log-opt max-size=50m --log-opt max-file=3 \
   --network host \
   --user 1000:1000 \
   -v "$SCRIPT_DIR/config":/app/config \
@@ -229,6 +250,8 @@ echo "=========================================="
 echo "  Dashboard: http://localhost:3099"
 if [ -n "$PUBLIC_IP" ]; then
 echo "  Dashboard: http://$PUBLIC_IP:3099"
+echo "    This address is plain HTTP: the access key can be read on the way. Safer, from your computer:"
+echo "    ssh -N -L 3099:localhost:3099 $(whoami)@$PUBLIC_IP   then open http://localhost:3099"
 fi
 echo "  View logs: docker logs -f $CONTAINER_NAME"
 echo "  Stop:      docker stop $CONTAINER_NAME"

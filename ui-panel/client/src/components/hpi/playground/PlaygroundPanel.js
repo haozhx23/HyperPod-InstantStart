@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Collapse, Empty, Radio, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
-import { ApiOutlined, CloudServerOutlined, GatewayOutlined, GlobalOutlined, ReloadOutlined } from '@ant-design/icons';
+import { CloudServerOutlined, GatewayOutlined, GlobalOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import i18n, { localeTag } from '../../../i18n';
@@ -203,12 +203,11 @@ export default function PlaygroundPanel() {
           <Radio.Group
             value={kind}
             onChange={(e) => { setPickedKind(e.target.value); select({ kind: e.target.value }); }}
-            buttonStyle="solid"
-            style={{ width: '100%' }}
+            style={{ display: 'flex' }}
             aria-label={t('managedInference.hpi.playground.targetTypeAria')}
           >
             {KINDS.map((k) => (
-              <Radio.Button key={k.value} value={k.value} style={{ width: `${100 / KINDS.length}%`, textAlign: 'center' }}>
+              <Radio.Button key={k.value} value={k.value} style={{ flex: '1 1 auto', paddingInline: 8, textAlign: 'center', whiteSpace: 'nowrap' }}>
                 {k.icon} {t(k.labelKey)}
               </Radio.Button>
             ))}
@@ -218,7 +217,7 @@ export default function PlaygroundPanel() {
       <Card size="small">
         <Space direction="vertical" style={{ width: '100%' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Typography.Text strong><ApiOutlined /> {t('managedInference.hpi.playground.selectTarget')}</Typography.Text>
+            <Typography.Text strong>{t('managedInference.hpi.playground.selectTarget')}</Typography.Text>
             <Tooltip title={t('managedInference.hpi.playground.refreshTargets')}>
               <Button size="small" icon={<ReloadOutlined />} onClick={refresh} loading={!!loading[kind] || detailLoading} aria-label={t('managedInference.hpi.playground.refreshTargets')}>{t('common.action.refresh')}</Button>
             </Tooltip>

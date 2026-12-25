@@ -4,6 +4,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { getCurrentAccountId } = require('./awsHelpers');
+const { iamRoleName } = require('./iamRoleName');
+const { runAws } = require('./awsCli');
+const { deleteRoleAndPolicies } = require('./iamResources');
 
 /**
  * HyperPod Inference Operator Manager
@@ -68,10 +71,10 @@ class InferenceOperatorManager {
   // ============ IAM 资源命名规则（项目自有，方便调试和闭环清理） ============
   _roleNames(clusterTag) {
     return {
-      execution: `SageMakerHyperPodInference-${clusterTag}`,
-      alb: `HyperPodInferenceALB-${clusterTag}`,
-      keda: `HyperPodInferenceKEDA-${clusterTag}`,
-      gated: `HyperPodInferenceGated-${clusterTag}`,
+      execution: iamRoleName(`SageMakerHyperPodInference-${clusterTag}`),
+      alb: iamRoleName(`HyperPodInferenceALB-${clusterTag}`),
+      keda: iamRoleName(`HyperPodInferenceKEDA-${clusterTag}`),
+      gated: iamRoleName(`HyperPodInferenceGated-${clusterTag}`),
     };
   }
 
@@ -252,43 +255,29 @@ class InferenceOperatorManager {
 
     const { region, eksClusterName, accountId } = await this._getClusterInfo(activeClusterName);
     console.log('[InferenceOperator] Starting uninstall...');
-    const steps = [];
 
-    // Step 1: 删除 addon + 等待消失
+    // Step 1: 删除 addon + 等待消失。失败就停下：operator 还在运行时删掉它的角色，已有的端点会出错
     console.log('[InferenceOperator] Step 1: Deleting EKS addon...');
-    try {
-      const status = await this._describeAddon(eksClusterName, region);
-      if (status !== 'NOT_FOUND') {
-        await this._deleteAddon(eksClusterName, region);
-        await this._waitAddonDeleted(eksClusterName, region);
-      }
-      steps.push({ step: 'deleteAddon', status: 'deleted' });
-    } catch (e) {
-      console.warn('[InferenceOperator] deleteAddon warning:', e.message);
-      steps.push({ step: 'deleteAddon', status: 'warning', error: e.message });
-    }
+    await this._deleteAddon(eksClusterName, region);
+    await this._waitAddonDeleted(eksClusterName, region);
 
     // Step 2: 清理 IAM Roles + Policies
     console.log('[InferenceOperator] Step 2: Cleaning IAM resources...');
-    const iamResult = await this._deleteAllIamRoles(activeClusterName, accountId);
-    steps.push({ step: 'iam', ...iamResult });
+    const leftovers = await this._deleteAllIamRoles(activeClusterName, accountId);
 
     // Step 3: 清理 TLS bucket
     console.log('[InferenceOperator] Step 3: Deleting TLS S3 bucket...');
-    const bucketResult = await this._deleteTlsBucket(activeClusterName, region);
-    steps.push({ step: 'tlsBucket', ...bucketResult });
+    leftovers.push(...await this._deleteTlsBucket(activeClusterName, region));
 
     // Step 4: 清理 metadata
     console.log('[InferenceOperator] Step 4: Cleaning metadata...');
     await this._cleanMetadata(activeClusterName);
-    steps.push({ step: 'metadata', status: 'cleaned' });
 
+    if (leftovers.length > 0) {
+      return { success: false, message: `Inference Operator was uninstalled, but these resources were not deleted: ${leftovers.join('; ')}` };
+    }
     console.log('[InferenceOperator] Uninstall complete');
-    return {
-      success: true,
-      message: 'Inference Operator uninstalled successfully',
-      steps,
-    };
+    return { success: true, message: 'Inference Operator uninstalled successfully' };
   }
 
   // ================================================================
@@ -380,9 +369,11 @@ class InferenceOperatorManager {
   }
 
   async _deleteAddon(eksClusterName, region) {
-    await execAsync(
-      `aws eks delete-addon --cluster-name ${eksClusterName} --addon-name ${InferenceOperatorManager.ADDON_NAME} --region ${region} 2>/dev/null || true`
-    );
+    try {
+      await runAws(['eks', 'delete-addon', '--cluster-name', eksClusterName, '--addon-name', InferenceOperatorManager.ADDON_NAME, '--region', region]);
+    } catch (error) {
+      if (!error.message.includes('ResourceNotFoundException')) throw error;
+    }
   }
 
   async _waitAddonActive(eksClusterName, region) {
@@ -565,7 +556,7 @@ class InferenceOperatorManager {
     // aws-fsx-csi-driver / aws-mountpoint-s3-csi-driver 需要 SA role
     // 复用项目 `SM_HP_FSX_CSI_ROLE_<eks>` / `SM_HP_S3_CSI_ROLE_<eks>` 命名（管理级 managedFeaturesManager 已有模式）
     if (dep.name === 'aws-fsx-csi-driver') {
-      const roleName = `SM_HP_FSX_CSI_ROLE_${eksClusterName}`;
+      const roleName = iamRoleName(`SM_HP_FSX_CSI_ROLE_${eksClusterName}`);
       // eksctl 创建 IAM service account（只创建 role）
       await execAsync(
         `eksctl create iamserviceaccount --name fsx-csi-controller-sa --namespace kube-system --override-existing-serviceaccounts --cluster ${eksClusterName} --attach-policy-arn ${InferenceOperatorManager.MANAGED_FSX_FULL_ACCESS} --role-name ${roleName} --region ${region} --approve --role-only 2>/dev/null || true`
@@ -578,7 +569,7 @@ class InferenceOperatorManager {
     }
 
     if (dep.name === 'aws-mountpoint-s3-csi-driver') {
-      const roleName = `SM_HP_S3_CSI_ROLE_${eksClusterName}`;
+      const roleName = iamRoleName(`SM_HP_S3_CSI_ROLE_${eksClusterName}`);
       const policyName = `S3MountpointAccessPolicy-${eksClusterName}`;
       // 创建宽松 S3 权限 policy（集群级，允许挂任意 bucket）
       const policyDoc = JSON.stringify({
@@ -862,87 +853,17 @@ class InferenceOperatorManager {
     return roleArn;
   }
 
+  /** @returns {Promise<string[]>} 没能删除的角色、策略和原因 */
   async _deleteAllIamRoles(clusterTag, accountId) {
     const names = this._roleNames(clusterTag);
     const policyNames = this._policyNames(clusterTag);
-    const deleted = [];
-
-    // Execution Role (只挂托管 policy，直接 detach + delete)
-    await this._detachManagedAndDeleteRole(names.execution, [InferenceOperatorManager.MANAGED_INFERENCE_ACCESS], [], deleted);
-
-    // ALB Role（挂自有 policy）
-    await this._detachManagedAndDeleteRole(
-      names.alb,
-      [],
-      [`arn:aws:iam::${accountId}:policy/${policyNames.alb}`],
-      deleted
-    );
-
-    // KEDA Role（挂自有 policy）
-    await this._detachManagedAndDeleteRole(
-      names.keda,
-      [],
-      [`arn:aws:iam::${accountId}:policy/${policyNames.keda}`],
-      deleted
-    );
-
-    // Gated Role（只挂托管 policy）
-    await this._detachManagedAndDeleteRole(
-      names.gated,
-      [InferenceOperatorManager.MANAGED_GATED_MODEL_ACCESS],
-      [],
-      deleted
-    );
-
-    return { success: true, deleted };
-  }
-
-  /**
-   * Detach 指定 policies（托管 + 自有） → delete role → delete 自有 policies
-   */
-  async _detachManagedAndDeleteRole(roleName, managedPolicyArns, ownPolicyArns, deletedLog) {
-    // 检查 role 是否存在
-    let exists = false;
-    try {
-      await execAsync(`aws iam get-role --role-name ${roleName} --query 'Role.Arn' --output text 2>/dev/null`);
-      exists = true;
-    } catch {
-      deletedLog.push({ role: roleName, status: 'not_found' });
-      return;
+    const leftovers = [];
+    for (const [key, roleName] of Object.entries(names)) {
+      // execution 和 gated 只挂 AWS 托管策略，没有自己的策略
+      const ownPolicies = policyNames[key] ? [`arn:aws:iam::${accountId}:policy/${policyNames[key]}`] : [];
+      leftovers.push(...await deleteRoleAndPolicies(roleName, ownPolicies));
     }
-    if (!exists) return;
-
-    // Detach 所有 policy
-    for (const arn of [...managedPolicyArns, ...ownPolicyArns]) {
-      await execAsync(`aws iam detach-role-policy --role-name ${roleName} --policy-arn ${arn} 2>/dev/null || true`);
-    }
-    // 兜底：detach 所有 attached policy（防遗漏）
-    try {
-      const { stdout } = await execAsync(`aws iam list-attached-role-policies --role-name ${roleName} --query 'AttachedPolicies[].PolicyArn' --output json`);
-      const attached = JSON.parse(stdout.trim() || '[]');
-      for (const arn of attached) {
-        await execAsync(`aws iam detach-role-policy --role-name ${roleName} --policy-arn ${arn} 2>/dev/null || true`);
-      }
-    } catch {}
-    // 兜底：删除所有 inline policy
-    try {
-      const { stdout } = await execAsync(`aws iam list-role-policies --role-name ${roleName} --query 'PolicyNames' --output json`);
-      const inlines = JSON.parse(stdout.trim() || '[]');
-      for (const name of inlines) {
-        await execAsync(`aws iam delete-role-policy --role-name ${roleName} --policy-name ${name} 2>/dev/null || true`);
-      }
-    } catch {}
-
-    // Delete role
-    await execAsync(`aws iam delete-role --role-name ${roleName} 2>/dev/null || true`);
-    deletedLog.push({ role: roleName, status: 'deleted' });
-    console.log(`[InferenceOperator][iam] Deleted role: ${roleName}`);
-
-    // Delete own policies
-    for (const arn of ownPolicyArns) {
-      await execAsync(`aws iam delete-policy --policy-arn ${arn} 2>/dev/null || true`);
-      deletedLog.push({ policy: arn, status: 'deleted' });
-    }
+    return leftovers;
   }
 
   // ================================================================
@@ -962,9 +883,11 @@ class InferenceOperatorManager {
       console.log(`[InferenceOperator][bucket] Metadata has ${existing} but bucket is gone, recreating`);
     }
 
-    // 生成新 bucket 名（必须 hyperpod-tls-* 前缀，符合托管 policy 的 resource 约束）
+    // 生成新 bucket 名（必须 hyperpod-tls-* 前缀，符合托管 policy 的 resource 约束）。
+    // bucket 名最长 63 个字符，不能有下划线；集群名过长时截断，靠随机后缀区分
     const rand = crypto.randomBytes(3).toString('hex'); // 6 hex chars
-    const bucket = `hyperpod-tls-${accountId}-${clusterTag}-${rand}`.toLowerCase();
+    const prefix = `hyperpod-tls-${accountId}-${clusterTag}`.toLowerCase().replaceAll('_', '-').slice(0, 63 - 1 - rand.length);
+    const bucket = `${prefix}-${rand}`;
 
     // 创建 bucket（区域处理：us-east-1 不能指定 LocationConstraint）
     if (region === 'us-east-1') {
@@ -993,32 +916,28 @@ class InferenceOperatorManager {
     }
   }
 
+  /** @returns {Promise<string[]>} 没能删除的 bucket 和原因 */
   async _deleteTlsBucket(clusterTag, region) {
     const bucket = this._readMetadataField(clusterTag, 'tlsBucket');
-    if (!bucket) {
-      return { status: 'no_bucket_in_metadata' };
-    }
-    const exists = await this._bucketExists(bucket, region);
-    if (!exists) {
-      return { status: 'bucket_not_found', bucket };
-    }
+    if (!bucket) return [];
+
+    // 删除所有对象 + 版本。这几步没有对象可删时也会报错；没删干净的话，下面的 delete-bucket 会失败
+    await execAsync(`aws s3 rm s3://${bucket} --recursive --region ${region} 2>/dev/null || true`);
+    // 清理所有版本（非版本化桶此命令仍可执行）
+    await execAsync(
+      `aws s3api delete-objects --bucket ${bucket} --region ${region} --delete "$(aws s3api list-object-versions --bucket ${bucket} --region ${region} --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null)" 2>/dev/null || true`
+    );
+    await execAsync(
+      `aws s3api delete-objects --bucket ${bucket} --region ${region} --delete "$(aws s3api list-object-versions --bucket ${bucket} --region ${region} --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null)" 2>/dev/null || true`
+    );
     try {
-      // 删除所有对象 + 版本
-      await execAsync(`aws s3 rm s3://${bucket} --recursive --region ${region} 2>/dev/null || true`);
-      // 清理所有版本（非版本化桶此命令仍可执行）
-      await execAsync(
-        `aws s3api delete-objects --bucket ${bucket} --region ${region} --delete "$(aws s3api list-object-versions --bucket ${bucket} --region ${region} --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null)" 2>/dev/null || true`
-      );
-      await execAsync(
-        `aws s3api delete-objects --bucket ${bucket} --region ${region} --delete "$(aws s3api list-object-versions --bucket ${bucket} --region ${region} --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json 2>/dev/null)" 2>/dev/null || true`
-      );
-      // 删除 bucket
-      await execAsync(`aws s3api delete-bucket --bucket ${bucket} --region ${region}`);
+      await runAws(['s3api', 'delete-bucket', '--bucket', bucket, '--region', region]);
       console.log(`[InferenceOperator][bucket] Deleted TLS bucket: ${bucket}`);
-      return { status: 'deleted', bucket };
-    } catch (e) {
-      console.warn(`[InferenceOperator][bucket] Failed to delete ${bucket}: ${e.message}`);
-      return { status: 'error', bucket, error: e.message };
+      return [];
+    } catch (error) {
+      if (error.message.includes('NoSuchBucket')) return [];
+      console.error(`[InferenceOperator][bucket] Failed to delete ${bucket}: ${error.message}`);
+      return [`bucket ${bucket} (${error.message})`];
     }
   }
 

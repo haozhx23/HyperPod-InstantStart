@@ -2,8 +2,8 @@ const { runAws } = require('./awsCli');
 const fs = require('fs-extra');
 const path = require('path');
 const { getCurrentAccountId } = require('./awsHelpers');
-const MetadataUtils = require('./metadataUtils');
 const { getEffectiveRegion } = require('./regionResolver');
+const { iamRoleName } = require('./iamRoleName');
 
 /**
  * HyperPod Karpenter 安装管理器
@@ -47,7 +47,7 @@ class HyperPodKarpenterInstaller {
       await fs.appendFile(logFile, `Account ID: ${accountId}\n\n`);
       
       // 1. 创建 IAM Role
-      const roleName = `hyperpod-karpenter-role-${clusterTag}`;
+      const roleName = iamRoleName(`hyperpod-karpenter-role-${clusterTag}`);
       await fs.appendFile(logFile, `Step 1: Creating IAM Role: ${roleName}\n`);
       
       const trustPolicy = {

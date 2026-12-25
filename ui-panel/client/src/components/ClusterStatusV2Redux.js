@@ -15,7 +15,6 @@ import {
   Spin,
   Alert,
   Modal,
-  Form,
   Select,
   Typography
 } from 'antd';
@@ -96,7 +95,7 @@ const ClusterStatusV2Redux = () => {
       }
       
       console.log('[ClusterStatus] Refreshing for event:', eventType);
-      dispatch(refreshClusterData());
+      dispatch(refreshClusterData({ force: true }));
     };
     
     const unsubscribe = resourceEventBus.subscribe('cluster-status', refreshCallback);
@@ -111,7 +110,7 @@ const ClusterStatusV2Redux = () => {
   // 手动刷新
   const handleRefresh = useCallback(async () => {
     try {
-      await dispatch(refreshClusterData()).unwrap();
+      await dispatch(refreshClusterData({ force: true })).unwrap();
       message.success(t('clusterStatus.refresh.success'));
     } catch (error) {
       console.error('Error refreshing cluster status:', error);
@@ -392,18 +391,16 @@ const ClusterStatusV2Redux = () => {
       title: t('clusterStatus.column.nodeName'),
       dataIndex: 'nodeName',
       key: 'nodeName',
-      width: '22%',
+      width: 240,
       render: (text, record) => (
-        <div>
-          <Space>
-            <ClusterOutlined />
-            <span style={{ fontFamily: 'monospace' }}>{text}</span>
-            {!record.nodeReady && (
-              <Tooltip title={t('clusterStatus.state.notReadyTooltip')}>
-                <WarningOutlined style={{ color: 'var(--theme-warning-text)' }} />
-              </Tooltip>
-            )}
-          </Space>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <ClusterOutlined />
+          <Text ellipsis={{ tooltip: text }} style={{ minWidth: 0, fontFamily: 'monospace', fontSize: 12 }}>{text}</Text>
+          {!record.nodeReady && (
+            <Tooltip title={t('clusterStatus.state.notReadyTooltip')}>
+              <WarningOutlined style={{ color: 'var(--theme-warning-text)' }} />
+            </Tooltip>
+          )}
         </div>
       ),
     },
@@ -411,9 +408,9 @@ const ClusterStatusV2Redux = () => {
       title: t('common.field.instanceType'),
       dataIndex: 'instanceType',
       key: 'instanceType',
-      width: '13%',
+      width: 125,
       render: (text) => (
-        <span style={{ fontFamily: 'monospace', fontSize: '13px' }}>
+        <span style={{ fontFamily: 'monospace', fontSize: 12 }}>
           {text && text !== 'Unknown' ? text : '-'}
         </span>
       ),
@@ -421,7 +418,7 @@ const ClusterStatusV2Redux = () => {
     {
       title: t('clusterStatus.column.capacityType'),
       key: 'capacityType',
-      width: '12%',
+      width: 140,
       render: (_, record) => {
         const labels = record.labels || {};
         
@@ -434,7 +431,7 @@ const ClusterStatusV2Redux = () => {
           const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : t('clusterStatus.capacity.onDemand');
           return (
             <div>
-              <Tag color="#fa8c16">HyperPod Karpenter</Tag>
+              <Tag color="magenta">HyperPod Karpenter</Tag>
               <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
                 {typeLabel}
               </div>
@@ -448,7 +445,7 @@ const ClusterStatusV2Redux = () => {
           const typeLabel = capacityType === 'spot' ? 'Spot' : capacityType === 'training-plan' ? 'FTP' : t('clusterStatus.capacity.onDemand');
           return (
             <div>
-              <Tag color="#722ed1">HyperPod</Tag>
+              <Tag color="purple">HyperPod</Tag>
               {capacityType && (
                 <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
                   {typeLabel}
@@ -464,7 +461,7 @@ const ClusterStatusV2Redux = () => {
           const capacityType = labels['eks.amazonaws.com/capacityType'] || 'ON_DEMAND';
           return (
             <div>
-              <Tag color="#1890ff">EKS NodeGroup</Tag>
+              <Tag color="blue">EKS NodeGroup</Tag>
               <div style={{ fontSize: '11px', color: 'var(--theme-text-secondary)', marginTop: 2 }}>
                 {capacityType === 'SPOT' ? 'Spot' : t('clusterStatus.capacity.onDemand')}
               </div>
@@ -473,13 +470,13 @@ const ClusterStatusV2Redux = () => {
         }
 
         // 未知类型
-        return <Tag color="#8c8c8c">{t('common.state.unknown')}</Tag>;
+        return <Tag>{t('common.state.unknown')}</Tag>;
       },
     },
     {
       title: t('clusterStatus.column.groupPool'),
       key: 'groupPool',
-      width: '13%',
+      width: 110,
       render: (_, record) => {
         const labels = record.labels || {};
 
@@ -502,7 +499,7 @@ const ClusterStatusV2Redux = () => {
     {
       title: t('clusterStatus.column.gpuUsage'),
       key: 'gpuUsage',
-      width: '20%',
+      width: 130,
       render: (_, record) => {
         const { acceleratorUnit, lnc, totalGPU = 0, usedGPU = 0, availableGPU = 0, allocatableGPU = 0, pendingGPU = 0 } = record;
         const percentage = totalGPU > 0 ? (usedGPU / totalGPU) * 100 : 0;
@@ -542,7 +539,7 @@ const ClusterStatusV2Redux = () => {
     {
       title: t('common.field.status'),
       key: 'status',
-      width: '10%',
+      width: 110,
       render: (_, record) => {
         const { totalGPU = 0, availableGPU = 0, error, nodeReady, unschedulable } = record;
 
@@ -591,10 +588,8 @@ const ClusterStatusV2Redux = () => {
       title: 'HAMi',
       key: 'hami',
       align: 'center',
-      width: '6%',
+      width: 64,
       render: (_, record) => {
-        const labels = record.labels || {};
-        
         // 只对 GPU 节点显示（排除 CPU 节点、Neuron 节点和 Karpenter 控制节点）
         const isGPUNode = record.acceleratorUnit === 'gpu' && 
                           !record.nodeName.includes('karpenter-controller');
@@ -607,6 +602,7 @@ const ClusterStatusV2Redux = () => {
               type="text"
               size="small" 
               icon={<PartitionOutlined />}
+              aria-label={t('clusterStatus.hami.configureTooltip')}
               onClick={() => handlePartitionClick(record)}
             />
           </Tooltip>
@@ -617,7 +613,7 @@ const ClusterStatusV2Redux = () => {
       title: t('clusterStatus.column.action'),
       key: 'action',
       align: 'center',
-      width: '10%',
+      width: 80,
       render: (_, record) => {
         const labels = record.labels || {};
         const isHyperPod = labels['sagemaker.amazonaws.com/compute-type'] === 'hyperpod';
@@ -631,6 +627,7 @@ const ClusterStatusV2Redux = () => {
                 type="text"
                 size="small"
                 icon={<RollbackOutlined />}
+                aria-label={t('clusterStatus.nodeOps.title')}
                 onClick={() => handleNodeActionClick(record)}
               />
             </Tooltip>
@@ -662,8 +659,8 @@ const ClusterStatusV2Redux = () => {
           const unit = t(acceleratorUnitKey(group.unit));
           const requested = group.used + group.pending;
           return (
-            <Row key={`${group.unit}:${group.lnc}`} gutter={16} style={{ marginBottom: 16 }}>
-              <Col span={4}>
+            <Row key={`${group.unit}:${group.lnc}`} gutter={[16, 16]} style={{ marginBottom: 16 }}>
+              <Col xs={8} lg={4}>
                 {index === 0 && (
                   <Card size="small" style={{ height: '100%' }}>
                     <Statistic
@@ -672,7 +669,7 @@ const ClusterStatusV2Redux = () => {
                       suffix={`/ ${clusterStats.totalNodes}`}
                       prefix={<ClusterOutlined />}
                       valueStyle={{
-                        color: clusterStats.readyNodes === clusterStats.totalNodes ? '#52c41a' : '#faad14'
+                        color: clusterStats.readyNodes === clusterStats.totalNodes ? 'var(--theme-success-text)' : 'var(--theme-warning-text)'
                       }}
                     />
                     {clusterStats.errorNodes > 0 && (
@@ -683,7 +680,7 @@ const ClusterStatusV2Redux = () => {
                   </Card>
                 )}
               </Col>
-              <Col span={4}>
+              <Col xs={8} lg={4}>
                 <Card size="small" style={{ height: '100%' }}>
                   <Statistic
                     title={
@@ -702,7 +699,6 @@ const ClusterStatusV2Redux = () => {
                       </span>
                     }
                     value={group.total}
-                    valueStyle={{ color: 'var(--theme-info-text)' }}
                   />
                   {group.allocatable !== group.total && (
                     <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)', marginTop: 4 }}>
@@ -711,42 +707,40 @@ const ClusterStatusV2Redux = () => {
                   )}
                 </Card>
               </Col>
-              <Col span={4}>
+              <Col xs={8} lg={4}>
                 <Card size="small" style={{ height: '100%' }}>
                   <Statistic
                     title={t('clusterStatus.stats.requestedGpus', { unit })}
                     value={requested}
                     valueStyle={{
                       color: requested > group.total
-                        ? 'var(--theme-error-text)' : 'var(--theme-text-secondary)'
+                        ? 'var(--theme-error-text)' : undefined
                     }}
                   />
                 </Card>
               </Col>
-              <Col span={4}>
+              <Col xs={8} lg={4}>
                 <Card size="small" style={{ height: '100%' }}>
                   <Statistic
                     title={t('clusterStatus.stats.usedGpus', { unit })}
                     value={group.used}
-                    valueStyle={{ color: 'var(--theme-error-text)' }}
                   />
                 </Card>
               </Col>
-              <Col span={4}>
+              <Col xs={8} lg={4}>
                 <Card size="small" style={{ height: '100%' }}>
                   <Statistic
                     title={t('clusterStatus.stats.availableGpus', { unit })}
                     value={group.available}
-                    valueStyle={{ color: 'var(--theme-success-text)' }}
                   />
                 </Card>
               </Col>
-              <Col span={4}>
+              <Col xs={8} lg={4}>
                 <Card size="small" style={{ height: '100%' }}>
                   <Statistic
                     title={t('clusterStatus.stats.pendingGpus', { unit })}
                     value={group.pending}
-                    valueStyle={{ color: 'var(--theme-warning-text)' }}
+                    valueStyle={group.pending > 0 ? { color: 'var(--theme-warning-text)' } : undefined}
                   />
                 </Card>
               </Col>
@@ -829,6 +823,7 @@ const ClusterStatusV2Redux = () => {
           rowKey="nodeName"
           size="small"
           sticky
+          scroll={{ x: 1000 }} // sum of the column widths; narrower than this, scroll instead of overlapping
           pagination={false}
           locale={{
             emptyText: loading

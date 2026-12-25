@@ -47,21 +47,32 @@ Use the existing workspace deployment procedure and `CAPABILITY_NAMED_IAM`. No a
 
 An existing workspace receives the new permissions only when its CloudFormation stack is updated with this template. Keep its existing parameter values when updating. Editing or pulling repository files does not change a deployed IAM role.
 
+The preserved role and profile names allow the permissions to be updated without intentionally replacing those resources. Any customer-added policies remain outside this template's control and should be considered when checking the deployed role's effective permissions.
+
 ### Check for instance replacement before you update
 
-**Updating the stack can delete the workspace instance and everything on it.** `LatestUbuntu2204AMI` is an SSM parameter, and CloudFormation [uses its latest value on every stack update](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-supplied-parameter-types.html), even if you keep the existing parameter value. If a newer Ubuntu AMI has been published, the update replaces the EC2 instance. The root volume is deleted with it, including the cluster metadata in `managed_clusters_info`, the panel access key, the kubeconfig and any local code.
+**An update can replace the workspace instance if the stack was created with an earlier version of this template.** Look at the value of `LatestUbuntu2204AMI` in the stack parameters. If it contains `/stable/current/`, CloudFormation [uses its latest value on every stack update](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-supplied-parameter-types.html), even if you keep the existing parameter value. A newer Ubuntu AMI then replaces the EC2 instance with an empty one. The cluster metadata in `managed_clusters_info`, the panel access key, the kubeconfig and any local code are on the root volume of the old instance.
 
-1. Create a change set. Do not update the stack directly.
-2. Find `EC2Instance` in the change set. If its **Replacement** value is `True` or `Conditional`, do not execute the change set.
-3. To get the new permissions and keep the instance, save the AMI ID that the instance uses now in your own SSM parameter:
+The default is now a dated path, which always returns the same AMI. A stack that uses a dated path keeps its instance as long as you keep the parameter value.
+
+1. If the parameter value contains `/stable/current/`, save the AMI ID that the instance uses now in your own SSM parameter:
 
    ```bash
    aws ssm put-parameter --name /instantstart/workspace-ami --type String --data-type aws:ec2:image --value <current AMI ID>
    ```
 
-4. Create a new change set with `LatestUbuntu2204AMI` set to `/instantstart/workspace-ami`, and check `EC2Instance` again before you execute it.
+2. Create a change set. Do not update the stack directly. If you did step 1, set `LatestUbuntu2204AMI` to `/instantstart/workspace-ami`. Keep the other parameter values.
+3. Find `EC2Instance` in the change set and look at the properties that change. If `ImageId` is one of them, do not execute the change set, because it replaces the instance. A change of `UserData` does not replace the instance: its root volume is an EBS volume, so CloudFormation [restarts the instance](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-ec2-instance.html#cfn-ec2-instance-userdata).
+4. Execute the change set at a time when the panel can be unavailable for a few minutes.
 
-The preserved role and profile names allow the permissions to be updated without intentionally replacing those resources. Any customer-added policies remain outside this template's control and should be considered when checking the deployed role's effective permissions.
+If an update replaces the instance anyway, the template keeps the old instance (`UpdateReplacePolicy: Retain`). The old instance keeps running and is charged until you delete it. Copy your data to the new instance yourself.
+
+### Other changes for existing workspaces
+
+An update from an earlier version of this template also has these effects:
+
+- The instance accepts only IMDSv2 requests. Your own scripts on the instance must send a token when they call `http://169.254.169.254`.
+- If `KeyPairName` is empty, port 22 is closed. Connect with SSM Session Manager.
 
 ## Permission troubleshooting
 

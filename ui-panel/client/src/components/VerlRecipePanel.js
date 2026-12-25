@@ -264,8 +264,7 @@ const VerlRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading
             icon={<PlayCircleOutlined />}
             loading={loading}
             disabled={infoLoading}
-            size="large"
-            block
+            className="form-submit"
           >
             {t('verl.launch')}
           </Button>

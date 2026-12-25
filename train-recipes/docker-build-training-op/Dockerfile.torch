@@ -20,7 +20,8 @@ RUN pip install hyperpod-elastic-agent==1.1.3
 # - datasets：ms-swift 3.12.6 要求 >=3.0,<4.0，取 3.x 最新的 3.6.0
 # - deepspeed：LlamaFactory requirements/deepspeed.txt 的上限 0.18.4
 RUN pip install deepspeed==0.18.4 transformers==4.57.1 datasets==3.6.0
-RUN pip install "mlflow>=3.0.0" "sagemaker-mlflow>=0.2.0"
+# sagemaker-mlflow 0.7.0 用到 importlib_metadata 却没有声明，mlflow 3.19 起也不再带入它；缺了它 mlflow 不认 tracking server ARN
+RUN pip install "mlflow>=3.0.0" "sagemaker-mlflow>=0.2.0" importlib_metadata
 RUN pip install PyYAML msgspec
 
 # 仓库已改名为 LlamaFactory，目录名保持 LLaMA-Factory（lmf_recipe_dist_run.sh 按这个路径找 launcher）。

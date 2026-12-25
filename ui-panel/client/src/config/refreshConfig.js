@@ -103,6 +103,30 @@ export const REFRESH_CONFIG = {
         { components: ['all'], delay: 10000 }
       ]
     },
+    'router-delete': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
+    'sglang-router-deploy': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
+    'advanced-scaling-deploy': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
+    'keda-deploy': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
+    'keda-scaling-deploy': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
+    'keda-delete': {
+      immediate: ['app-status', 'pods-services'],
+      delayed: [{ components: ['all'], delay: 5000 }]
+    },
     'pod-assign': {
       immediate: ['app-status', 'pods-services'],
       delayed: [
@@ -120,6 +144,12 @@ export const REFRESH_CONFIG = {
       immediate: ['nodegroup-manager', 'cluster-status', 'app-status'],
       delayed: [
         { components: ['all'], delay: 5000 } // HyperPod创建状态更新
+      ]
+    },
+    'hyperpod-delete': {
+      immediate: ['nodegroup-manager', 'cluster-status', 'app-status'],
+      delayed: [
+        { components: ['all'], delay: 5000 }
       ]
     },
     'nodegroup-create': {

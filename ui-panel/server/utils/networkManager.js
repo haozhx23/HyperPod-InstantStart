@@ -1,4 +1,3 @@
-const { execAsync: exec } = require('./exec');
 const { runAws } = require('./awsCli');
 
 // Import existing subnet managers

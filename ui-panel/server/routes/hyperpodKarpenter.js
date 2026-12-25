@@ -12,7 +12,7 @@ const express = require('express');
 const router = express.Router();
 const HyperPodKarpenterManager = require('../utils/hyperpodKarpenterManager');
 const HyperPodKarpenterInstaller = require('../utils/hyperpodKarpenterInstaller');
-const { collectInvalid, collectPresent, rejectInvalid } = require('../utils/validateInput');
+const { collectInvalid, rejectInvalid } = require('../utils/validateInput');
 
 let clusterManager = null;
 

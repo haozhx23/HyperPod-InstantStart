@@ -28,7 +28,7 @@ export default function ThemeModeToggle({ size = 'small' }) {
         aria-label={t('shell.theme.aria', { mode: label })}
         onClick={() => setMode(NEXT_MODE[mode] || 'light')}
         style={{
-          color: 'rgba(255, 255, 255, 0.9)',
+          color: 'var(--theme-header-text)',
           backgroundColor: 'transparent',
           display: 'inline-flex',
           alignItems: 'center',

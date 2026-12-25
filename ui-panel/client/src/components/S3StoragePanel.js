@@ -1,4 +1,4 @@
-import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
+import React, { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { List, Space, Typography, Spin, Empty, Tag, message } from 'antd';
 import { FolderOutlined, FileOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -15,7 +15,12 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
   const [loadError, setLoadError] = useState(null);
   const [lastRefresh, setLastRefresh] = useState(null);
 
+  // 只采用最近一次请求的结果：切换存储之后，前一个存储的内容可能才返回
+  const latestRequest = useRef(0);
+
   const fetchS3Data = async () => {
+    const request = ++latestRequest.current;
+    const outdated = () => request !== latestRequest.current;
     try {
       setLoading(true);
       if (onLoadingChange) onLoadingChange(true);
@@ -31,6 +36,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
       clearTimeout(timeoutId);
       
       const result = await response.json();
+      if (outdated()) return;
       
       if (result.success) {
         setS3Data(result.data || []);
@@ -44,6 +50,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
         setBucketInfo(null);
       }
     } catch (error) {
+      if (outdated()) return;
       if (error.name === 'AbortError') {
         console.warn('S3 data fetch timeout');
         message.warning(t('storage.contents.fetchTimeout'));
@@ -57,8 +64,10 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
         setBucketInfo(null);
       }
     } finally {
-      setLoading(false);
-      if (onLoadingChange) onLoadingChange(false);
+      if (!outdated()) {
+        setLoading(false);
+        if (onLoadingChange) onLoadingChange(false);
+      }
     }
   };
 
@@ -116,14 +125,14 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
   };
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', padding: '16px' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
       {/* Bucket info 信息条（仅在有数据时显示） */}
       {bucketInfo && (
         <div style={{ marginBottom: '16px', flexShrink: 0 }}>
-          <div style={{ backgroundColor: 'var(--theme-info-bg)', border: '1px solid var(--theme-info-border)', borderRadius: '4px', padding: '8px 12px' }}>
+          <div style={{ backgroundColor: 'var(--theme-bg-stat)', borderRadius: 'var(--theme-card-radius)', padding: '8px 12px' }}>
             <Space split={<span style={{ color: 'var(--theme-border-secondary)' }}>|</span>} wrap>
               <Text>
-                <strong>{t('storage.contents.bucket')}</strong> <span style={{ color: 'var(--theme-info-text)' }}>{bucketInfo.bucket}</span>
+                <strong>{t('storage.contents.bucket')}</strong> {bucketInfo.bucket}
               </Text>
               <Text>
                 <strong>{t('storage.contents.region')}</strong> {bucketInfo.region || t('common.state.unknown')}
@@ -159,7 +168,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
               image={Empty.PRESENTED_IMAGE_SIMPLE}
             />
           ) : (
-          <div style={{ flex: 1, overflow: 'auto', paddingRight: '8px' }}>
+          <div style={{ flex: 1, overflow: 'auto' }}>
             <div style={{ height: '100%', overflow: 'auto' }}>
               <List
                 dataSource={s3Data}
@@ -169,9 +178,9 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
                     style={{ 
                       padding: '12px 16px',
                       border: '1px solid var(--theme-border)',
-                      borderRadius: '6px',
+                      borderRadius: 'var(--theme-card-radius)',
                       marginBottom: '8px',
-                      backgroundColor: 'var(--theme-bg-subtle)'
+                      backgroundColor: 'var(--theme-bg-surface)'
                     }}
                   >
                     <List.Item.Meta
@@ -186,7 +195,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
                       }
                       description={
                         <Space direction="vertical" size="small">
-                          {item.size && (
+                          {item.size > 0 && (
                             <Text style={{ fontSize: '12px' }}>
                               <strong>{t('storage.contents.size')}</strong> {formatFileSize(item.size)}
                             </Text>

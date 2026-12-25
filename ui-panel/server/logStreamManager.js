@@ -19,6 +19,9 @@ const kubectlContext = require('./utils/kubectlContext');
 const LOGS_BASE_DIR = path.join(__dirname, '..', 'logs');
 const LOGS_BASE_RESOLVED = path.resolve(LOGS_BASE_DIR);
 
+// 日志文件合计的上限
+const MAX_LOG_BYTES = 1024 ** 3;
+
 /**
  * K8s 资源名遵循 RFC 1123（小写字母数字与 `.`、`-`），这里的白名单是它的超集。
  * 目的不是校验名字是否合法，而是让参数不可能构成路径分隔符。
@@ -80,6 +83,29 @@ function ensureLogDirectory(jobName, podName, scope) {
     fs.mkdirSync(jobLogDir, { recursive: true });
   }
   return logFilePath;
+}
+
+/** 日志文件合计超过上限时，从最久没有更新的开始删。最新的一个总是保留。 */
+function trimLogFiles(maxBytes = MAX_LOG_BYTES) {
+  if (!fs.existsSync(LOGS_BASE_RESOLVED)) return;
+  const files = fs.readdirSync(LOGS_BASE_RESOLVED, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.log'))
+    .map(entry => {
+      const file = path.join(entry.parentPath, entry.name);
+      const { size, mtimeMs } = fs.statSync(file);
+      return { file, size, mtimeMs };
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  let kept = files[0]?.size ?? 0;
+  for (const { file, size } of files.slice(1)) {
+    if (kept + size <= maxBytes) {
+      kept += size;
+      continue;
+    }
+    fs.rmSync(file);
+    console.log(`[logs] Removed ${path.relative(LOGS_BASE_RESOLVED, file)}: saved Pod logs exceed ${maxBytes} bytes`);
+  }
 }
 
 /**
@@ -207,5 +233,6 @@ module.exports = {
   LOGS_BASE_DIR,
   ensureLogDirectory,
   resolveLogFilePath,
-  isSafeName
+  isSafeName,
+  trimLogFiles
 };

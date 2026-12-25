@@ -18,7 +18,7 @@ export const fetchPods = createAsyncThunk(
       console.log('Pods V2 status response:', data);
 
       return {
-        pods: data.rawPods || data.pods || [],
+        pods: data.pods || [],
         timestamp: new Date().toISOString()
       };
     } catch (error) {
@@ -40,7 +40,7 @@ export const fetchServices = createAsyncThunk(
       console.log('Services V2 status response:', data);
 
       return {
-        services: data.rawServices || data.services || [],
+        services: data.services || [],
         timestamp: new Date().toISOString()
       };
     } catch (error) {

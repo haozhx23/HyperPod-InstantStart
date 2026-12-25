@@ -8,14 +8,14 @@
   max-height: 520px;
   overflow: auto;
   padding: 12px;
-  border-radius: 8px;
+  border-radius: var(--theme-card-radius);
   border: 1px solid var(--theme-border);
   background: var(--theme-bg-subtle);
 }
 .hpi-ep-msg {
   max-width: 88%;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--theme-card-radius);
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--theme-text-primary);
@@ -52,4 +52,5 @@
 .hpi-ep-card-muted { color: var(--theme-text-secondary); font-size: 12px; }
 .hpi-ep-card-actions { margin-top: 2px; }
 .hpi-ep-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.hpi-ep-toolbar > .ant-segmented { max-width: 100%; overflow-x: auto; }
 .hpi-ep-filters .ant-input-affix-wrapper { max-width: 200px; }

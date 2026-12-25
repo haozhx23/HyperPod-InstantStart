@@ -6,6 +6,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const { getCurrentAccountId, getWorkspaceBucketInfo, getCurrentRoleArn, getCurrentRegion } = require('./awsHelpers');
 const { getEffectiveRegion } = require('./regionResolver');
+const { iamRoleName } = require('./iamRoleName');
 
 class MLflowTrackingServerManager {
   constructor() {
@@ -258,7 +259,7 @@ class MLflowTrackingServerManager {
 
   // 创建IAM角色和策略
   async createIAMRoleAndPolicy(accountId, region, oidcId, clusterTag) {
-    const roleName = `EKS-MLflow-ServiceAccount-Role-${clusterTag}`;
+    const roleName = iamRoleName(`EKS-MLflow-ServiceAccount-Role-${clusterTag}`);
     const policyName = `EKS-MLflow-Policy-${clusterTag}`;
     
     // 创建信任策略
@@ -361,7 +362,7 @@ class MLflowTrackingServerManager {
 
   // 绑定角色到service account
   async bindRoleToServiceAccount(accountId, clusterTag) {
-    const roleName = `EKS-MLflow-ServiceAccount-Role-${clusterTag}`;
+    const roleName = iamRoleName(`EKS-MLflow-ServiceAccount-Role-${clusterTag}`);
     const roleArn = `arn:aws:iam::${accountId}:role/${roleName}`;
     
     console.log('Binding role to service account...');

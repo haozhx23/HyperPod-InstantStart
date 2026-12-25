@@ -21,7 +21,7 @@ body {
 }
 
 .theme-header-title {
-  color: white;
+  color: var(--theme-header-text);
   font-weight: var(--theme-header-weight);
   font-size: var(--theme-header-size);
   margin: 0;
@@ -31,7 +31,7 @@ body {
 }
 
 .theme-header-subtitle {
-  color: rgba(255, 255, 255, 0.7);
+  color: color-mix(in srgb, var(--theme-header-text) 70%, transparent);
   font-size: 14px;
   font-weight: 400;
   margin-left: 8px;
@@ -89,7 +89,7 @@ body {
 /* 按钮样式 */
 .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled),
 .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled) {
-  background: var(--theme-primary);
+  background: var(--theme-buttonPrimary, var(--theme-primary));
   border: none;
   border-radius: var(--theme-button-radius);
   font-weight: 600;
@@ -99,45 +99,9 @@ body {
 
 .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover,
 .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover {
-  background: var(--theme-primaryDark);
+  background: var(--theme-buttonPrimaryHover, var(--theme-primaryDark));
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.15);
   transform: translateY(-1px);
-}
-
-/* AWS主题特殊按钮样式 */
-.theme-aws .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled),
-.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled) {
-  background: linear-gradient(135deg, var(--theme-primary) 0%, var(--theme-primaryLight) 100%);
-}
-
-.theme-aws .theme-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover,
-.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover {
-  background: linear-gradient(135deg, var(--theme-primaryDark) 0%, var(--theme-primary) 100%);
-}
-
-/* 特定功能按钮样式 */
-.deploy-btn {
-  background: linear-gradient(135deg, var(--theme-compute) 0%, var(--theme-primaryLight) 100%);
-}
-
-.deploy-btn:hover {
-  background: linear-gradient(135deg, var(--theme-primaryDark) 0%, var(--theme-compute) 100%);
-}
-
-.training-btn {
-  background: linear-gradient(135deg, var(--theme-ml) 0%, var(--theme-success) 100%);
-}
-
-.training-btn:hover {
-  background: linear-gradient(135deg, var(--theme-success) 0%, var(--theme-ml) 100%);
-}
-
-.download-btn {
-  background: linear-gradient(135deg, var(--theme-storage) 0%, var(--theme-info) 100%);
-}
-
-.download-btn:hover {
-  background: linear-gradient(135deg, var(--theme-info) 0%, var(--theme-storage) 100%);
 }
 
 .theme-btn-secondary {
@@ -239,8 +203,7 @@ body {
 }
 
 /* 渐变效果控制 */
-.theme-modern .theme-progress .ant-progress-bg,
-.theme-aws .theme-progress .ant-progress-bg {
+.theme-modern .theme-progress .ant-progress-bg {
   background: linear-gradient(90deg, var(--theme-success) 0%, var(--theme-primaryLight) 100%);
 }
 
@@ -361,7 +324,7 @@ body {
   background: var(--theme-bg-code);
   color: var(--theme-code-text);
   border: 1px solid var(--theme-border);
-  border-radius: 4px;
+  border-radius: var(--theme-card-radius);
 }
 
 .theme-stat-strip {
@@ -375,57 +338,31 @@ body {
 .theme-notice-info {
   background: var(--theme-info-bg);
   border: 1px solid var(--theme-info-border);
-  border-radius: 6px;
+  border-radius: var(--theme-card-radius);
 }
 
 .theme-notice-success {
   background: var(--theme-success-bg);
   border: 1px solid var(--theme-success-border);
-  border-radius: 6px;
+  border-radius: var(--theme-card-radius);
 }
 
 .theme-notice-warning {
   background: var(--theme-warning-bg);
   border: 1px solid var(--theme-warning-border);
-  border-radius: 6px;
+  border-radius: var(--theme-card-radius);
 }
 
 .theme-notice-error {
   background: var(--theme-error-bg);
   border: 1px solid var(--theme-error-border);
-  border-radius: 6px;
+  border-radius: var(--theme-card-radius);
 }
 
 /* 深色模式 - 由 ThemeProvider 根据用户选择/系统设置 data-theme-mode="dark" */
 [data-theme-mode="dark"] body {
-  background: var(--theme-bg-layout, #141414);
-  color: rgba(255, 255, 255, 0.88);
-}
-
-/* Sidebar is an AntD light-theme Sider; recolor it explicitly because its
-   inline background is not controlled by ConfigProvider's dark algorithm. */
-[data-theme-mode="dark"] .app-sidebar,
-[data-theme-mode="dark"] .app-sidebar .ant-layout-sider-children,
-[data-theme-mode="dark"] .app-sidebar .ant-menu {
-  background: var(--theme-bg-surface) !important;
-}
-
-[data-theme-mode="dark"] .app-sidebar .ant-menu-item {
-  color: rgba(255, 255, 255, 0.75);
-}
-
-[data-theme-mode="dark"] .app-sidebar .ant-menu-item-selected {
-  color: #ffb84d;
-  background: rgba(255, 153, 0, 0.14) !important;
-}
-
-[data-theme-mode="dark"] .app-sidebar .ant-menu-item:hover {
-  color: #ffb84d;
-  background: rgba(255, 255, 255, 0.06);
-}
-
-[data-theme-mode="dark"] .app-sidebar .ant-menu-item .anticon {
-  color: inherit;
+  background: var(--theme-bg-layout);
+  color: var(--theme-text-primary);
 }
 
 /* Card shadows in dark mode should read as depth, not grey glow. */

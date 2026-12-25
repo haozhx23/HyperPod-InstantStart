@@ -18,7 +18,6 @@ const path = require('path');
 const {
   generateNLBAnnotations,
   parseInferenceCommand,
-  makeHttpRequest,
   generateDeploymentTag,
   generateHybridNodeSelectorTerms,
   generateResourcesSection
@@ -27,6 +26,7 @@ const EKSServiceHelper = require('./utils/eksServiceHelper');
 const { collectInvalid, collectPresent, rejectInvalid } = require('./utils/validateInput');
 const { listResources } = require('./utils/kubeResources');
 const { renderTemplate, patches: P } = require('./utils/renderTemplate');
+const { tokenEnv, applyWithTokenSecret } = require('./utils/hfTokenSecret');
 
 // 依赖注入
 let broadcast = null;
@@ -533,15 +533,13 @@ router.get('/deployments', async (req, res) => {
         finalDeploymentType = 'Others';
       }
 
-      // 匹配对应的service
+      // 匹配对应的service。没有 app 标签时不能比较：很多 Service 的 selector 也没有 app
       const matchingService = allServices.find(service => {
+        const selected = appLabel !== undefined && service.spec.selector?.app === appLabel;
         // Router的service匹配逻辑：查找包含deployment名称的service
-        if (finalDeploymentType === 'Router') {
-          return service.metadata.name.includes(deploymentName) ||
-                 service.spec.selector?.app === appLabel;
-        }
+        if (finalDeploymentType === 'Router') return service.metadata.name.includes(deploymentName) || selected;
         // 普通模型deployment的service匹配逻辑
-        return service.spec.selector?.app === appLabel;
+        return selected;
       });
 
       // 匹配对应的 ScaledObject
@@ -581,7 +579,8 @@ router.get('/deployments', async (req, res) => {
         serviceName: matchingService?.metadata.name || 'N/A',
         replicas: deployment.spec.replicas,
         readyReplicas: deployment.status.readyReplicas || 0,
-        status: deployment.status.readyReplicas === deployment.spec.replicas ? 'Ready' : 'Pending',
+        status: deployment.spec.replicas === 0 ? 'Stopped'
+          : deployment.status.readyReplicas === deployment.spec.replicas ? 'Ready' : 'Pending',
         createdAt: deployment.metadata.creationTimestamp,
         hasService: !!matchingService,
         serviceType: matchingService?.spec.type || 'N/A',
@@ -924,6 +923,9 @@ router.post('/deploy/container', async (req, res) => {
     // YAML 内容本身走 `renderTemplate()` 的 AST 渲染，那部分是安全的——危险只在文件名这一段。
     const problems = collectPresent([['deploymentName', deploymentName, 'token', { maxLength: 200 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /deploy/container');
+    if (!instanceTypes?.length) {
+      return res.status(400).json({ success: false, error: 'instanceTypes is required: the instance types in this cluster that the Pods may run on' });
+    }
 
     const finalDeploymentTag = generateDeploymentTag(deploymentName || 'model');
     console.log(`Generated deployment tag: "${finalDeploymentTag}"`);
@@ -976,12 +978,10 @@ router.post('/deploy/container', async (req, res) => {
       }
     }
 
-    // HuggingFace Token 注入到 env 列表最前面
-    if (huggingFaceToken?.trim()) {
-      extraPatches.push(P.prepend([...containerPath, 'env'], {
-        name: 'HUGGING_FACE_HUB_TOKEN',
-        value: huggingFaceToken,
-      }));
+    // HuggingFace Token 注入到 env 列表最前面，值在 Secret 里
+    const tokenSecret = huggingFaceToken?.trim() ? `${appName}-hf-token` : null;
+    if (tokenSecret) {
+      extraPatches.push(P.prepend([...containerPath, 'env'], tokenEnv('HUGGING_FACE_HUB_TOKEN', tokenSecret)));
     }
 
     // SGLang 镜像：跳过项目遥测请求（隔离 VPC 启动时间 + 安全合规）
@@ -1055,7 +1055,10 @@ router.post('/deploy/container', async (req, res) => {
     console.log(`Generated YAML saved to: ${tempYamlPath}`);
 
     // 执行 kubectl apply
-    const applyOutput = await executeKubectl(`apply -f ${tempYamlPath}`);
+    const apply = () => executeKubectl(`apply -f ${tempYamlPath}`);
+    const applyOutput = tokenSecret
+      ? await applyWithTokenSecret({ secretName: tokenSecret, token: huggingFaceToken.trim(), owner: { kind: 'deployment', name: appName } }, apply)
+      : await apply();
 
     // 广播部署状态
     const deploymentMessage = deployAsPool

@@ -149,9 +149,9 @@ export async function launchTraining(config, dispatch) {
     if (result.success) {
       // Refresh cluster + app status via Redux thunks (replaces App.js useCallbacks).
       if (dispatch) {
-        dispatch(fetchClusterStatus());
-        dispatch(fetchAppStatusV2());
-        if (config.recipeType === 'ergo') dispatch(fetchTrainingJobs());
+        dispatch(fetchClusterStatus({ force: true }));
+        dispatch(fetchAppStatusV2({ force: true }));
+        dispatch(fetchTrainingJobs());
       }
       message.success(result.message || i18n.t('inference.deployActions.trainingLaunched'));
       resourceEventBus.emit('training-launch', {

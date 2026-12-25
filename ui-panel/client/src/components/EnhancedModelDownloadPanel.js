@@ -103,14 +103,11 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
     // };
   }, []);
 
-  // Auto-select default storage: FSx first, then S3
+  // Default storage: FSx first, then s3-claim (the backend and the MCP tool choose the same S3 storage)
+  const defaultStorage = (fsxStorages[0] || storages.find(s => s.pvcName === 's3-claim') || storages[0])?.pvcName;
   useEffect(() => {
-    if (fsxStorages.length > 0) {
-      form.setFieldValue('s3Storage', fsxStorages[0].pvcName);
-    } else if (storages.length > 0 && !form.getFieldValue('s3Storage')) {
-      form.setFieldValue('s3Storage', storages[0].pvcName);
-    }
-  }, [fsxStorages, storages, form]);
+    if (defaultStorage) form.setFieldValue('s3Storage', defaultStorage);
+  }, [defaultStorage, form]);
 
   const handleDownload = async (values) => {
     try {
@@ -131,7 +128,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
             cpu: values.cpu ?? -1,
             memory: values.memory ?? -1,
           },
-          s3Storage: values.s3Storage || 's3-claim',
+          s3Storage: values.s3Storage,
           storageType: fsxStorages.some(s => s.pvcName === values.s3Storage) ? 'fsx' : 's3',
           instanceType: values.instanceType || null,
           maxWorkers: values.maxWorkers
@@ -161,6 +158,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
         
         console.log('✅ Model download initiated and refresh triggered');
         form.resetFields();
+        form.setFieldValue('s3Storage', values.s3Storage); // the next download goes to the same place
       } else {
         message.error(t('inference.modelDownload.downloadFailed', { error: result.error }));
       }
@@ -183,8 +181,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
       initialValues={{
         cpu: -1,
         memory: -1,
-        maxWorkers: 8,
-        s3Storage: 's3-claim'
+        maxWorkers: 8
       }}
     >
       {/* Resource Type 切换 — 全宽 Segmented，醒目 */}
@@ -335,7 +332,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           htmlType="submit"
           loading={loading}
           icon={<DownloadOutlined />}
-          block
+          className="form-submit"
         >
           {repoType === 'dataset' ? t('inference.modelDownload.downloadDataset') : t('inference.modelDownload.downloadModel')}
         </Button>

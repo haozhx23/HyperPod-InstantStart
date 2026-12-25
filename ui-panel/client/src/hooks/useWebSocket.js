@@ -5,7 +5,7 @@ import operationRefreshManager from './useOperationRefresh';
 import { handleWsMessage } from '../utils/wsMessageHandlers';
 import { setConnectionStatus } from '../store/slices/webSocketSlice';
 import { selectConnectionStatus } from '../store/selectors';
-import { getAuthToken } from '../components/AuthGate';
+import { openPanelSocket } from '../utils/panelSocket';
 
 // Singleton WebSocket lifecycle manager. Follows the class-manager pattern of
 // useOperationRefresh. One instance per browser tab.
@@ -60,12 +60,7 @@ class WebSocketManager {
     if (this.disposed) return;
     console.log('Attempting to connect to WebSocket...');
 
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const token = getAuthToken();
-    const wsUrl = `${protocol}//${window.location.host}/ws${token ? `?token=${token}` : ''}`;
-
-    console.log(`Connecting to WebSocket: ${wsUrl}`);
-    const websocket = new WebSocket(wsUrl);
+    const websocket = openPanelSocket();
     this.ws = websocket;
 
     // 10秒连接超时

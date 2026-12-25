@@ -35,79 +35,96 @@ export function useThemeMode() {
 }
 
 const darkGrayPalette = {
-  gray50: '#141414',
-  gray100: '#1f1f1f',
-  gray200: '#2a2a2a',
-  gray300: '#3a3a3a',
-  gray400: '#5a5a5a',
-  gray500: '#7a7a7a',
-  gray600: '#9a9a9a',
-  gray700: '#bfbfbf',
-  gray800: '#d9d9d9',
-  gray900: '#f0f0f0',
+  gray50: '#161513',
+  gray100: '#292824',
+  gray200: '#36342F',
+  gray300: '#43403A',
+  gray400: '#646058',
+  gray500: '#89857D',
+  gray600: '#A19D94',
+  gray700: '#C4C2BB',
+  gray800: '#DFDDD9',
+  gray900: '#EBEAE8',
 };
 
 // Semantic tokens for business surfaces. AntD's darkAlgorithm cannot reach
 // inline styles, so components use these variables (directly or through the
 // .theme-* classes in dynamic-theme.css) instead of hardcoded light colors.
+// The antd tokens below read the same values, so both stay in step.
 const lightSemantic = {
-  'bg-layout': '#f0f2f5',
-  'bg-surface': '#ffffff',
-  'bg-elevated': '#ffffff',
-  'bg-subtle': '#fafafa',
-  'bg-code': '#f6f8fa',
-  'bg-stat': '#f5f5f5',
-  'border-secondary': '#d9d9d9',
-  'text-primary': 'rgba(0, 0, 0, 0.88)',
-  'text-secondary': 'rgba(0, 0, 0, 0.65)',
-  'text-muted': 'rgba(0, 0, 0, 0.45)',
-  'code-text': '#1f2328',
-  'hover-bg': 'rgba(0, 0, 0, 0.04)',
-  'info-text': '#0369a1',
-  'success-text': '#389e0d',
-  'warning-text': '#d48806',
-  'error-text': '#cf1322',
-  'shadow-card': '0 1px 3px rgba(0, 0, 0, 0.08)',
-  'info-bg': '#e6f7ff',
-  'info-border': '#91d5ff',
-  'success-bg': '#f6ffed',
-  'success-border': '#b7eb8f',
-  'warning-bg': '#fff7e6',
-  'warning-border': '#ffd591',
-  'error-bg': '#fff2e8',
-  'error-border': '#ffbb96',
-  'scrollbar-thumb': '#c1c1c1',
-  'scrollbar-track': '#f1f1f1',
+  'bg-layout': '#F8F8F8',
+  'bg-surface': '#FFFFFF',
+  'bg-elevated': '#FFFFFF',
+  'bg-subtle': '#F8F8F8',
+  'bg-code': '#F8F8F8',
+  'bg-stat': '#F8F8F8',
+  'border': '#DFDDD9',
+  'border-secondary': '#C4C2BB',
+  'border-control': '#89857D',
+  'text-primary': '#161513',
+  'text-secondary': '#43403A',
+  'text-muted': '#646058',
+  'text-disabled': '#89857D',
+  'code-text': '#22211D',
+  'hover-bg': 'rgba(22, 21, 19, 0.05)',
+  'info-text': '#2553FF',
+  'success-text': '#00752A',
+  'warning-text': '#855900',
+  'error-text': '#D60000',
+  'shadow-card': 'none',
+  'info-bg': '#E7ECFC',
+  'info-border': '#B9C7FB',
+  'success-bg': '#ECFFEF',
+  'success-border': '#9FE0AE',
+  'warning-bg': '#FFF8E0',
+  'warning-border': '#EBD08A',
+  'error-bg': '#FFF0F0',
+  'error-border': '#F5B5B5',
+  'scrollbar-thumb': '#BABABA',
+  'scrollbar-track': '#F1F1F1',
 };
 
 const darkSemantic = {
-  'bg-layout': '#141414',
-  'bg-surface': '#1f1f1f',
-  'bg-elevated': '#262626',
-  'bg-subtle': '#191919',
-  'bg-code': '#171717',
-  'bg-stat': '#1a1a1a',
-  'border-secondary': '#424242',
-  'text-primary': 'rgba(255, 255, 255, 0.88)',
-  'text-secondary': 'rgba(255, 255, 255, 0.65)',
-  'text-muted': 'rgba(255, 255, 255, 0.45)',
-  'code-text': '#e6edf3',
+  'bg-layout': '#161513',
+  'bg-surface': '#1F1E1B',
+  'bg-elevated': '#292824',
+  'bg-subtle': '#1A1917',
+  'bg-code': '#1A1917',
+  'bg-stat': '#292824',
+  'border': '#36342F',
+  'border-secondary': '#43403A',
+  'border-control': '#7A766E',
+  'text-primary': '#EBEAE8',
+  'text-secondary': '#C4C2BB',
+  'text-muted': '#A19D94',
+  'text-disabled': '#7A766E',
+  'code-text': '#EBEAE8',
   'hover-bg': 'rgba(255, 255, 255, 0.06)',
-  'info-text': '#69b7ff',
-  'success-text': '#73d13d',
-  'warning-text': '#ffc53d',
-  'error-text': '#ff7875',
-  'shadow-card': '0 2px 8px rgba(0, 0, 0, 0.4)',
-  'info-bg': 'rgba(0, 115, 187, 0.16)',
-  'info-border': 'rgba(64, 169, 255, 0.45)',
-  'success-bg': 'rgba(29, 129, 2, 0.18)',
-  'success-border': 'rgba(82, 196, 26, 0.45)',
-  'warning-bg': 'rgba(250, 173, 20, 0.14)',
-  'warning-border': 'rgba(250, 173, 20, 0.45)',
-  'error-bg': 'rgba(209, 50, 18, 0.17)',
-  'error-border': 'rgba(255, 122, 92, 0.45)',
-  'scrollbar-thumb': '#4a4a4a',
-  'scrollbar-track': '#1f1f1f',
+  'info-text': '#7A95FF',
+  'success-text': '#2BB534',
+  'warning-text': '#FBD332',
+  'error-text': '#FF7A7A',
+  'shadow-card': 'none',
+  'info-bg': 'rgba(82, 116, 255, 0.18)',
+  'info-border': 'rgba(122, 149, 255, 0.45)',
+  'success-bg': 'rgba(43, 181, 52, 0.16)',
+  'success-border': 'rgba(43, 181, 52, 0.45)',
+  'warning-bg': 'rgba(251, 211, 50, 0.13)',
+  'warning-border': 'rgba(251, 211, 50, 0.4)',
+  'error-bg': 'rgba(255, 122, 122, 0.15)',
+  'error-border': 'rgba(255, 122, 122, 0.45)',
+  'scrollbar-thumb': '#646058',
+  'scrollbar-track': '#1F1E1B',
+};
+
+// antd's darkAlgorithm dims the seed colors for dark backgrounds. The seeds passed in dark mode
+// are already picked for that, and dimming them again drops tag text below 4.5:1 contrast.
+const darkAlgorithm = (seed, map) => {
+  const { colorPrimary, colorSuccess, colorWarning, colorError, colorInfo, colorLink } = seed;
+  return {
+    ...antdTheme.darkAlgorithm(seed, map),
+    colorPrimary, colorSuccess, colorWarning, colorError, colorInfo, colorLink,
+  };
 };
 
 const ThemeProvider = ({ children }) => {
@@ -142,14 +159,15 @@ const ThemeProvider = ({ children }) => {
     return () => mq.removeListener(onChange);
   }, []);
 
+  const effectiveColors = isDark
+    ? { ...theme.colors, ...darkGrayPalette, ...theme.darkColors }
+    : theme.colors;
+  const semantic = isDark ? darkSemantic : lightSemantic;
+
   // Write tokens before paint. Using useEffect here would show one frame of
   // the default light surfaces on every load, even when "dark" was persisted.
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const effectiveColors = isDark
-      ? { ...theme.colors, ...darkGrayPalette }
-      : theme.colors;
-    const semantic = isDark ? darkSemantic : lightSemantic;
 
     Object.entries(effectiveColors).forEach(([key, value]) => {
       root.style.setProperty(`--theme-${key}`, value);
@@ -158,9 +176,8 @@ const ThemeProvider = ({ children }) => {
       root.style.setProperty(`--theme-${key}`, value);
     });
 
-    root.style.setProperty('--theme-surface', isDark ? '#1f1f1f' : '#ffffff');
-    root.style.setProperty('--theme-surface-elevated', isDark ? '#262626' : '#ffffff');
-    root.style.setProperty('--theme-border', isDark ? '#303030' : effectiveColors.gray200);
+    root.style.setProperty('--theme-surface', semantic['bg-surface']);
+    root.style.setProperty('--theme-surface-elevated', semantic['bg-elevated']);
 
     root.style.setProperty('--theme-font-family', theme.typography.fontFamily);
     root.style.setProperty('--theme-header-size', theme.typography.headerSize);
@@ -168,6 +185,7 @@ const ThemeProvider = ({ children }) => {
 
     root.style.setProperty('--theme-header-gradient', theme.layout.headerGradient);
     root.style.setProperty('--theme-header-border', theme.layout.headerBorder);
+    root.style.setProperty('--theme-header-text', theme.layout.headerText);
     root.style.setProperty('--theme-card-radius', theme.layout.cardRadius);
     root.style.setProperty('--theme-button-radius', theme.layout.buttonRadius);
 
@@ -185,44 +203,131 @@ const ThemeProvider = ({ children }) => {
 
   const contextValue = useMemo(() => ({ mode, isDark, setMode }), [mode, isDark, setMode]);
 
-  const effectiveColors = isDark
-    ? { ...theme.colors, ...darkGrayPalette }
-    : theme.colors;
+  const buttonPrimary = effectiveColors.buttonPrimary || effectiveColors.primary;
+  const buttonPrimaryHover = effectiveColors.buttonPrimaryHover || effectiveColors.primaryDark;
 
   const antdThemeConfig = {
-    algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+    algorithm: isDark ? darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      colorPrimary: theme.colors.primary,
-      colorSuccess: theme.colors.success,
-      colorWarning: theme.colors.warning,
-      colorError: theme.colors.error,
-      colorInfo: theme.colors.info,
+      colorPrimary: effectiveColors.primary,
+      // --theme-success etc. are solid fills with white text, the same in both
+      // modes; antd also uses its seeds as text, which must be lighter on dark.
+      colorSuccess: isDark ? semantic['success-text'] : theme.colors.success,
+      colorWarning: isDark ? semantic['warning-text'] : theme.colors.warning,
+      colorError: isDark ? semantic['error-text'] : theme.colors.error,
+      colorInfo: isDark ? semantic['info-text'] : theme.colors.info,
+      colorLink: effectiveColors.primary,
       fontFamily: theme.typography.fontFamily,
       borderRadius: parseInt(theme.layout.cardRadius),
+      controlHeightSM: 28,
+
+      colorText: semantic['text-primary'],
+      colorTextSecondary: semantic['text-secondary'],
+      colorTextTertiary: semantic['text-muted'],
+      colorTextQuaternary: semantic['text-disabled'],
+      colorTextPlaceholder: semantic['text-muted'],
+      colorBgLayout: semantic['bg-layout'],
+      colorBgContainer: semantic['bg-surface'],
+      colorBgElevated: semantic['bg-elevated'],
+      colorBorder: semantic['border-control'],
+      colorBorderSecondary: semantic['border'],
+      colorSplit: semantic['border'],
+
+      // antd derives these tints from the seed color; the dark seeds used here
+      // would come out muddy, so set them.
+      colorInfoBg: semantic['info-bg'],
+      colorInfoBorder: semantic['info-border'],
+      colorSuccessBg: semantic['success-bg'],
+      colorSuccessBorder: semantic['success-border'],
+      colorWarningBg: semantic['warning-bg'],
+      colorWarningBorder: semantic['warning-border'],
+      colorErrorBg: semantic['error-bg'],
+      colorErrorBorder: semantic['error-border'],
+      // <Tag color="blue|green|orange|red">: background and text
+      blue1: semantic['info-bg'],
+      blue7: semantic['info-text'],
+      green1: semantic['success-bg'],
+      green7: semantic['success-text'],
+      orange1: semantic['warning-bg'],
+      orange7: semantic['warning-text'],
+      red1: semantic['error-bg'],
+      red7: semantic['error-text'],
+      // Other tag colors in use whose default text is below 4.5:1
+      cyan7: isDark ? '#5CDBD3' : '#006D75',
+      ...(isDark && { purple7: '#B37FEB', magenta7: '#FF85C0', geekblue7: '#85A5FF' }),
     },
     components: {
       Layout: {
         headerBg: 'transparent',
         headerHeight: 64,
         headerPadding: '0 24px',
+        lightSiderBg: semantic['bg-layout'],
+      },
+      Menu: {
+        itemBg: 'transparent',
+        itemColor: semantic['text-primary'],
+        itemHoverBg: semantic['hover-bg'],
+        itemActiveBg: semantic['hover-bg'],
+        itemSelectedBg: 'transparent',
+        itemSelectedColor: effectiveColors.primary,
       },
       Card: {
-        borderRadius: parseInt(theme.layout.cardRadius),
-        headerBg: isDark ? '#1f1f1f' : theme.colors.gray50,
+        headerBg: 'transparent',
+      },
+      Collapse: {
+        colorBorder: semantic['border'],
+        headerBg: semantic['bg-subtle'],
       },
       Button: {
         borderRadius: parseInt(theme.layout.buttonRadius),
-        primaryShadow: `0 2px 4px ${theme.colors.primary}20`,
+        fontWeight: 600,
+        colorPrimary: buttonPrimary,
+        colorPrimaryHover: buttonPrimaryHover,
+        colorPrimaryActive: buttonPrimaryHover,
+        primaryColor: effectiveColors.buttonPrimaryText || '#ffffff',
+        primaryShadow: 'none',
+        defaultShadow: 'none',
+        dangerShadow: 'none',
+        dangerColor: isDark ? effectiveColors.gray50 : '#ffffff',
+        defaultBg: semantic['bg-subtle'],
+        defaultColor: effectiveColors.gray800,
+        defaultHoverBg: semantic['hover-bg'],
+        defaultHoverColor: semantic['text-primary'],
+        defaultHoverBorderColor: semantic['text-primary'],
+        defaultActiveBg: semantic['hover-bg'],
+        defaultActiveColor: semantic['text-primary'],
+        defaultActiveBorderColor: semantic['text-primary'],
       },
       Table: {
-        headerBg: isDark ? '#262626' : theme.colors.gray100,
-        headerColor: isDark ? effectiveColors.gray800 : theme.colors.gray800,
-        borderColor: isDark ? '#303030' : theme.colors.gray200,
+        headerBg: semantic['bg-surface'],
+        headerColor: semantic['text-secondary'],
+        headerSplitColor: semantic['border-control'],
+        borderColor: effectiveColors.gray100,
+        colorTextDisabled: semantic['text-muted'], // the empty-table text
+        rowHoverBg: semantic['bg-subtle'],
       },
       Tabs: {
-        inkBarColor: theme.colors.primary,
-        itemActiveColor: theme.colors.primary,
-        itemHoverColor: theme.colors.primaryLight,
+        inkBarColor: effectiveColors.primary,
+        itemColor: semantic['text-secondary'],
+        itemActiveColor: effectiveColors.primary,
+        itemSelectedColor: effectiveColors.primary,
+        itemHoverColor: effectiveColors.primary,
+      },
+      Tag: {
+        defaultBg: effectiveColors.gray100,
+      },
+      // White text on a solid fill: same fill in both modes.
+      Badge: {
+        colorError: theme.colors.error,
+      },
+      Radio: {
+        buttonCheckedBg: semantic['info-bg'],
+      },
+      Segmented: {
+        trackBg: effectiveColors.gray100,
+        itemColor: semantic['text-secondary'],
+        itemSelectedBg: semantic['bg-surface'],
+        itemSelectedColor: effectiveColors.primary,
       },
     },
   };
@@ -233,14 +338,14 @@ const ThemeProvider = ({ children }) => {
   useEffect(() => {
     ConfigProvider.config({
       holderRender: (node) => (
-        <ConfigProvider theme={antdThemeConfig} locale={antdLocale}>{node}</ConfigProvider>
+        <ConfigProvider theme={antdThemeConfig} locale={antdLocale} button={{ autoInsertSpace: false }}>{node}</ConfigProvider>
       ),
     });
   }, [isDark, antdLocale]);
 
   return (
     <ThemeModeContext.Provider value={contextValue}>
-      <ConfigProvider theme={antdThemeConfig} locale={antdLocale}>
+      <ConfigProvider theme={antdThemeConfig} locale={antdLocale} button={{ autoInsertSpace: false }}>
         <AntdApp component={false}>{children}</AntdApp>
       </ConfigProvider>
     </ThemeModeContext.Provider>

@@ -1,322 +1,157 @@
-/* AWS-inspired Professional Theme */
+/* AWS Console 风格（2026 年新版）。只写 antd token 表达不了的部分；颜色一律取 ThemeProvider
+   写入的 --theme-* 变量，深浅色共用。作用域是 body.theme-aws，不影响 themeConfig.js 里的其他主题。 */
 
-:root {
-  /* AWS Orange & Blue Color Palette */
-  --aws-orange: #FF9900;
-  --aws-orange-light: #FFB84D;
-  --aws-orange-dark: #E6890A;
-  --aws-blue: #232F3E;
-  --aws-blue-light: #37475A;
-  --aws-blue-dark: #161E2D;
-  
-  /* Professional Grays */
-  --aws-gray-50: #FAFBFC;
-  --aws-gray-100: #F2F3F3;
-  --aws-gray-200: #EAEDED;
-  --aws-gray-300: #D5DBDB;
-  --aws-gray-400: #A9B7BC;
-  --aws-gray-500: #879196;
-  --aws-gray-600: #687078;
-  --aws-gray-700: #4F5B62;
-  --aws-gray-800: #37424A;
-  --aws-gray-900: #232F3E;
-  
-  /* Status Colors */
-  --aws-success: #1D8102;
-  --aws-success-light: #7AA116;
-  --aws-warning: #FF9900;
-  --aws-error: #D13212;
-  --aws-info: #0073BB;
-  
-  /* Cloud Service Colors */
-  --aws-compute: #FF9900;
-  --aws-storage: #3F48CC;
-  --aws-database: #C925D1;
-  --aws-ml: #01A88D;
-  --aws-analytics: #8C4FFF;
-  
-  /* Shadows & Effects */
-  --aws-shadow-sm: 0 1px 3px rgba(35, 47, 62, 0.1);
-  --aws-shadow-md: 0 4px 6px rgba(35, 47, 62, 0.1);
-  --aws-shadow-lg: 0 10px 15px rgba(35, 47, 62, 0.1);
-  --aws-shadow-xl: 0 20px 25px rgba(35, 47, 62, 0.15);
-  
-  /* Border Radius */
-  --aws-radius-sm: 4px;
-  --aws-radius-md: 8px;
-  --aws-radius-lg: 12px;
-  --aws-radius-xl: 16px;
+/* 标题栏：浅底细线，没有阴影 */
+.theme-aws .theme-header {
+  box-shadow: none;
 }
 
-/* Global Overrides for Professional Look */
-body {
-  font-family: 'Amazon Ember', 'Helvetica Neue', Arial, sans-serif;
-  background: var(--aws-gray-50);
-  color: var(--aws-gray-900);
+/* 侧边栏：选中项只用强调色和加粗表示 */
+.theme-aws .app-sidebar .ant-menu-item-selected {
+  font-weight: 700;
 }
 
-/* Header Styling */
-.aws-header {
-  background: linear-gradient(135deg, var(--aws-blue) 0%, var(--aws-blue-light) 100%);
-  border-bottom: 3px solid var(--aws-orange);
-  box-shadow: var(--aws-shadow-md);
+/* 容器：白底细边框，标题下没有分隔线，没有阴影和左侧色条 */
+.theme-aws .theme-card,
+.theme-aws .theme-card:hover {
+  box-shadow: none;
 }
 
-.aws-header .ant-layout-header {
+.theme-aws .ant-card .ant-card-head {
   background: transparent;
-  border-bottom: none;
+  border-bottom-color: transparent;
 }
 
-.aws-header-title {
-  color: white;
+.theme-aws .theme-card .ant-card-head {
+  border-left: none;
+}
+
+.theme-aws .ant-card .ant-card-head-title {
+  color: var(--theme-text-primary);
+  font-weight: 700;
+}
+
+/* 标题下没有分隔线，正文不再需要整段上内边距 */
+.theme-aws .ant-card:not(.ant-card-small) > .ant-card-head + .ant-card-body {
+  padding-top: 8px;
+}
+
+/* 主按钮：纯色，悬停只变色 */
+.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled),
+.theme-aws .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled):hover {
+  box-shadow: none;
+  transform: none;
+}
+
+/* 表格：表头不铺底色，用一条深色线和数据行分开 */
+.theme-aws .ant-table-wrapper .ant-table-thead > tr > th {
+  border-bottom-color: var(--theme-border-control);
+}
+
+/* 表头竖线：抵消 body 的 zoom，保证占满 1 个物理像素，否则缩放后有的列会丢线 */
+.theme-aws .ant-table-wrapper .ant-table-thead > tr > th::before {
+  width: calc(1px / var(--zoom-factor)) !important;
+}
+
+/* 标签页 */
+.theme-aws .ant-tabs-tab {
   font-weight: 600;
-  font-size: 24px;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 12px;
 }
 
-.aws-header-subtitle {
-  color: var(--aws-gray-200);
-  font-size: 14px;
-  font-weight: 400;
-  margin-left: 8px;
+.theme-aws .ant-tabs-top > .ant-tabs-nav::before {
+  border-bottom-color: var(--theme-border-secondary);
 }
 
-/* Card Styling */
-.aws-card {
-  border-radius: var(--aws-radius-lg);
-  border: 1px solid var(--aws-gray-200);
-  box-shadow: var(--aws-shadow-sm);
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.aws-card:hover {
-  box-shadow: var(--aws-shadow-md);
-}
-
-.aws-card .ant-card-head {
-  border-bottom: 2px solid var(--aws-gray-100);
-  background: linear-gradient(135deg, var(--aws-gray-50) 0%, white 100%);
-  border-radius: var(--aws-radius-lg) var(--aws-radius-lg) 0 0;
-}
-
-.aws-card .ant-card-head-title {
-  color: var(--aws-gray-900);
-  font-weight: 600;
-  font-size: 18px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-/* Service-specific Card Colors */
-.aws-card.compute .ant-card-head {
-  border-left: 4px solid var(--aws-compute);
-}
-
-.aws-card.storage .ant-card-head {
-  border-left: 4px solid var(--aws-storage);
-}
-
-.aws-card.ml .ant-card-head {
-  border-left: 4px solid var(--aws-ml);
-}
-
-.aws-card.analytics .ant-card-head {
-  border-left: 4px solid var(--aws-analytics);
-}
-
-/* Button Styling */
-.aws-btn-primary {
-  background: linear-gradient(135deg, var(--aws-orange) 0%, var(--aws-orange-light) 100%);
-  border: none;
-  border-radius: var(--aws-radius-md);
-  font-weight: 600;
-  box-shadow: var(--aws-shadow-sm);
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.aws-btn-primary:hover {
-  background: linear-gradient(135deg, var(--aws-orange-dark) 0%, var(--aws-orange) 100%);
-  box-shadow: var(--aws-shadow-md);
-  transform: translateY(-1px);
-}
-
-.aws-btn-secondary {
-  background: white;
-  border: 2px solid var(--aws-gray-300);
-  color: var(--aws-gray-700);
-  border-radius: var(--aws-radius-md);
-  font-weight: 600;
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.aws-btn-secondary:hover {
-  border-color: var(--aws-orange);
-  color: var(--aws-orange);
-  box-shadow: var(--aws-shadow-sm);
-}
-
-/* Status Indicators */
-.aws-status-success {
-  color: var(--aws-success);
-  background: rgba(29, 129, 2, 0.1);
-  border: 1px solid rgba(29, 129, 2, 0.2);
-  border-radius: var(--aws-radius-sm);
-  padding: 4px 8px;
-  font-weight: 600;
-  font-size: 12px;
-}
-
-.aws-status-warning {
-  color: var(--aws-warning);
-  background: rgba(255, 153, 0, 0.1);
-  border: 1px solid rgba(255, 153, 0, 0.2);
-  border-radius: var(--aws-radius-sm);
-  padding: 4px 8px;
-  font-weight: 600;
-  font-size: 12px;
-}
-
-.aws-status-error {
-  color: var(--aws-error);
-  background: rgba(209, 50, 18, 0.1);
-  border: 1px solid rgba(209, 50, 18, 0.2);
-  border-radius: var(--aws-radius-sm);
-  padding: 4px 8px;
-  font-weight: 600;
-  font-size: 12px;
-}
-
-/* Table Styling */
-.aws-table .ant-table {
-  border-radius: var(--aws-radius-lg);
-  overflow: hidden;
-  box-shadow: var(--aws-shadow-sm);
-}
-
-.aws-table .ant-table-thead > tr > th {
-  background: var(--aws-gray-100);
-  border-bottom: 2px solid var(--aws-gray-200);
-  color: var(--aws-gray-800);
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.aws-table .ant-table-tbody > tr:hover > td {
-  background: var(--aws-gray-50);
-}
-
-/* Progress Bar Styling */
-.aws-progress .ant-progress-bg {
-  background: linear-gradient(90deg, var(--aws-success) 0%, var(--aws-success-light) 100%);
-}
-
-.aws-progress.warning .ant-progress-bg {
-  background: linear-gradient(90deg, var(--aws-warning) 0%, var(--aws-orange-light) 100%);
-}
-
-.aws-progress.danger .ant-progress-bg {
-  background: linear-gradient(90deg, var(--aws-error) 0%, #FF6B6B 100%);
-}
-
-/* Tabs Styling */
-.aws-tabs .ant-tabs-tab {
-  border-radius: var(--aws-radius-md) var(--aws-radius-md) 0 0;
-  font-weight: 600;
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-.aws-tabs .ant-tabs-tab-active {
-  background: white;
-  border-bottom: 3px solid var(--aws-orange);
-}
-
-.aws-tabs .ant-tabs-ink-bar {
-  background: var(--aws-orange);
+.theme-aws .ant-tabs-top > .ant-tabs-nav .ant-tabs-ink-bar {
   height: 3px;
 }
 
-/* Statistics Cards */
-.aws-stat-card {
-  background: linear-gradient(135deg, white 0%, var(--aws-gray-50) 100%);
-  border: 1px solid var(--aws-gray-200);
-  border-radius: var(--aws-radius-lg);
-  padding: 24px;
-  text-align: center;
-  box-shadow: var(--aws-shadow-sm);
-  transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+/* 提示条：浅色底，左侧一条状态色 */
+.theme-aws .ant-alert {
+  border-width: 0 0 0 2px;
+  border-radius: 0;
 }
 
-.aws-stat-card:hover {
-  box-shadow: var(--aws-shadow-md);
+.theme-aws .ant-alert-info { border-color: var(--theme-info-text); }
+.theme-aws .ant-alert-success { border-color: var(--theme-success-text); }
+.theme-aws .ant-alert-warning { border-color: var(--theme-warning-text); }
+.theme-aws .ant-alert-error { border-color: var(--theme-error-text); }
+
+.theme-aws .ant-alert-with-description {
+  align-items: flex-start;
+  padding: 12px 16px;
 }
 
-.aws-stat-card .ant-statistic-content {
-  color: var(--aws-gray-900);
-  font-weight: 700;
-  font-size: 32px;
+.theme-aws .ant-alert-with-description .ant-alert-icon {
+  margin-inline-end: 8px;
+  margin-top: 3px;
+  font-size: 16px;
 }
 
-.aws-stat-card .ant-statistic-title {
-  color: var(--aws-gray-600);
-  font-weight: 600;
+.theme-aws .ant-alert-with-description .ant-alert-message {
+  margin-bottom: 2px;
   font-size: 14px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-weight: 700;
 }
 
-/* Service Icons */
-.aws-service-icon {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--aws-radius-sm);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: white;
-  font-weight: 600;
-  font-size: 12px;
+/* 危险操作：平时只有文字是红色，悬停才显示红框，表格里每行一个也不刺眼 */
+.theme-aws .ant-btn-dangerous.ant-btn-variant-outlined:not(:disabled):not(:hover) {
+  border-color: var(--theme-border-control);
 }
 
-.aws-service-icon.ec2 { background: var(--aws-compute); }
-.aws-service-icon.s3 { background: var(--aws-storage); }
-.aws-service-icon.sagemaker { background: var(--aws-ml); }
-.aws-service-icon.eks { background: var(--aws-analytics); }
-
-/* Loading States */
-.aws-loading {
+/* 表单主按钮：按内容定宽，靠右 */
+.form-submit {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48px;
-  color: var(--aws-gray-600);
+  margin-inline-start: auto;
 }
 
-.aws-loading .ant-spin-dot {
-  color: var(--aws-orange);
+/* 字段名统一加粗；字段名和卡片标题前的图标只是装饰，不显示（文字后面的说明图标保留） */
+.theme-aws .ant-form-item-label > label {
+  font-weight: 600;
 }
 
-/* Responsive Design */
-@media (max-width: 768px) {
-  .aws-header-title {
-    font-size: 20px;
-  }
-  
-  .aws-card {
-    margin-bottom: 16px;
-  }
-  
-  .aws-stat-card .ant-statistic-content {
-    font-size: 24px;
-  }
+.theme-aws .ant-form-item-label .ant-space > .ant-space-item:first-child:has(> .anticon),
+.theme-aws .ant-card-head-title .ant-space > .ant-space-item:first-child:has(> .anticon) {
+  display: none;
 }
 
-/* Dark mode: controlled by [data-theme-mode="dark"] set in ThemeProvider */
-[data-theme-mode="dark"] .aws-card {
-  background: #1f1f1f;
-  border-color: #303030;
+/* 同一行里有字段名折行时，输入框仍按底边对齐；带说明文字、校验提示或多行控件的行除外 */
+.theme-aws .ant-form .ant-row:not(.ant-form-item-row):not(:has(.ant-form-item-extra, .ant-form-item-explain, .ant-radio-group, .ant-switch, textarea)) {
+  align-items: flex-end;
+}
+
+/* 空状态只用文字 */
+.theme-aws .ant-empty .ant-empty-image {
+  display: none;
+}
+
+/* 弹窗标题和内容之间留出间距 */
+.theme-aws .ant-modal .ant-modal-header {
+  margin-bottom: 16px;
+}
+
+/* 状态标签：浅底色块，不描边 */
+.theme-aws .ant-tag {
+  border-color: transparent;
+  border-radius: 2px;
+}
+
+/* 正文链接：正文色加下划线。按钮形式的链接（Button type="link"）保持强调色 */
+.theme-aws a.ant-typography,
+.theme-aws .ant-layout-content a:not([class]) {
+  color: var(--theme-text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--theme-border-control);
+  text-underline-offset: 3px;
+}
+
+.theme-aws a.ant-typography:hover,
+.theme-aws .ant-layout-content a:not([class]):hover {
+  color: var(--theme-primary);
+  text-decoration-color: currentColor;
+}
+
+/* 关键数字 */
+.theme-aws .ant-statistic-content {
+  font-weight: 700;
 }

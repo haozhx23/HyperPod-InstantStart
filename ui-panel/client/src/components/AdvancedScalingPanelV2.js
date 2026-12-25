@@ -4,7 +4,6 @@ import {
   Form,
   Row,
   Col,
-  Input,
   InputNumber,
   Select,
   Button,
@@ -344,8 +343,7 @@ const AdvancedScalingPanelV2 = ({ onDeploy }) => {
             htmlType="submit"
             loading={loading}
             icon={<RocketOutlined />}
-            size="large"
-            block
+            className="form-submit"
           >
             {loading ? t('inference.routing.deploying') : t('inference.routing.deploy')}
           </Button>

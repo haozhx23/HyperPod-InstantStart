@@ -27,6 +27,44 @@ HyperPod-InstantStart provides a unified interface for managing ML infrastructur
 ![Architecture Diagram](./resources/arch-en.png)
 
 
+## Installation
+
+The panel runs in a Docker container on an x86_64 Linux EC2 instance. It uses the AWS credentials of that instance to create and manage clusters.
+
+1. Create the workspace instance. This [CloudFormation template](cli-min/pre-requisites/eks-hypd-workspace.yaml) creates the instance with Docker and the AWS tools, an IAM role and an S3 bucket. The role can create and delete infrastructure in your account, so read [IAM_PERMISSIONS.md](cli-min/pre-requisites/IAM_PERMISSIONS.md) first. The bucket name is `<ResourceTag>-s3-<region>`: choose a lowercase `ResourceTag` that makes it unique. Run this command in a copy of this repository on your computer:
+
+   ```bash
+   aws cloudformation create-stack --stack-name <name> \
+     --template-body file://cli-min/pre-requisites/eks-hypd-workspace.yaml \
+     --parameters ParameterKey=ResourceTag,ParameterValue=<name> \
+     --capabilities CAPABILITY_NAMED_IAM
+   ```
+
+   If the Region has no default VPC, also set `VpcId`, `SubnetId` and `SecurityGroupId`. To use your own instance instead, install Docker on it and attach a role with the same permissions.
+
+2. Connect to the instance with `aws ssm start-session --target <instance ID>` (it needs the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)) and change to the user `ubuntu` with `sudo su - ubuntu`. Then start the panel:
+
+   ```bash
+   git clone <URL of this repository> instantstart
+   cd instantstart/ui-panel
+   bash start-prod.sh
+   ```
+
+   The script gets the container image, creates an access key and prints it. It also installs the Kiro CLI if the instance does not have it.
+
+3. The panel listens on port 3099 with plain HTTP. Do not open this port to the internet. Forward it to your computer instead, then open `http://localhost:3099` and enter the access key:
+
+   ```bash
+   aws ssm start-session --target <instance ID> \
+     --document-name AWS-StartPortForwardingSession \
+     --parameters '{"portNumber":["3099"],"localPortNumber":["3099"]}'
+   ```
+
+   Anyone who has the access key can use the permissions of the instance role. The key stays the same after a restart. You can find it in `ui-panel/config/auth.json`.
+
+To update the panel, run `git pull` and then `bash start-prod.sh` again. The script restarts the panel and keeps your clusters and settings. If this release builds its image on your instance (the script prints `mode=local-build`), run `docker rmi -f instantstart-web:latest` before you start the script. Otherwise the script uses the old image again.
+
+
 ## Demo Videos
 
 ### Create HyperPod Cluster

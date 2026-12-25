@@ -4,6 +4,8 @@ const path = require('path');
 const yaml = require('yaml');
 const dependencyConfig = require('./dependencyConfigLoader');
 const kubectlContext = require('./kubectlContext');
+const EnvInjector = require('./envInjector');
+const { iamRoleName } = require('./iamRoleName');
 
 // 与 SageMaker 控制台创建的集群保持一致：控制台通过 CloudFormation 的 HelmChartStack
 // 把 HyperPod Helm chart 装成 kube-system 下的 `dependencies` release。
@@ -224,7 +226,7 @@ echo "=== HyperPod Helm chart installation completed ==="`;
   /**
    * 安装 S3 CSI Driver（EKS add-on + IRSA role）。add-on 已存在时跳过，不碰已有的 role 配置。
    */
-  static async installGeneralDependencies(clusterConfigDir) {
+  static async installGeneralDependencies(clusterConfigDir, roleName) {
     console.log('Installing EKS general dependencies...');
 
     const commands = `cd ${clusterConfigDir} && bash -c 'set -e && source cluster_envs &&
@@ -236,7 +238,7 @@ echo "=== HyperPod Helm chart installation completed ==="`;
         exit 0
     fi
 
-    ROLE_NAME=SM_HP_S3_CSI_ROLE_$EKS_CLUSTER_NAME
+    ROLE_NAME=${roleName}
 
     # 创建IAM服务账户和角色
     echo "Creating IAM service account for S3 CSI driver..."
@@ -312,7 +314,8 @@ echo "=== HyperPod Helm chart installation completed ==="`;
       console.log(`Configuring base dependencies for: ${clusterTag}`);
       await this.configureKubectlAndOIDC(configDir);
       await this.installEKSPodIdentity(configDir);
-      await this.installGeneralDependencies(configDir);
+      const eksClusterName = EnvInjector.getEnv(clusterTag, 'EKS_CLUSTER_NAME');
+      await this.installGeneralDependencies(configDir, iamRoleName(`SM_HP_S3_CSI_ROLE_${eksClusterName}`));
       console.log(`Base dependencies configured for: ${clusterTag}`);
     })().finally(() => baseDependencyRuns.delete(clusterTag));
 

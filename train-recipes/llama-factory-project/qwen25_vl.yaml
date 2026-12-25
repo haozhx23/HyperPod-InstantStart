@@ -14,7 +14,7 @@ freeze_language_model: false
 deepspeed: deepspeed_conf/ds_z3_offload_config.json
 
 ### dataset
-dataset_dir: /s3/train-recipes/llama-factory-project/LLaMA-Factory/data
+# 不写 dataset_dir 时使用镜像里 LLaMA-Factory 自带的 data 目录
 dataset: mllm_demo,identity,alpaca_en_demo
 template: qwen2_vl
 cutoff_len: 2048

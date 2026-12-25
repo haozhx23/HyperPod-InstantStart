@@ -11,17 +11,14 @@ import {
   Alert,
   Select,
   Tooltip,
-  Typography,
   Divider,
   Modal,
   Checkbox
 } from 'antd';
 import {
-  ScissorOutlined,
   RocketOutlined,
   InfoCircleOutlined,
   DatabaseOutlined,
-  ClockCircleOutlined,
   LineChartOutlined,
   EyeOutlined,
   SaveOutlined,
@@ -31,7 +28,6 @@ import { useTranslation } from 'react-i18next';
 import LoadErrorAlert from './LoadErrorAlert';
 
 const { Option } = Select;
-const { Text, Title } = Typography;
 const { TextArea } = Input;
 
 const ScalingPanel = ({ onDeploy }) => {
@@ -40,7 +36,6 @@ const ScalingPanel = ({ onDeploy }) => {
   const [loading, setLoading] = useState(false);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [generatedYaml, setGeneratedYaml] = useState('');
-  const [availableDeployments, setAvailableDeployments] = useState([]);
 
   // Router Services 相关状态
   const [routerServices, setRouterServices] = useState([]);
@@ -49,21 +44,8 @@ const ScalingPanel = ({ onDeploy }) => {
   const [selectedService, setSelectedService] = useState(null);
 
   useEffect(() => {
-    fetchAvailableDeployments();
     fetchRouterServices();
   }, []);
-
-  const fetchAvailableDeployments = async () => {
-    try {
-      const response = await fetch('/api/deployments');
-      const data = await response.json();
-      if (data.success) {
-        setAvailableDeployments(data.deployments || []);
-      }
-    } catch (error) {
-      console.error('Error fetching deployments:', error);
-    }
-  };
 
   const fetchRouterServices = async () => {
     try {
@@ -626,14 +608,13 @@ const ScalingPanel = ({ onDeploy }) => {
             </Button>
           </div>
 
-          {/* Deploy 按钮 - 全宽度 */}
+          {/* Deploy 按钮 */}
           <Button
             type="primary"
             htmlType="submit"
-            size="large"
             loading={loading}
             icon={<RocketOutlined />}
-            block
+            className="form-submit"
           >
             {loading ? t('inference.scaling.deploying') : t('inference.scaling.deploy')}
           </Button>

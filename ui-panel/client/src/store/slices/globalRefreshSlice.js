@@ -1,16 +1,6 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import {
-  fetchClusterStatus,
-  fetchPendingGPUs,
-  refreshClusterData
-} from './clusterStatusSlice';
-import {
-  fetchPods,
-  fetchServices,
-  fetchRayJobs,
-  fetchBindingServices,
-  refreshAllAppStatus
-} from './appStatusSlice';
+import { refreshClusterData } from './clusterStatusSlice';
+import { refreshAllAppStatus } from './appStatusSlice';
 
 // 全局刷新 thunk - 智能决定刷新哪些数据
 export const globalRefresh = createAsyncThunk(
@@ -47,7 +37,7 @@ export const globalRefresh = createAsyncThunk(
         const clusterLastUpdate = state.clusterStatus?.lastUpdate;
         if (shouldRefresh(clusterLastUpdate)) {
           refreshPromises.push(
-            dispatch(refreshClusterData()).unwrap()
+            dispatch(refreshClusterData({ force })).unwrap()
               .then(result => {
                 results.push({ type: 'cluster-status', success: true, result });
                 return result;
@@ -67,7 +57,7 @@ export const globalRefresh = createAsyncThunk(
         const appLastUpdate = state.appStatus?.lastUpdate;
         if (shouldRefresh(appLastUpdate)) {
           refreshPromises.push(
-            dispatch(refreshAllAppStatus()).unwrap()
+            dispatch(refreshAllAppStatus({ force })).unwrap()
               .then(result => {
                 results.push({ type: 'app-status', success: true, result });
                 return result;
@@ -89,7 +79,7 @@ export const globalRefresh = createAsyncThunk(
       // 2026-09-20：原先这里是三个只打 console.log 的 TODO 分支。
 
       // 等待所有操作完成
-      const settledResults = await Promise.allSettled(refreshPromises);
+      await Promise.allSettled(refreshPromises);
 
       const endTime = Date.now();
       const duration = endTime - startTime;

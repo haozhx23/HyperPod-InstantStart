@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { selectDeploymentStatus } from '../store/selectors';
 import { clearDeploymentStatus } from '../store/slices/webSocketSlice';
@@ -98,10 +98,14 @@ const ConfigPanel = () => {
     }
   }, []);
 
-  // 处理Docker镜像选择变化
+  // 处理Docker镜像选择变化。只替换上次自动填入的命令；用户写好（或清空）的命令在改镜像时保留
+  const filledCommand = useRef('');
   const handleDockerImageChange = useCallback((value) => {
     const newCommand = getDefaultCommandByImage(value);
-    deploymentForm.setFieldsValue({ deploymentCommand: newCommand });
+    if (deploymentForm.getFieldValue('deploymentCommand') === filledCommand.current) {
+      deploymentForm.setFieldsValue({ deploymentCommand: newCommand });
+    }
+    filledCommand.current = newCommand;
   }, [getDefaultCommandByImage, deploymentForm]);
 
   // 获取集群可用实例类型
@@ -602,7 +606,7 @@ const ConfigPanel = () => {
         </Col>
       </Row>
 
-      <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-info-bg)', borderRadius: 6 }}>
+      <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-info-bg)', borderLeft: '2px solid var(--theme-info-text)' }}>
         <div style={{ fontSize: '12px', color: 'var(--theme-info-text)', marginBottom: 8 }}>
           <strong>{t('inference.config.instructionsTitle')}</strong>
         </div>
@@ -614,16 +618,14 @@ const ConfigPanel = () => {
         </div>
       </div>
 
-      {/* 部署按钮 - 全宽 */}
+      {/* 部署按钮 */}
       <Form.Item>
         <Button
           type="primary"
           htmlType="submit"
           loading={loading}
           icon={<RocketOutlined />}
-          size="large"
-          block
-          className="deploy-btn"
+          className="form-submit"
         >
           {loading ? t('inference.config.deploying') : t('inference.config.deploy')}
         </Button>

@@ -530,7 +530,7 @@ router.post('/create-mlflow-tracking-server', async (req, res) => {
       });
     }
 
-    res.json({
+    res.status(500).json({
       success: false,
       error: error.message
     });

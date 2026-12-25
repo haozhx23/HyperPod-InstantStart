@@ -116,21 +116,20 @@ export const fetchAppStatusConfig = createAsyncThunk(
   }
 );
 
-// 新增：使用V2 API的优化组合获取
+// 新增：使用V2 API的优化组合获取。后端缓存 15 秒；手动刷新和操作之后传 force，跳过缓存
 export const fetchAppStatusV2 = createAsyncThunk(
   'appStatus/fetchAppStatusV2',
-  async (_, { rejectWithValue }) => {
+  async ({ force = false } = {}, { rejectWithValue }) => {
     try {
       console.log('Fetching app status via V2 API...');
-      const response = await fetch('/api/v2/app-status');
+      const response = await fetch(`/api/v2/app-status${force ? '?force=true' : ''}`);
       const data = await jsonOrThrow(response);
       console.log('App Status V2 response:', data);
 
       return {
-        pods: data.rawPods || data.pods || [],
-        services: data.rawServices || data.services || [],
+        pods: data.pods || [],
+        services: data.services || [],
         timestamp: new Date().toISOString(),
-        stats: data.stats || null,
         fetchTime: data.fetchTime || null,
         errors: data.errors || {},
         version: 'v2'
@@ -145,11 +144,11 @@ export const fetchAppStatusV2 = createAsyncThunk(
 // 组合操作：刷新所有应用状态 (优化版本)
 export const refreshAllAppStatus = createAsyncThunk(
   'appStatus/refreshAllAppStatus',
-  async (_, { dispatch, rejectWithValue }) => {
+  async ({ force } = {}, { dispatch, rejectWithValue }) => {
     try {
       // 使用V2 API获取pods和services，其他资源单独获取
       const results = await Promise.allSettled([
-        dispatch(fetchAppStatusV2()).unwrap(),
+        dispatch(fetchAppStatusV2({ force })).unwrap(),
         dispatch(fetchRayJobs()).unwrap(),
         dispatch(fetchBindingServices()).unwrap(),
         dispatch(fetchDeployments()).unwrap(),        // 新增

@@ -15,7 +15,7 @@ Each step is async and requires polling until completion before proceeding. User
 
 If user says "continue" or "resume cluster creation", detect current progress before starting:
 
-1. Call `cluster_get_eks_creation_status` — if a cluster is still creating, resume polling from Step 1
+1. Call `cluster_get_eks_creation_status` without arguments — for a cluster with `state: creating`, resume polling from Step 1; for one with `state: failed`, report its `error`
 2. Call `cluster_list_all` and `cluster_get_status` — check which cluster is active
 3. Call `hyperpod_get_creation_status` — if HyperPod is creating, resume polling from Step 3
 
@@ -30,8 +30,9 @@ Report the detected state to the user and confirm before continuing.
    - **Otherwise**: call `cluster_create_eks` with just the clusterTag (CIDR auto-generated)
    - Do NOT proactively ask user about CIDR. Only use `cluster_create_eks_with_cidr` when user explicitly provides CIDR values.
 4. Inform user: estimated wait 8-12 minutes
-5. Poll `cluster_get_eks_creation_status` every **120 seconds** until stack status is `CREATE_COMPLETE`. Between each poll, call `wait_seconds(120)` to wait.
-6. If status contains `FAILED` or `ROLLBACK`, report error and stop
+5. Poll `cluster_get_eks_creation_status` with the new `clusterTag` every **120 seconds** until `terminal` is `true`. Between each poll, call `wait_seconds(120)` to wait.
+6. `state: created` means that the stack is complete and the cluster is registered in the panel: go to Step 2. `state: failed` means that the creation failed: report `error` and stop. The tag cannot be used again until the user selects **Delete Failed Stack** on the cluster creation page.
+7. `registrationError` in a result means that the stack is complete but the panel could not register the cluster. Each poll tries again. If it is still there at the next poll, report it and stop.
 
 ## Step 2: Switch to New Cluster and Verify
 

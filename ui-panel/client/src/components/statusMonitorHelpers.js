@@ -28,9 +28,24 @@ export const getK8sJobSummary = (j) => {
   return 'Pending';
 };
 
-// Shared scroll target height for all Monitoring-page tables (divided by
-// --zoom-factor to adapt to body zoom).
-export const MONITORING_TABLE_SCROLL_Y = 'calc((100vh - 480px) / var(--zoom-factor))';
+const FINISHED = ['Completed', 'Complete', 'Succeeded', 'Failed'];
+
+/**
+ * How long a job ran, or has been running. A finished job counts up to its completion time;
+ * jobs without one (training jobs, failed Jobs) up to the change of the
+ * condition that ended them.
+ */
+export const formatJobDuration = (start, { completionTime, conditions } = {}) => {
+  if (!start) return '-';
+  const end = completionTime || (conditions || []).find((c) => FINISHED.includes(c.type) && c.status === 'True')?.lastTransitionTime;
+  const minutes = Math.floor((new Date(end || Date.now()) - new Date(start)) / 60000);
+  if (minutes < 1) return '< 1m';
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+};
+
+// scroll.y makes antd render a fixed header with its own scrolling body. The real height comes
+// from the flex layout (App.css .monitoring-pane), so no pixel value is guessed here.
+export const MONITORING_TABLE_SCROLL_Y = '100%';
 
 // Per-tab minimum table width (px) fed into <Table scroll={{ x }}>. Setting an
 // explicit scroll.x switches antd to table-layout:fixed, which locks header/body
@@ -40,7 +55,7 @@ export const MONITORING_TABLE_SCROLL_Y = 'calc((100vh - 480px) / var(--zoom-fact
 // the viewport is narrower than this the table scrolls horizontally instead of
 // crushing columns. Keys match the `activeTab` strings used in StatusMonitorRedux.
 export const MONITORING_TABLE_SCROLL_X = {
-  pods: 1180,
+  pods: 1210,
   services: 1200,
   deployments: 1560,
   inference: 1350,

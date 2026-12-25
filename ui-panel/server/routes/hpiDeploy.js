@@ -144,6 +144,30 @@ router.post('/hpi/endpoints', async (req, res) => {
 // ---------------------------------------------------------------------------
 // Import DGD：原始 DynamoGraphDeployment YAML → 解析、校验 kind、重新 stringify → dry-run / create
 // ---------------------------------------------------------------------------
+const INSTANCE_TYPE_LABELS = ['node.kubernetes.io/instance-type', 'beta.kubernetes.io/instance-type'];
+
+/** DGD 里每个会产生 Pod 的部分和它的 Pod spec（v1beta1 的 components、v1alpha1 的 services，以及多节点组件的 roles）。 */
+function dgdPodSpecs(obj) {
+  const spec = obj.spec || {};
+  const components = Array.isArray(spec.components)
+    ? spec.components.map((c) => [c.name, c])
+    : Object.entries(spec.services || {});
+  return components.flatMap(([name, component]) => {
+    const own = component?.podTemplate?.spec || component?.extraPodSpec || {};
+    const roles = component?.roles || [];
+    return roles.length ? roles.map((role) => [`${name}/${role.name}`, role.podTemplate?.spec || own]) : [[name, own]];
+  });
+}
+
+/** 调度规则是否允许 Pod 落到这种实例上：nodeSelector 和 required nodeAffinity（term 之间是或，term 内是与）。 */
+function canRunOn(type, podSpec) {
+  if (INSTANCE_TYPE_LABELS.some((label) => (podSpec.nodeSelector?.[label] ?? type) !== type)) return false;
+  const terms = podSpec.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms || [];
+  return !terms.length || terms.some((term) => (term.matchExpressions || [])
+    .filter((e) => INSTANCE_TYPE_LABELS.includes(e.key))
+    .every((e) => ({ In: (e.values || []).includes(type), NotIn: !(e.values || []).includes(type), DoesNotExist: false }[e.operator] ?? true)));
+}
+
 function parseDgd(text, reserved) {
   if (typeof text !== 'string' || !text.trim()) return { error: 'Paste a DynamoGraphDeployment YAML document' };
   const docs = YAML.parseAllDocuments(text).filter((d) => d.contents !== null);
@@ -161,11 +185,14 @@ function parseDgd(text, reserved) {
   obj.metadata = { ...md, namespace };
   // status 等服务端字段不提交
   delete obj.status;
-  const flat = JSON.stringify(obj);
-  const reservedHit = Object.keys(reserved || {}).filter((t) => flat.includes(t));
+  // 能落到保留实例上的组件，不管是选中了它，还是没有写避开它的规则
+  const reservedUse = Object.keys(reserved || {}).flatMap((type) => {
+    const components = dgdPodSpecs(obj).filter(([, podSpec]) => canRunOn(type, podSpec)).map(([name]) => name);
+    return components.length ? [{ type, components }] : [];
+  });
   const warnings = [];
-  if (!flat.includes('node.kubernetes.io/instance-type')) warnings.push('No component pins node.kubernetes.io/instance-type; pods can land on any node with free GPUs.');
-  return { obj, namespace, name: md.name, yaml: YAML.stringify(obj, { lineWidth: 0 }), reservedHit, warnings };
+  if (!/kubernetes\.io\/instance-type/.test(JSON.stringify(obj))) warnings.push('No component pins node.kubernetes.io/instance-type; pods can land on any node with free GPUs.');
+  return { obj, namespace, name: md.name, yaml: YAML.stringify(obj, { lineWidth: 0 }), reservedUse, warnings };
 }
 
 async function handleDgd(req, res, dryRun) {
@@ -177,10 +204,11 @@ async function handleDgd(req, res, dryRun) {
   if (settingsNotice) {
     return res.status(400).json({ success: false, error: `Reserved instance types could not be read (${settingsNotice.message}); Validate only until they can be.` });
   }
-  if (!dryRun && parsed.reservedHit.length) {
+  if (!dryRun && parsed.reservedUse.length) {
     return res.status(400).json({
       success: false,
-      error: `DGD references reserved instance type ${parsed.reservedHit.map((t) => `${t} (${facts.reserved[t]})`).join(', ')} — Validate only`,
+      error: `${parsed.reservedUse.map(({ type, components }) => `${components.join(', ')} can run on reserved instance type ${type} (${facts.reserved[type]})`).join('; ')}. ` +
+        'Select another node.kubernetes.io/instance-type, or exclude it with nodeAffinity NotIn. Until then, Validate only.',
     });
   }
   const result = await kubectlStdin(createArgs(dryRun), parsed.yaml, facts.context);
@@ -192,7 +220,7 @@ async function handleDgd(req, res, dryRun) {
   }
   res.json({
     success: true, ok: result.ok, message: result.message, namespace: parsed.namespace, name: parsed.name,
-    yaml: parsed.yaml, warnings: parsed.warnings, reservedHit: parsed.reservedHit,
+    yaml: parsed.yaml, warnings: parsed.warnings, reservedUse: parsed.reservedUse,
   });
 }
 

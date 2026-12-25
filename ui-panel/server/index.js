@@ -3,7 +3,7 @@
 process.env.KUBECONFIG = require('./utils/kubeconfigPaths').PANEL_KUBECONFIG;
 
 const express = require('express');
-const cors = require('cors');
+const compression = require('compression');
 const WebSocket = require('ws');
 // exec 不再直接用：kubectl 一律走 runKubectl
 const { spawn } = require('./utils/exec');
@@ -13,27 +13,14 @@ const { runKubectl } = require('./utils/kubectl');
 const { routeErrorHandler } = require('./utils/asyncRoute');
 const { applyRequestDefaults } = require('./utils/requestDefaults');
 const fs = require('fs-extra');
-const YAML = require('yaml');
 const path = require('path');
 
 // 加载 user.env 配置文件
 require('dotenv').config({ path: path.join(__dirname, '../client/user.env') });
 
 // 引入工具模块
-const HyperPodDependencyManager = require('./utils/hyperPodDependencyManager');
-const AWSHelpers = require('./utils/awsHelpers');
-const MetadataUtils = require('./utils/metadataUtils');
-const EKSServiceHelper = require('./utils/eksServiceHelper');
 const NetworkManager = require('./utils/networkManager');
-const AWSInstanceTypeManager = require('./utils/awsInstanceTypeManager');
-const {
-  generateNLBAnnotations,
-  parseInferenceCommand,
-  makeHttpRequest,
-  generateDeploymentTag,
-  generateHybridNodeSelectorTerms,
-  generateResourcesSection
-} = require('./utils/inferenceUtils');
+const { makeHttpRequest } = require('./utils/inferenceUtils');
 
 // 引入集群状态V2模块
 const { 
@@ -81,7 +68,7 @@ const trainingJobManager = require('./trainingJobManager');
 const deploymentManager = require('./deploymentManager');
 
 const http = require('http');
-const { authMiddleware, verifyHandler, verifyWebSocketClient } = require('./utils/authMiddleware');
+const { authMiddleware, verifyHandler, verifyWebSocketClient, selectWebSocketProtocol } = require('./utils/authMiddleware');
 const { targetCluster } = require('./utils/targetCluster');
 const app = express();
 // Unified single-port design: HTTP (static + /api) and WebSocket (/ws) share one TCP port.
@@ -96,7 +83,9 @@ const PORT = IS_PRODUCTION
   ? (process.env.PORT || 3099)
   : (process.env.API_PORT || 3001);
 
-app.use(cors());
+// Event streams opt out with Cache-Control: no-transform (utils/hpi/sse.js).
+app.use(compression());
+
 // express.json() + the two Express 4 request defaults (qs query parser, req.body
 // defaults to {}) that the handlers rely on — see utils/requestDefaults.js.
 applyRequestDefaults(app);
@@ -109,17 +98,21 @@ app.use('/api', targetCluster);
 // Production mode: serve React static build
 if (IS_PRODUCTION) {
   console.log('📦 Production mode: serving React build from', clientBuildPath);
+  // The names of the files in assets/ contain a hash of their content; index.html is checked every time.
+  app.use('/assets', express.static(path.join(clientBuildPath, 'assets'), { immutable: true, maxAge: '1y' }));
   app.use(express.static(clientBuildPath));
 }
 
 // Unified HTTP server; WebSocket attaches to it at path /ws (same origin, same port).
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server, path: '/ws', verifyClient: verifyWebSocketClient });
+const wss = new WebSocket.Server({ server, path: '/ws', verifyClient: verifyWebSocketClient, handleProtocols: selectWebSocketProtocol });
 
 // 日志路径统一由 logStreamManager 负责：它做名称白名单 + 目录包含性校验。
 // 这里曾经有一份重复的 LOGS_BASE_DIR / ensureLogDirectory，且没有任何校验，
 // 而参数直接来自 WebSocket 消息——能在 logs/ 之外建目录、写 .log 文件。
-const { ensureLogDirectory, isSafeName } = logStreamManager;
+const { ensureLogDirectory, isSafeName, trimLogFiles } = logStreamManager;
+trimLogFiles();
+setInterval(trimLogFiles, 24 * 60 * 60 * 1000).unref();
 const { PodLogLines, lastFrame, lastRecordedTimestamp } = require('./utils/podLogLines');
 const kubectlContext = require('./utils/kubectlContext');
 
@@ -668,15 +661,6 @@ function broadcast(message) {
   if (sentCount > 0) {
     console.log(`📡 Broadcast sent to ${sentCount} clients:`, message.type);
   }
-}
-
-// 🔄 按需状态更新广播
-function broadcastStatusUpdate() {
-  const message = {
-    type: 'request_status_update_broadcast',
-    source: 'server'
-  };
-  broadcast(message);
 }
 
 // EKS 创建完成的注册走 reconcile-on-read：由 GET /api/cluster/creating-clusters

@@ -20,11 +20,14 @@ import React from 'react';
 import { Space, Tag } from 'antd';
 import { renderStatus, renderScaling, renderCount } from './nodeGroupRenderHelpers';
 
+// 浏览器会在连字符处换行，列窄时 us-east-2b 会折成三行
+const zone = (name) => <span key={name} style={{ whiteSpace: 'nowrap' }}>{name}</span>;
+
 export const buildEksColumns = ({ t, renderEKSActions }) => [
   { title: t('nodeGroups.columns.nodeGroupName'), dataIndex: 'name', key: 'name', width: '22%' },
   { title: t('common.field.status'), dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
   { title: t('nodeGroups.columns.instanceTypes'), dataIndex: 'instanceTypes', key: 'instanceTypes', width: '14%', render: types => types?.join(', ') },
-  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZones', key: 'availabilityZones', width: '14%', render: azs => azs?.join(', ') || '-' },
+  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZones', key: 'availabilityZones', width: '14%', render: azs => (azs?.length ? azs.flatMap((name, i) => (i ? [', ', zone(name)] : [zone(name)])) : '-') },
   {
     title: t('nodeGroups.columns.capacityType'),
     dataIndex: 'capacityType',
@@ -52,7 +55,7 @@ export const buildHyperPodColumns = ({
   { title: t('nodeGroups.columns.instanceGroupName'), dataIndex: 'name', key: 'name', width: '22%' },
   { title: t('common.field.status'), dataIndex: 'status', key: 'status', width: '10%', render: renderStatus },
   { title: t('common.field.instanceType'), dataIndex: 'instanceType', key: 'instanceType', width: '14%' },
-  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZone', key: 'availabilityZone', width: '14%' },
+  { title: t('nodeGroups.columns.az'), dataIndex: 'availabilityZone', key: 'availabilityZone', width: '14%', render: name => zone(name) },
   {
     title: t('nodeGroups.columns.capacityType'),
     dataIndex: 'capacityType',
@@ -71,7 +74,7 @@ export const buildHyperPodColumns = ({
       const config = getTypeConfig(type);
 
       return (
-        <Space>
+        <Space wrap size={[8, 4]}>
           <Tag color={config.color}>{config.label}</Tag>
           {isManaged && (
             <Tag color="blue">Karpenter</Tag>

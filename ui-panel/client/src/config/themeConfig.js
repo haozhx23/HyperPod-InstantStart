@@ -13,21 +13,28 @@ export const COLOR_SCHEME_MODE = 'light';
 export const THEME_STORAGE_KEY = 'hyperpod_theme_mode';
 export const THEME_MODES = ['light', 'dark', 'auto'];
 
-// AWS 风格主题
+// AWS Console 风格主题（2026 年新版 Console：黑色主按钮、蓝色强调、暖灰中性色、近直角）。
+// 浅色值从 Console 页面截图取样；深色值没有官方参照，按同一套暖灰推导。
 const awsTheme = {
   name: 'aws',
   colors: {
-    primary: '#FF9900',
-    primaryLight: '#FFB84D',
-    primaryDark: '#E6890A',
-    secondary: '#232F3E',
-    secondaryLight: '#37475A',
-    secondaryDark: '#161E2D',
-    
-    success: '#1D8102',
-    warning: '#FF9900',
-    error: '#D13212',
-    info: '#0073BB',
+    // 强调色：选中项、标签页、焦点框、开关。主按钮用下面的 buttonPrimary
+    primary: '#2553FF',
+    primaryLight: '#5274FF',
+    primaryDark: '#1A3DC7',
+    secondary: '#22211D',
+    secondaryLight: '#43403A',
+    secondaryDark: '#161513',
+
+    // 主按钮单独配色；没有定义这几项的主题，主按钮沿用 primary
+    buttonPrimary: '#22211D',
+    buttonPrimaryHover: '#43403A',
+    buttonPrimaryText: '#FFFFFF',
+
+    success: '#00752A',
+    warning: '#855900',
+    error: '#D60000',
+    info: '#2553FF',
     
     // 服务特定颜色
     compute: '#FF9900',
@@ -37,34 +44,45 @@ const awsTheme = {
     analytics: '#8C4FFF',
     
     // 灰度色阶
-    gray50: '#FAFBFC',
-    gray100: '#F2F3F3',
-    gray200: '#EAEDED',
-    gray300: '#D5DBDB',
-    gray400: '#A9B7BC',
-    gray500: '#879196',
-    gray600: '#687078',
-    gray700: '#4F5B62',
-    gray800: '#37424A',
-    gray900: '#232F3E'
+    gray50: '#F8F8F8',
+    gray100: '#EBEAE8',
+    gray200: '#DFDDD9',
+    gray300: '#C4C2BB',
+    gray400: '#B1AEA7',
+    gray500: '#89857D',
+    gray600: '#646058',
+    gray700: '#43403A',
+    gray800: '#36342F',
+    gray900: '#161513'
+  },
+
+  // 深色模式下替换上面的同名颜色
+  darkColors: {
+    primary: '#7A95FF',
+    primaryLight: '#9DB4FA',
+    primaryDark: '#5274FF',
+    buttonPrimary: '#F3F2F1',
+    buttonPrimaryHover: '#FFFFFF',
+    buttonPrimaryText: '#161513'
   },
   
   typography: {
-    fontFamily: "'Amazon Ember', 'Helvetica Neue', Arial, sans-serif",
-    headerSize: '24px',
-    headerWeight: '600'
+    fontFamily: "'Amazon Ember', 'Open Sans', 'Helvetica Neue', Roboto, Arial, sans-serif",
+    headerSize: '20px',
+    headerWeight: '700'
   },
   
   layout: {
-    headerGradient: 'linear-gradient(135deg, #232F3E 0%, #37475A 100%)',
-    headerBorder: '3px solid #FF9900',
-    cardRadius: '12px',
-    buttonRadius: '8px'
+    headerGradient: 'var(--theme-bg-layout)',
+    headerBorder: '1px solid var(--theme-border)',
+    headerText: 'var(--theme-text-primary)',
+    cardRadius: '2px',
+    buttonRadius: '2px'
   },
   
   branding: {
     showServiceIcons: true,
-    showGradients: true,
+    showGradients: false,
     emphasizeStatus: true
   }
 };
@@ -112,6 +130,7 @@ const neutralTheme = {
   layout: {
     headerGradient: 'linear-gradient(90deg, #1890ff 0%, #722ed1 100%)',
     headerBorder: 'none',
+    headerText: '#ffffff',
     cardRadius: '8px',
     buttonRadius: '6px'
   },
@@ -166,6 +185,7 @@ const modernTheme = {
   layout: {
     headerGradient: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
     headerBorder: 'none',
+    headerText: '#ffffff',
     cardRadius: '16px',
     buttonRadius: '12px'
   },
@@ -220,6 +240,7 @@ const classicTheme = {
   layout: {
     headerGradient: 'linear-gradient(90deg, #2f54eb 0%, #722ed1 100%)',
     headerBorder: '2px solid #d9d9d9',
+    headerText: '#ffffff',
     cardRadius: '4px',
     buttonRadius: '4px'
   },
@@ -251,7 +272,7 @@ export const getAllThemes = () => {
 
 // 主题切换说明
 export const THEME_DESCRIPTIONS = {
-  aws: 'AWS官方风格 - 橙色主题，专业云服务外观',
+  aws: 'AWS Console 风格 - 黑色主按钮、蓝色强调、暖灰细边框',
   neutral: '中性风格 - 蓝紫渐变，通用企业级外观',
   modern: '现代风格 - 紫色主题，时尚科技感外观',
   classic: '经典风格 - 传统蓝色，保守商务外观'

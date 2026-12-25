@@ -4,7 +4,8 @@
 // - Env vars still come from user.env via `env-cmd -f user.env vite ...`, and
 //   code keeps reading them as `process.env.REACT_APP_*`: every REACT_APP_* in
 //   the environment is defined at build time (CRA's rule). sync-release.sh
-//   still stamps REACT_APP_VERSION into user.env before the build.
+//   still stamps REACT_APP_VERSION into user.env before the build; the commit
+//   is added here, from the Docker build argument SOURCE_COMMIT.
 // - Output goes to build/ — the Express server, the Dockerfile COPY and
 //   sync-release.sh's exclude all point there.
 // - JSX lives in .js files (63 of them; renaming would touch release-manifest
@@ -46,7 +47,9 @@ function srcJsJsx() {
 
 function reactAppEnvDefines() {
   const defines = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  const env = { ...process.env };
+  if (env.SOURCE_COMMIT) env.REACT_APP_VERSION += ` (${env.SOURCE_COMMIT})`;
+  for (const [key, value] of Object.entries(env)) {
     if (key.startsWith('REACT_APP_')) defines[`process.env.${key}`] = JSON.stringify(value);
   }
   return defines;

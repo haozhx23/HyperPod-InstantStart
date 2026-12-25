@@ -1,5 +1,5 @@
 import React from 'react';
-import { Row, Col, Card, Tabs, Space, Badge } from 'antd';
+import { Card, Tabs, Space, Badge } from 'antd';
 import { useSelector } from 'react-redux';
 import { useTranslation } from 'react-i18next';
 import {
@@ -29,84 +29,73 @@ export default function MonitoringPage() {
   const isTabVisible = (k) => tabConfig[k] !== 'off';
   const { t } = useTranslation();
 
-  // B 方案：Card 撑满视口剩余空间；左 Card 内部 body 自滚；
-  // 右 Card body padding:0，把滚动让给 Tabs 的 TabPane 里的 Table。
-  // body 有 zoom，vh 是物理视口值不随 zoom 缩；除以 --zoom-factor 校正回物理高度。
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyHeight = 'calc(100% - 57px)'; // 100% - AntD Card title bar
-
   return (
     <>
       <PageHeader title={t('monitoring.page.title')} breadcrumb={[t('shell.nav.home'), t('monitoring.page.title')]} />
-      <div style={{ padding: 16 }}>
-        <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
-            <Card
-              title={t('monitoring.page.clusterStatusCard')}
-              className="theme-card analytics"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: { height: cardBodyHeight, overflow: 'auto' } }}
+      {/* 够宽时两栏并排、占满剩余高度，否则上下排列，见 App.css .monitoring-page */}
+      <div className="page-body page-fill monitoring-page">
+        <div className="monitoring-grid">
+          <Card
+            title={t('monitoring.page.clusterStatusCard')}
+            className="theme-card analytics"
+          >
+            <ClusterStatusV2Redux />
+          </Card>
+          <Card
+            title={t('monitoring.page.appStatusCard')}
+            className="theme-card database"
+            styles={{ body: { padding: 0 } }}
+          >
+            <Tabs
+              defaultActiveKey="pods"
+              size="small"
+              className="monitoring-tabs"
+              style={{ padding: '0 24px' }}
             >
-              <ClusterStatusV2Redux />
-            </Card>
-          </Col>
-          <Col xs={24} lg={12}>
-            <Card
-              title={t('monitoring.page.appStatusCard')}
-              className="theme-card database"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: { height: cardBodyHeight, padding: 0 } }}
-            >
-              <Tabs
-                defaultActiveKey="pods"
-                size="small"
-                style={{ padding: '0 16px' }}
-              >
-                {isTabVisible('pods') && (
-                  <TabPane
-                    tab={<Space><ContainerOutlined />Pods<Badge count={pods.length} style={{ backgroundColor: '#1890ff' }} /></Space>}
-                    key="pods"
-                  >
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="pods" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('services') && (
-                  <TabPane
-                    tab={<Space><ApiOutlined />Services<Badge count={services.length} style={{ backgroundColor: '#52c41a' }} /></Space>}
-                    key="services"
-                  >
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="services" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('deployments') && (
-                  <TabPane tab={<Space><ContainerOutlined />Deployments</Space>} key="deployments">
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="deployments" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('inference') && (
-                  <TabPane tab={<Space><ThunderboltOutlined />InferenceEndpointConfig</Space>} key="inference-endpoints">
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="inference" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('hyperpodJobs') && (
-                  <TabPane tab={<Space><ExperimentOutlined />HyperPodPytorchJob</Space>} key="hyperpod-jobs">
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="jobs" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('rayjobs') && (
-                  <TabPane tab={<Space><RocketOutlined />RayJobs</Space>} key="rayjobs">
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="rayjobs" /></div>
-                  </TabPane>
-                )}
-                {isTabVisible('jobs') && (
-                  <TabPane tab={<Space><CodeOutlined />Jobs</Space>} key="k8s-jobs">
-                    <div style={{ padding: 16 }}><StatusMonitorRedux activeTab="k8sjobs" /></div>
-                  </TabPane>
-                )}
-              </Tabs>
-            </Card>
-          </Col>
-        </Row>
+              {isTabVisible('pods') && (
+                <TabPane
+                  tab={<Space><ContainerOutlined />Pods<Badge count={pods.length} style={{ backgroundColor: 'var(--theme-info)' }} /></Space>}
+                  key="pods"
+                >
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="pods" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('services') && (
+                <TabPane
+                  tab={<Space><ApiOutlined />Services<Badge count={services.length} style={{ backgroundColor: 'var(--theme-info)' }} /></Space>}
+                  key="services"
+                >
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="services" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('deployments') && (
+                <TabPane tab={<Space><ContainerOutlined />Deployments</Space>} key="deployments">
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="deployments" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('inference') && (
+                <TabPane tab={<Space><ThunderboltOutlined />InferenceEndpointConfig</Space>} key="inference-endpoints">
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="inference" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('hyperpodJobs') && (
+                <TabPane tab={<Space><ExperimentOutlined />HyperPodPytorchJob</Space>} key="hyperpod-jobs">
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="jobs" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('rayjobs') && (
+                <TabPane tab={<Space><RocketOutlined />RayJobs</Space>} key="rayjobs">
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="rayjobs" /></div>
+                </TabPane>
+              )}
+              {isTabVisible('jobs') && (
+                <TabPane tab={<Space><CodeOutlined />Jobs</Space>} key="k8s-jobs">
+                  <div className="monitoring-pane"><StatusMonitorRedux activeTab="k8sjobs" /></div>
+                </TabPane>
+              )}
+            </Tabs>
+          </Card>
+        </div>
       </div>
     </>
   );

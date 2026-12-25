@@ -15,7 +15,7 @@ Parameters:
   KeyPairName:
     Type: String
     Default: ""
-    Description: Name of the EC2 KeyPair for SSH access (leave empty to use SSM Session Manager only)
+    Description: Name of the EC2 KeyPair for SSH access (leave empty to use SSM Session Manager only; port 22 then stays closed)
     
   EBSVolumeSize:
     Type: Number
@@ -49,10 +49,12 @@ Parameters:
     Default: ""
     Description: Existing S3 bucket name to use (leave empty to create a new one)
 
+  # A dated path always returns the same AMI. ".../stable/current/..." changes with
+  # every Ubuntu release, and a stack update with a new AMI replaces the instance.
   LatestUbuntu2204AMI:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id
-    Description: Latest Ubuntu 22.04 LTS AMI ID
+    Default: /aws/service/canonical/ubuntu/server/22.04/stable/20261223/amd64/hvm/ebs-gp2/ami-id
+    Description: SSM parameter that holds the Ubuntu 22.04 LTS AMI ID (a different AMI replaces the instance on a stack update)
 
 Conditions:
   HasVpcId: !Not [!Equals [!Ref VpcId, ""]]
@@ -304,19 +306,19 @@ Resources:
     Properties:
       GroupName: !Sub '${ResourceTag}-entry-sg'
       GroupDescription: Security group for entry instance
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 22
-          ToPort: 22
-          CidrIp: 0.0.0.0/0
-        # - IpProtocol: tcp
-        #   FromPort: 3098
-        #   ToPort: 3099
-        #   CidrIp: 0.0.0.0/0
+      SecurityGroupIngress: !If
+        - HasKeyPair
+        - - IpProtocol: tcp
+            FromPort: 22
+            ToPort: 22
+            CidrIp: 0.0.0.0/0
+        - !Ref "AWS::NoValue"
 
   # EC2 Instance
   EC2Instance:
     Type: AWS::EC2::Instance
+    # If an update replaces the instance, keep the old one with its disk
+    UpdateReplacePolicy: Retain
     DependsOn: 
       - HYPDInstanceProfile
     Properties:
@@ -332,6 +334,10 @@ Resources:
             SubnetId: !Ref SubnetId
             GroupSet: [!Ref SecurityGroupId]
         - !Ref "AWS::NoValue"
+      # Hop limit 2: containers on the Docker bridge network reach the role credentials too
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
       BlockDeviceMappings:
         - DeviceName: /dev/sda1
           Ebs:
@@ -361,7 +367,6 @@ Resources:
           systemctl start docker
           systemctl enable docker
           usermod -aG docker ubuntu
-          chmod 666 /var/run/docker.sock
           
           pip3 install https://s3.amazonaws.com/cloudformation-examples/aws-cfn-bootstrap-py3-latest.tar.gz
           
@@ -407,8 +412,7 @@ Resources:
           eksctl version
           helm version --short
           
-          # curl -LsSf https://astral.sh/uv/install.sh | sh
-          sudo -u ubuntu curl -LsSf https://astral.sh/uv/install.sh | sudo -u ubuntu sh
+          sudo -u ubuntu curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sudo -u ubuntu sh
           echo 'export PATH="$HOME/.local/bin:$PATH"' >> /home/ubuntu/.bashrc
           chown ubuntu:ubuntu /home/ubuntu/.bashrc
           

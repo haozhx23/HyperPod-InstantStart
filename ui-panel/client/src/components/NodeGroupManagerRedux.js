@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
-import { Card, Table, Button, message, Tag, Space, Modal, InputNumber, Form, Select, Input, Typography, AutoComplete, Checkbox, Row, Col, Alert, Spin, Tooltip, Switch, Divider } from 'antd';
-import { ReloadOutlined, EditOutlined, ToolOutlined, PlusOutlined, DeleteOutlined, InfoCircleOutlined, CloudServerOutlined, SettingOutlined, RightOutlined, DownOutlined } from '@ant-design/icons';
+import { Card, Table, Button, message, Tag, Space, Modal, InputNumber, Form, Select, Input, Typography, AutoComplete, Checkbox, Alert, Spin, Switch, Divider } from 'antd';
+import { EditOutlined, ToolOutlined, PlusOutlined, DeleteOutlined, SettingOutlined, RightOutlined, DownOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
 import EksNodeGroupCreationPanel from './EksNodeGroupCreationPanel';
@@ -111,11 +111,6 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   const [nodeClaims, setNodeClaims] = useState([]);
   const [nodeClaimsLoading, setNodeClaimsLoading] = useState(false);
 
-  
-  // Subnets for Add Instance Group
-  const [subnets, setSubnets] = useState({ publicSubnets: [], privateSubnets: [], hyperPodSubnets: [] });
-
-
   const fetchClusterInfo = async () => {
     try {
       const response = await fetch('/api/cluster/info');
@@ -160,24 +155,6 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     });
   }; */
 
-
-  // 获取所有子网（用于 Add Instance Group）
-  const fetchSubnets = useCallback(async () => {
-    try {
-      const response = await fetch('/api/cluster/subnets');
-      const result = await response.json();
-      
-      if (result.success) {
-        setSubnets({
-          publicSubnets: result.data.publicSubnets || [],
-          privateSubnets: result.data.privateSubnets || [],
-          hyperPodSubnets: result.data.hyperPodSubnets || []
-        });
-      }
-    } catch (error) {
-      console.error('Error fetching subnets:', error);
-    }
-  }, []);
 
   // 获取当前 VPC 的 private subnet（用于 Add Instance Group 按 AZ 自动选择）
   // 用 i18n.t、依赖保持 []：打开弹窗的 effect 依赖这个函数，依赖 t 会让切换语言时重新请求。
@@ -346,9 +323,11 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   };
 
   const handleAddInstanceGroup = async () => {
+    // 没填对的字段由表单自己标出来
+    const values = await instanceGroupForm.validateFields().catch(() => null);
+    if (!values) return;
     try {
       setAddInstanceGroupLoading(true);
-      const values = await instanceGroupForm.validateFields();
 
       await dispatch(addInstanceGroup(values)).unwrap();
 
@@ -366,9 +345,9 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   };
 
   const handleCreateHyperPod = async () => {
+    const values = await hyperPodForm.validateFields().catch(() => null);
+    if (!values) return;
     try {
-      const values = await hyperPodForm.validateFields();
-
       // 立即关闭Modal
       setCreateHyperPodModalVisible(false);
       hyperPodForm.resetFields();
@@ -548,7 +527,6 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         dispatch(checkHyperPodCreationStatus()), // 必需：恢复创建状态显示
         fetchHyperPodKarpenterStatus(),
         fetchHyperPodKarpenterResources(),
-        // fetchSubnets() // 注释：加载所有子网 - 数据未被使用，节省 ~4.6s (2026-02-26)
         fetch('/api/config/instance-type-options').then(r => r.json()).then(d => { if (d.success) setInstanceTypeOptions(d.instanceTypes); }),
       ]);
     } catch (error) {
@@ -568,18 +546,6 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     
     return operationRefreshManager.subscribe(componentId, handleCompleteRefresh);
   }, [handleCompleteRefresh]);
-
-  // Initial data loading
-  // 使用 ref 来跟踪是否已经执行过初始加载
-  const hasInitiallyLoaded = useRef(false);
-
-  // 初始加载 - 只在组件挂载时执行一次
-  useEffect(() => {
-    if (!hasInitiallyLoaded.current) {
-      hasInitiallyLoaded.current = true;
-      handleCompleteRefresh();
-    }
-  }, []); // 完全空的依赖数组
 
   // 加载 EFA-only 支持机型白名单（静态 config，加载一次即可）
   useEffect(() => {
@@ -635,7 +601,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     }
   }, [refreshTrigger, handleCompleteRefresh]);
 
-  // Response to activeCluster changes
+  // Initial load, and response to activeCluster changes
   useEffect(() => {
     if (activeCluster) {
       handleCompleteRefresh(); // 使用完整刷新链路
@@ -702,13 +668,14 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     const clusterInfo = hyperPodGroups[0];
 
     return (
-      <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)', borderRadius: '6px' }}>
+      <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-bg-subtle)', border: '1px solid var(--theme-border)', borderRadius: 'var(--theme-card-radius)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <Text strong>{t('nodeGroups.instanceGroups.clusterName', { name: clusterInfo.clusterName })}</Text>
           </div>
           <Space>
             <Button
+              size="small"
               icon={<ToolOutlined />}
               onClick={() => handleUpdateSoftware(clusterInfo)}
             >
@@ -867,7 +834,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
           />
         )}
         {hyperPodCreating && typeof hyperPodCreationStatus === 'object' && hyperPodCreationStatus.stackName && (
-          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-success-bg)', border: '1px solid var(--theme-success-border)', borderRadius: '6px' }}>
+          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-success-bg)', borderLeft: '2px solid var(--theme-success-text)', borderRadius: 'var(--theme-card-radius)' }}>
             <Space>
               <Tag color="processing">{t('nodeGroups.instanceGroups.creating')}</Tag>
               <span>{t('nodeGroups.instanceGroups.clusterName', { name: hyperPodCreationStatus.stackName })}</span>
@@ -881,7 +848,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         {renderHyperPodClusterActions()}
 
         {hyperPodGroups.length === 0 && !hyperPodCreationStatus && !loadError && (
-          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-warning-bg)', border: '1px solid var(--theme-warning-border)', borderRadius: '6px' }}>
+          <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-warning-bg)', borderLeft: '2px solid var(--theme-warning-text)', borderRadius: 'var(--theme-card-radius)' }}>
             <Space>
               <Tag color="orange">{t('nodeGroups.instanceGroups.notFound')}</Tag>
               <span>{t('nodeGroups.instanceGroups.notFoundInEks')}</span>
@@ -897,6 +864,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                 <Table
                   columns={hyperPodColumns}
                   dataSource={activeGroups}
+                  scroll={{ x: true }}
                   rowKey="name"
                   loading={loading}
                   size="small"
@@ -918,6 +886,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                     <Table
                       columns={hyperPodColumns}
                       dataSource={emptyGroups}
+                      scroll={{ x: true }}
                       rowKey="name"
                       size="small"
                       pagination={false}
@@ -956,6 +925,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         <LoadErrorAlert error={hyperpodKarpenterStatus.error || hyperpodKarpenterResources.error} />
         <Table
           dataSource={hyperpodKarpenterResources.nodePools}
+          scroll={{ x: true }}
           columns={[
             {
               title: 'NodePool',

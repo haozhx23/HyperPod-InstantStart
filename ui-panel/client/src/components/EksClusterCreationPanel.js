@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import AwsRegionInput, { AWS_REGION_PATTERN, awsRegionRules } from './AwsRegionInput';
@@ -19,9 +19,7 @@ import {
   Modal
 } from 'antd';
 import {
-  CloudServerOutlined,
   PlayCircleOutlined,
-  InfoCircleOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
 
@@ -34,7 +32,6 @@ const EksClusterCreationPanel = () => {
   const [creationStatus, setCreationStatus] = useState(null);
   const [statusLoading, setStatusLoading] = useState(false);
   const [cidrLoading, setCidrLoading] = useState(false);
-  const [cidrConfig, setCidrConfig] = useState(null);
   const [metadataLoading, setMetadataLoading] = useState(false);
 
   // 恢复创建状态
@@ -200,22 +197,6 @@ const EksClusterCreationPanel = () => {
     }
   };
 
-  // 获取有效CIDR（同步调用）
-  const getValidCidr = async (region) => {
-    try {
-      const response = await fetch(`/api/cluster/generate-cidr?region=${region}`);
-      const result = await response.json();
-      if (result.success) {
-        return result.cidr;
-      } else {
-        throw new Error(result.error);
-      }
-    } catch (error) {
-      console.error('Failed to generate CIDR:', error.message);
-      throw error;
-    }
-  };
-
   // 生成完整的 CIDR 配置
   const generateCidrConfig = async (region) => {
     if (!region) return;
@@ -231,7 +212,6 @@ const EksClusterCreationPanel = () => {
       const result = await response.json();
       
       if (result.success) {
-        setCidrConfig(result);
         // 自动填充表单
         form.setFieldsValue({
           vpcCidr: result.vpcCidr,
@@ -361,13 +341,11 @@ const EksClusterCreationPanel = () => {
     restoreCreationStatus();
   }, []);
 
-  // 集成操作刷新系统
-  useEffect(() => {
-    const componentId = 'eks-cluster-creation';
-
-    // 自动刷新使用与手动刷新完全相同的逻辑
-    return operationRefreshManager.subscribe(componentId, handleManualRefresh);
-  }, []);
+  // 集成操作刷新系统，与手动刷新完全相同的逻辑。只注册一次，但每次都调用最新的函数：
+  // 它要读当前的 creationStatus，挂载时的那个函数读到的一直是 null
+  const latestRefresh = useRef(handleManualRefresh);
+  latestRefresh.current = handleManualRefresh;
+  useEffect(() => operationRefreshManager.subscribe('eks-cluster-creation', () => latestRefresh.current()), []);
 
   // 获取当前步骤（简化版）
   const getCurrentStep = () => {
@@ -378,9 +356,10 @@ const EksClusterCreationPanel = () => {
   };
 
   return (
-    <Row gutter={16}>
+    <Row gutter={[16, 16]}>
       {/* 左侧：创建表单 */}
-      <Col span={10}>
+      <Col xs={24} xl={10}>
+        <Card title={t('cluster.tabs.createEks')}>
         <Form
               form={form}
               layout="vertical"
@@ -485,38 +464,33 @@ const EksClusterCreationPanel = () => {
 
               {/* 创建按钮 */}
               <Form.Item style={{ marginTop: 24, marginBottom: 0 }}>
-                <Row gutter={8}>
-                  <Col flex="auto">
-                    <Button
-                      type="primary"
-                      onClick={handleCreateCluster}
-                      loading={loading}
-                      icon={<PlayCircleOutlined />}
-                      block
-                    >
-                      {!creationStatus ? t('cluster.create.createWithEstimate') : t('cluster.create.createButton')}
-                    </Button>
-                  </Col>
-                  <Col>
-                    <Button onClick={() => {
-                      form.resetFields();
-                      form.setFieldsValue({
-                        clusterTag: generateClusterTag()
-                      });
-                      fetchCurrentRegion();
-                    }}>
-                      {t('common.action.reset')}
-                    </Button>
-                  </Col>
-                </Row>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <Button onClick={() => {
+                    form.resetFields();
+                    form.setFieldsValue({
+                      clusterTag: generateClusterTag()
+                    });
+                    fetchCurrentRegion();
+                  }}>
+                    {t('common.action.reset')}
+                  </Button>
+                  <Button
+                    type="primary"
+                    onClick={handleCreateCluster}
+                    loading={loading}
+                    icon={<PlayCircleOutlined />}
+                  >
+                    {!creationStatus ? t('cluster.create.createWithEstimate') : t('cluster.create.createButton')}
+                  </Button>
+                </div>
               </Form.Item>
         </Form>
+        </Card>
       </Col>
 
       {/* 右侧：创建进度 */}
-      <Col span={14}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <Text strong>{t('cluster.create.progress')}</Text>
+      <Col xs={24} xl={14}>
+        <Card title={t('cluster.create.progress')} extra={
           <Space>
             <Button
               size="small"
@@ -537,7 +511,7 @@ const EksClusterCreationPanel = () => {
               </Button>
             )}
           </Space>
-        </div>
+        }>
             {creationStatus ? (
               // 有创建状态时显示进度
               <>
@@ -595,7 +569,7 @@ const EksClusterCreationPanel = () => {
                       background: 'var(--theme-bg-stat)',
                       padding: 12, 
                       marginTop: 8, 
-                      borderRadius: 4,
+                      borderRadius: 'var(--theme-card-radius)',
                       maxHeight: 200,
                       overflowY: 'auto',
                       fontFamily: 'monospace',
@@ -640,6 +614,7 @@ const EksClusterCreationPanel = () => {
                 </div>
               </>
             )}
+        </Card>
       </Col>
     </Row>
   );

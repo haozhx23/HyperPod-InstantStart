@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { selectDeploymentStatus } from '../store/selectors';
 import { clearDeploymentStatus } from '../store/slices/webSocketSlice';
@@ -39,7 +39,6 @@ import {
   GlobalOutlined,
   CloudServerOutlined,
   ReloadOutlined,
-  ThunderboltFilled,
   ApiOutlined,
   LinkOutlined
 } from '@ant-design/icons';
@@ -82,8 +81,6 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
   });
   const [instanceTypesLoading, setInstanceTypesLoading] = useState(false);
   const [instanceTypesError, setInstanceTypesError] = useState(null);
-  const [s3Buckets, setS3Buckets] = useState([]);
-  const [s3Region, setS3Region] = useState('');
 
   // 路由策略选项和说明
   const routingStrategyOptions = useMemo(() => [
@@ -155,26 +152,27 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
     }
   }, []);
 
+  // 镜像或部署名变化时更新默认的命令和端口（SGLang 使用 22022 端口，vLLM 使用 8000）。
+  // 只替换上次自动填入的值，用户改过的保留
+  const filled = useRef({ port: defaultPort, workerCommand: getDefaultCommandByImage(defaultDockerImage) });
+  const fillDefaults = useCallback((dockerImage, deploymentName) => {
+    const next = { port: dockerImage?.includes('sglang') ? 22022 : 8000, workerCommand: getDefaultCommandByImage(dockerImage, deploymentName) };
+    for (const field of ['port', 'workerCommand']) {
+      if (deploymentForm.getFieldValue(field) === filled.current[field]) deploymentForm.setFieldValue(field, next[field]);
+    }
+    filled.current = next;
+  }, [getDefaultCommandByImage, deploymentForm]);
+
   // 处理Docker镜像选择变化
   const handleDockerImageChange = useCallback((value) => {
-    const deploymentName = deploymentForm.getFieldValue('deploymentName');
-    const newCommand = getDefaultCommandByImage(value, deploymentName);
-    deploymentForm.setFieldsValue({ workerCommand: newCommand });
-
-    // SGLang 使用 22022 端口，vLLM 使用 8000
-    const defaultPort = value.includes('sglang') ? 22022 : 8000;
-    deploymentForm.setFieldsValue({ port: defaultPort });
-  }, [getDefaultCommandByImage, deploymentForm]);
+    fillDefaults(value, deploymentForm.getFieldValue('deploymentName'));
+  }, [fillDefaults, deploymentForm]);
 
   // 处理 Deployment Name 变化
   const handleDeploymentNameChange = useCallback((e) => {
-    const deploymentName = e.target.value;
     const dockerImage = deploymentForm.getFieldValue('dockerImage');
-    if (dockerImage) {
-      const newCommand = getDefaultCommandByImage(dockerImage, deploymentName);
-      deploymentForm.setFieldsValue({ workerCommand: newCommand });
-    }
-  }, [getDefaultCommandByImage, deploymentForm]);
+    if (dockerImage) fillDefaults(dockerImage, e.target.value);
+  }, [fillDefaults, deploymentForm]);
 
   // 获取集群可用实例类型
   const fetchInstanceTypes = useCallback(async () => {
@@ -202,7 +200,6 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
         // 设置默认 region
         if (clusterInfo.region) {
           deploymentForm.setFieldsValue({ s3Region: clusterInfo.region });
-          setS3Region(clusterInfo.region);
         }
 
         // 尝试获取 S3 bucket（从环境变量或 metadata）
@@ -213,12 +210,10 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
           deploymentForm.setFieldsValue({
             s3BucketName: s3Data.clusterBucket.name
           });
-          setS3Buckets([s3Data.clusterBucket]);
           // s3Region 写进 modelSourceConfig.s3Storage.region，指的是 bucket 的 region。
           // bucket 可能和集群不在同一 region（例如面板主机的 workspace bucket），有就以它为准。
           if (s3Data.clusterBucket.region) {
             deploymentForm.setFieldsValue({ s3Region: s3Data.clusterBucket.region });
-            setS3Region(s3Data.clusterBucket.region);
           }
         }
       }
@@ -380,7 +375,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
         }}
       >
         <Row gutter={16}>
-          <Col span={18}>
+          <Col span={17}>
             <Form.Item
               label={
                 <Space>
@@ -404,7 +399,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
               />
             </Form.Item>
           </Col>
-          <Col span={6}>
+          <Col span={7}>
             <Form.Item
               label={
                 <Space>
@@ -1034,8 +1029,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
             htmlType="submit"
             icon={<RocketOutlined />}
             loading={loading}
-            block
-            size="large"
+            className="form-submit"
           >
             {t('managedInference.panel.deploy.submit')}
           </Button>

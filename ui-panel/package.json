@@ -9,7 +9,8 @@
     "client": "cd client && npm start",
     "build": "cd client && npm run build",
     "install-all": "npm install && cd client && npm install",
-    "test:server": "jest"
+    "test:server": "jest",
+    "lint": "eslint"
   },
   "jest": {
     "testEnvironment": "node",
@@ -24,7 +25,7 @@
     ]
   },
   "dependencies": {
-    "cors": "^2.8.5",
+    "compression": "^1.8.2",
     "dotenv": "^16.3.1",
     "express": "^5.3.0",
     "fs-extra": "^11.1.1",
@@ -35,7 +36,11 @@
   "devDependencies": {
     "@babel/parser": "^7.29.13",
     "@babel/traverse": "^7.29.13",
+    "@eslint/js": "^10.0.1",
     "concurrently": "^9.2.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.1",
     "jest": "^30.4.2",
     "nodemon": "^3.0.1",
     "supertest": "^7.2.2"

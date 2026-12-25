@@ -26,6 +26,7 @@ import {
 } from '@ant-design/icons';
 import i18n, { localeTag } from '../i18n';
 import { getPodStatus, getPodStatusColor, getPodStatusIcon } from './podStatusHelpers';
+import { formatJobDuration } from './statusMonitorHelpers';
 
 const { Text } = Typography;
 const { Option } = Select;
@@ -77,7 +78,7 @@ export const buildPodColumns = ({
   {
     title: t('common.field.status'),
     key: 'status',
-    width: 120,
+    width: 150,
     render: (_, pod) => {
       const status = getPodStatus(pod);
       return (
@@ -137,7 +138,7 @@ export const buildPodColumns = ({
         <Badge
           count={`${readyCount}/${totalCount}`}
           style={{
-            backgroundColor: readyCount === totalCount ? '#52c41a' : '#faad14'
+            backgroundColor: readyCount === totalCount ? 'var(--theme-success)' : 'var(--theme-warning)'
           }}
         />
       );
@@ -156,7 +157,7 @@ export const buildPodColumns = ({
           count={totalRestarts}
           showZero={true}
           style={{
-            backgroundColor: totalRestarts === 0 ? '#52c41a' : '#ff4d4f'
+            backgroundColor: totalRestarts === 0 ? 'var(--theme-success)' : 'var(--theme-error)'
           }}
         />
       );
@@ -258,8 +259,8 @@ export const buildServiceColumns = ({
         <Badge
           count={podCount}
           style={{
-            backgroundColor: podCount > 0 ? '#52c41a' : '#d9d9d9',
-            color: podCount > 0 ? 'white' : '#666'
+            backgroundColor: podCount > 0 ? 'var(--theme-success)' : 'var(--theme-bg-stat)',
+            color: podCount > 0 ? 'white' : 'var(--theme-text-secondary)'
           }}
         />
       );
@@ -440,7 +441,7 @@ export const buildTrainingJobColumns = ({
     width: 220,
     render: (name) => (
       <Space>
-        <ExperimentOutlined style={{ color: '#1890ff' }} />
+        <ExperimentOutlined style={{ color: 'var(--theme-info-text)' }} />
         <Text strong>{name}</Text>
       </Space>
     ),
@@ -512,24 +513,7 @@ export const buildTrainingJobColumns = ({
     title: t('monitoring.columns.duration'),
     key: 'duration',
     width: 110,
-    render: (_, record) => {
-      if (!record.creationTimestamp) return '-';
-
-      const startTime = new Date(record.creationTimestamp);
-      const now = new Date();
-      const diffMs = now - startTime;
-
-      const hours = Math.floor(diffMs / (1000 * 60 * 60));
-      const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-
-      if (hours > 0) {
-        return <Text type="secondary">{hours}h {minutes}m</Text>;
-      } else if (minutes > 0) {
-        return <Text type="secondary">{minutes}m</Text>;
-      } else {
-        return <Text type="secondary">{'< 1m'}</Text>;
-      }
-    },
+    render: (_, record) => <Text type="secondary">{formatJobDuration(record.creationTimestamp, record.status)}</Text>,
   },
   {
     title: t('common.field.actions'),
@@ -625,6 +609,7 @@ export const buildDeploymentColumns = ({
           switch (status) {
             case 'Ready': return 'success';
             case 'Pending': return 'processing';
+            case 'Stopped': return 'default'; // 副本数设为 0
             default: return 'error';
           }
         };
@@ -803,7 +788,7 @@ export const buildDeploymentColumns = ({
 
         return (
           <Tooltip title={date.toLocaleString(localeTag())}>
-            <span style={{ fontSize: '12px', color: '#666' }}>
+            <span style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>
               {ageText}
             </span>
           </Tooltip>

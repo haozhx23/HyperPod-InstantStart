@@ -254,7 +254,7 @@ Resources:
       Environment:
         Variables:
           BUCKET_NAME: !GetAtt S3BucketStack.Outputs.S3BucketName
-          GITHUB_BASE_URL: 'https://raw.githubusercontent.com/aws-samples/awsome-distributed-training/refs/heads/main/1.architectures/7.sagemaker-hyperpod-eks/LifecycleScripts/base-config'
+          GITHUB_BASE_URL: 'https://raw.githubusercontent.com/awslabs/awsome-distributed-ai/5fcd3ced18c92577d26e221ffd683ceee480e4c0/1.architectures/7.sagemaker-hyperpod-eks/LifecycleScripts/base-config'
       Handler: index.lambda_handler
       Role: !Ref LambdaExecutionRoleArn
       Runtime: python3.12

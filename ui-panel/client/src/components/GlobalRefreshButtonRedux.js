@@ -164,8 +164,8 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
           style={{
             ...style,
             backgroundColor: isRefreshing ? undefined : 'transparent',
-            borderColor: isRefreshing ? undefined : 'rgba(255, 255, 255, 0.65)',
-            color: isRefreshing ? undefined : '#ffffff'
+            borderColor: isRefreshing ? undefined : 'color-mix(in srgb, var(--theme-header-text) 55%, transparent)',
+            color: isRefreshing ? undefined : 'var(--theme-header-text)'
           }}
         >
           {t('shell.refresh.button')}
@@ -180,7 +180,7 @@ const GlobalRefreshButtonRedux = ({ style = {}, size = 'default', showAutoRefres
             type="text"
             style={{
               padding: '0 8px',
-              color: 'rgba(255, 255, 255, 0.9)',
+              color: 'var(--theme-header-text)',
               backgroundColor: 'transparent'
             }}
           />

@@ -359,11 +359,16 @@ const nodeGroupsSlice = createSlice({
         state.error = action.payload;
       })
 
-      // 处理集群切换 - 清空旧集群的节点数据
+      // 处理集群切换：切换成功才清空旧集群的节点数据，失败时仍在旧集群，数据还是对的
       .addCase(switchCluster.pending, (state) => {
-        // 清空节点组数据，避免显示旧集群的信息
-        state.hyperPodGroups = [];
         state.loading = true;
+      })
+      .addCase(switchCluster.rejected, (state) => {
+        state.loading = false;
+      })
+      .addCase(switchCluster.fulfilled, (state) => {
+        // loading 保持 true，直到新集群的数据拉取完成
+        state.hyperPodGroups = [];
       });
   },
 });

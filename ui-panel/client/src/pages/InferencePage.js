@@ -27,21 +27,15 @@ export default function InferencePage() {
     dispatch(fetchAppStatusV2());
   }, [dispatch]);
 
-  // Card 视口满高 + body 内部滚动。和 MonitoringPage 同样的 B 方案。
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyStyle = { height: 'calc(100% - 57px)', overflow: 'auto' };
-
   return (
     <>
       <PageHeader title={t('shell.nav.inference')} breadcrumb={[t('shell.nav.home'), t('shell.nav.inference')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body page-fill">
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('inference.page.configCard')}
               className="theme-card compute"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <Tabs
                 activeKey={configTab}
@@ -56,12 +50,10 @@ export default function InferencePage() {
               />
             </Card>
           </Col>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('inference.page.testCard')}
               className="theme-card ml"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <TestPanel onRefresh={onServicesRefresh} />
             </Card>

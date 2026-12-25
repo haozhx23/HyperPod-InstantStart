@@ -373,10 +373,15 @@ function gatewayAttachState(d, g, { replacing = null } = {}) {
   const need = gatewayVersionText(d.engine);
   if (v && versionLess(v, GATEWAY_MIN_VERSION[d.engine])) return block('engineVersion', `Gateway needs ${need} (image tag is ${v.join('.')})`, { need, version: v.join('.') });
   if (!v) warn('versionUnknown', `Cannot read the engine version from image "${d.image || ''}"; Gateway needs ${need}`, { image: d.image || '', need });
-  const others = g.schedulers.filter((s) => !(replacing && s.managedBy === 'operator' && s.deployment === replacing.name));
+  // 刚移出的部署可以马上接回来，它自己还没删掉的条目不算占用
+  const others = g.schedulers.filter((s) => !(replacing && s.managedBy === 'operator' && s.deployment === replacing.name)
+    && !(s.managedBy === 'detaching' && s.deployment === d.name));
   const clash = others.find((s) => s.modelName === d.modelName);
   if (clash && clash.managedBy === 'operator') {
     return block('modelTaken', `Model name ${d.modelName} is already served by deployment ${clash.deployment} on this gateway; use Switch on that model to replace it`, { model: d.modelName, deployment: clash.deployment });
+  }
+  if (clash && clash.managedBy === 'detaching') {
+    return block('modelDetaching', `Deployment ${clash.deployment} was just detached from this gateway; model name ${d.modelName} is free when the operator has removed its entry`, { model: d.modelName, deployment: clash.deployment });
   }
   if (clash) {
     return block('modelTakenDirect', `Model name ${d.modelName} is already served by scheduler ${clash.name}, written directly in the InferenceGatewayConfig`, { model: d.modelName, scheduler: clash.name });

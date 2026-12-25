@@ -270,9 +270,10 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
           <Input placeholder="" />
         </Form.Item>
 
-        {/* 高级配置 - 可折叠 */}
+        {/* 高级配置 - 可折叠。forceRender：折叠着的字段也要注册，否则提交和保存时会丢掉它的值 */}
         <Collapse ghost>
           <Panel 
+            forceRender
             header={
               <Space>
                 <SettingOutlined />
@@ -315,9 +316,7 @@ const TorchRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoadin
             icon={<PlayCircleOutlined />}
             loading={loading}
             disabled={infoLoading}
-            size="large"
-            className="training-btn"
-            block
+            className="form-submit"
           >
             {t('training.recipe.launch.hyperpodTraining')}
           </Button>

@@ -21,7 +21,6 @@ import {
 } from 'antd';
 import {
   ThunderboltFilled,
-  InfoCircleOutlined,
   RocketOutlined,
   CodeOutlined,
   ReloadOutlined,
@@ -39,8 +38,6 @@ const ManagedInferenceScalingPanel = () => {
   const [loading, setLoading] = useState(false);
   const [ampWorkspaceUrl, setAmpWorkspaceUrl] = useState(null);
   const [ampLoading, setAmpLoading] = useState(false);
-  const [yamlPreview, setYamlPreview] = useState('');
-  const [previewVisible, setPreviewVisible] = useState(false);
   const [inferenceDeployments, setInferenceDeployments] = useState([]);
   const [deploymentsLoading, setDeploymentsLoading] = useState(false);
   const [selectedDeployment, setSelectedDeployment] = useState(null);
@@ -97,24 +94,6 @@ const ManagedInferenceScalingPanel = () => {
   const toRequest = ({ deploymentName, ...rest }) => {
     const [namespace, name] = deploymentName.split('/');
     return { ...rest, namespace, deploymentName: name };
-  };
-
-  const handlePreview = async () => {
-    try {
-      const values = await form.validateFields();
-      const response = await fetch('/api/keda/preview-scaledobject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(toRequest(values))
-      });
-      const data = await response.json();
-      if (data.success) {
-        setYamlPreview(data.yaml);
-        setPreviewVisible(true);
-      }
-    } catch (error) {
-      console.error('Error generating preview:', error);
-    }
   };
 
   const handleDeploy = async (values) => {
@@ -460,29 +439,12 @@ const ManagedInferenceScalingPanel = () => {
           type="primary" 
           icon={<RocketOutlined />} 
           loading={loading}
-          size="large"
-          block
+          className="form-submit"
           onClick={() => form.submit()}
         >
           {t('managedInference.scaling.form.apply')}
         </Button>
       </div>
-
-      <Modal
-        title={t('managedInference.scaling.preview.title')}
-        open={previewVisible}
-        onCancel={() => setPreviewVisible(false)}
-        width={800}
-        footer={[
-          <Button key="close" onClick={() => setPreviewVisible(false)}>
-            {t('common.action.close')}
-          </Button>
-        ]}
-      >
-        <pre style={{ backgroundColor: 'var(--theme-bg-code)', color: 'var(--theme-code-text)', padding: 16, borderRadius: 4, maxHeight: 600, overflow: 'auto' }}>
-          {yamlPreview}
-        </pre>
-      </Modal>
 
       {/* Metrics Browser Modal */}
       <Modal
@@ -515,7 +477,7 @@ const ManagedInferenceScalingPanel = () => {
                     {availableMetrics.business.length === 0 ? (
                       <Alert type="warning" message={t('managedInference.scaling.metrics.none')} showIcon />
                     ) : (
-                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 4, padding: 8 }}>
+                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 'var(--theme-card-radius)', padding: 8 }}>
                         {availableMetrics.business.map(metric => (
                           <div
                             key={metric}
@@ -525,7 +487,7 @@ const ManagedInferenceScalingPanel = () => {
                               alignItems: 'center',
                               padding: '6px 8px',
                               backgroundColor: 'var(--theme-bg-subtle)',
-                              borderRadius: 4,
+                              borderRadius: 'var(--theme-card-radius)',
                               fontSize: 13,
                               marginBottom: 4
                             }}
@@ -567,14 +529,14 @@ const ManagedInferenceScalingPanel = () => {
                     {availableMetrics.vllm.length === 0 ? (
                       <Alert type="warning" message={t('managedInference.scaling.metrics.none')} showIcon />
                     ) : (
-                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 4, padding: 8 }}>
+                      <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--theme-border)', borderRadius: 'var(--theme-card-radius)', padding: 8 }}>
                         {availableMetrics.vllm.map(metric => (
                           <div
                             key={metric}
                             style={{
                               padding: '6px 8px',
                               backgroundColor: 'var(--theme-bg-subtle)',
-                              borderRadius: 4,
+                              borderRadius: 'var(--theme-card-radius)',
                               fontSize: 13,
                               marginBottom: 4,
                               color: 'var(--theme-text-muted)'

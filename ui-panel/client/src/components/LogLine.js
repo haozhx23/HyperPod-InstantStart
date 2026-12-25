@@ -13,7 +13,7 @@ const LogLine = React.memo(({ line, podName, color }) => (
     {podName && (
       <span style={{ color, fontWeight: 'bold', marginLeft: 8 }}>[{podName}]</span>
     )}
-    <span style={{ color: line.isError ? '#ff7875' : 'var(--theme-code-text)', marginLeft: 8, whiteSpace: 'pre-wrap' }}>
+    <span style={{ color: line.isError ? 'var(--theme-error-text)' : 'var(--theme-code-text)', marginLeft: 8, whiteSpace: 'pre-wrap' }}>
       {line.text}
     </span>
   </div>

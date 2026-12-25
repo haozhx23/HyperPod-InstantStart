@@ -58,14 +58,11 @@ export default bilingual({
     queryTooltip: 'PromQL query that returns a scalar value. DEPLOYMENT_NAME will be auto-replaced.',
     browseMetrics: 'Browse Available Metrics',
     browseNeedsDeployment: 'Select a deployment first',
-    browseHint: '💡 Click copy button to get query template. DEPLOYMENT_NAME will be auto-replaced.',
+    browseHint: 'Click copy button to get query template. DEPLOYMENT_NAME will be auto-replaced.',
     targetValue: 'Target Value',
     targetValueTooltip: 'Scale when metric value exceeds this threshold',
     activationTarget: 'Activation Target',
     activationTargetTooltip: 'Value to scale from 0 to 1 replica',
-  },
-  preview: {
-    title: 'KEDA ScaledObject YAML Preview',
   },
   metrics: {
     title: 'Available Metrics',
@@ -134,14 +131,11 @@ export default bilingual({
     queryTooltip: '返回标量值的 PromQL 查询。DEPLOYMENT_NAME 会被自动替换。',
     browseMetrics: '浏览可用指标',
     browseNeedsDeployment: '请先选择部署',
-    browseHint: '💡 用复制按钮获取查询模板。DEPLOYMENT_NAME 会被自动替换。',
+    browseHint: '用复制按钮获取查询模板。DEPLOYMENT_NAME 会被自动替换。',
     targetValue: '目标值',
     targetValueTooltip: '指标值超过该阈值时进行扩缩容',
     activationTarget: '激活阈值',
     activationTargetTooltip: '从 0 个副本扩容到 1 个副本的阈值',
-  },
-  preview: {
-    title: 'KEDA ScaledObject YAML 预览',
   },
   metrics: {
     title: '可用指标',

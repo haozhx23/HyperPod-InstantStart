@@ -25,7 +25,7 @@ RUN="gsm8k-$(date +%Y%m%d_%H%M%S)"
 PROJECT_NAME="${PROJECT_NAME:-agentic-rl-tooluse}"
 PROMPT_LEN="${PROMPT_LEN:-1024}"
 RESPONSE_LEN="${RESPONSE_LEN:-1024}"
-TOOL_CONFIG="${TOOL_CONFIG:-$VERL_ROOT/examples/sglang_multiturn/config/tool_config/gsm8k_tool_config.yaml}"
+TOOL_CONFIG="${TOOL_CONFIG:-$PROJ_DIR/tooluse/configs/gsm8k_tool_config.yaml}"
 
 # Prepare data once if missing (writes to /fsx/data/gsm8k).
 if [ ! -f "$TRAIN_DATA" ]; then

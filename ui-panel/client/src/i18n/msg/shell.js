@@ -15,6 +15,11 @@ export default bilingual({
     reload: 'Reload',
     later: 'Later',
   },
+  // components/PageErrorBoundary.js
+  pageError: {
+    title: 'This page could not be displayed',
+    reload: 'Reload page',
+  },
   connection: {
     connected: 'Connected',
     connecting: 'Connecting',
@@ -88,6 +93,10 @@ export default bilingual({
     content: '面板已在另一个窗口或由其他用户切换到 {{current}}。本页显示的仍是 {{shown}}，在这里提交的操作会被拒绝。重新加载页面后可继续操作 {{current}}。',
     reload: '重新加载',
     later: '稍后',
+  },
+  pageError: {
+    title: '无法显示此页面',
+    reload: '刷新页面',
   },
   connection: {
     connected: '已连接',

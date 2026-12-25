@@ -26,7 +26,6 @@ const CloudFormationManager = require('./utils/cloudFormationManager');
 const ClusterDependencyManager = require('./utils/clusterDependencyManager');
 const HyperPodDependencyManager = require('./utils/hyperPodDependencyManager');
 const MetadataUtils = require('./utils/metadataUtils');
-const SubnetManager = require('./utils/subnetManager');
 const NetworkManager = require('./utils/networkManager');
 const {
   cleanInstanceGroupForUpdate,
@@ -200,21 +199,24 @@ async function registerCompletedHyperPod(clusterTag, stackName) {
       throw new Error(`Cluster info not found: ${clusterInfoPath}`);
     }
 
-    const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
-    const region = clusterInfo.region;
+    const { region } = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
 
     // 获取 HyperPod CloudFormation Stack 输出
     const stackOutputs = await CloudFormationManager.getStackOutputs(stackName, region);
     
     // 从 CloudFormation 输出获取 HyperPod 集群信息
     const hyperPodClusterName = stackOutputs.HyperPodClusterName;
-    const hyperPodClusterArn = stackOutputs.HyperPodClusterArn;
     
     if (!hyperPodClusterName) {
       throw new Error('HyperPodClusterName not found in CloudFormation outputs');
     }
 
-    // 更新 cluster_info.json
+    // 获取 HyperPod 集群详细信息
+    const hpData = await describeHyperPodCluster(hyperPodClusterName, region);
+    hpData.source = 'ui-created';
+
+    // 更新 cluster_info.json。查完 AWS 才读取：查询期间别处可能写过它，读和写之间不能有 await
+    const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
     clusterInfo.cloudFormation = clusterInfo.cloudFormation || {};
     clusterInfo.cloudFormation.outputs = clusterInfo.cloudFormation.outputs || {};
     
@@ -231,10 +233,6 @@ async function registerCompletedHyperPod(clusterTag, stackName) {
     if (stackOutputs.SageMakerIAMRoleName) {
       clusterInfo.cloudFormation.outputs.OutputSageMakerIAMRoleName = stackOutputs.SageMakerIAMRoleName;
     }
-
-    // 获取 HyperPod 集群详细信息
-    const hpData = await describeHyperPodCluster(hyperPodClusterName, region);
-    hpData.source = 'ui-created';
 
     clusterInfo.hyperPodCluster = hpData;
     clusterInfo.lastModified = new Date().toISOString();
@@ -315,7 +313,7 @@ router.post('/create-hyperpod', async (req, res) => {
       clearHyperPodMetadata(activeCluster);
     }
 
-    // ⭐ 创建 HyperPod 前，先更新 cluster_envs（读取用户可能设置的 S3/Role）
+    // 创建 HyperPod 前先更新 cluster_envs，安装依赖的命令要用
     const EnvInjector = require('./utils/envInjector');
     try {
       EnvInjector.updateClusterEnvFile(activeCluster);
@@ -340,7 +338,6 @@ router.post('/create-hyperpod', async (req, res) => {
     // 获取 EKS 集群信息
     const eksClusterInfo = MetadataUtils.getEKSClusterInfo(activeCluster);
     const region = MetadataUtils.getClusterRegion(activeCluster);
-    const clusterInfo = MetadataUtils.getClusterInfo(activeCluster);
 
     if (!eksClusterInfo || !region) {
       return res.status(400).json({

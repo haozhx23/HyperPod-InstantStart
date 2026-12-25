@@ -208,7 +208,8 @@ function makeHttpRequest(url, payload, method = 'POST') {
         headers: {
           'User-Agent': 'Model-Deployment-UI/1.0'
         },
-        timeout: 30000 // 30秒超时
+        // 多久收不到数据就放弃。非流式的回答要等全部生成完才返回，长回答可能要几分钟
+        timeout: isGetRequest ? 30000 : 600000
       };
 
       // 只有 POST 请求才需要 Content-Type 和 Content-Length
@@ -284,7 +285,7 @@ function makeHttpRequest(url, payload, method = 'POST') {
         req.destroy();
         reject({
           success: false,
-          error: 'Request timeout (30s)'
+          error: `No response within ${options.timeout / 1000} s`
         });
       });
 
@@ -340,7 +341,7 @@ function generateDeploymentTag(baseName = 'model') {
  * - EKS NodeGroup 节点 (g系列/p系列 实例类型)
  * - Karpenter 动态节点 (两种类型都支持)
  *
- * @param {string[]} instanceTypes - 选择的实例类型数组，如 ['ml.g6.12xlarge', 'g6.12xlarge']
+ * @param {string[]} instanceTypes - 选择的实例类型数组（至少一个），如 ['ml.g6.12xlarge', 'g6.12xlarge']
  * @returns {string} YAML 格式的 nodeSelectorTerms，用于替换模板中的 HYBRID_NODE_SELECTOR_TERMS
  *
  * @example
@@ -353,11 +354,6 @@ function generateDeploymentTag(baseName = 'model') {
  * // 输出仅包含 HyperPod 节点选择器
  */
 function generateHybridNodeSelectorTerms(instanceTypes) {
-  if (!instanceTypes || instanceTypes.length === 0) {
-    console.warn('No instance types selected, using default ml.g6.12xlarge');
-    instanceTypes = ['ml.g6.12xlarge'];
-  }
-
   const hyperpodTypes = instanceTypes.filter(t => t.startsWith('ml.'));
   const gpuTypes = instanceTypes.filter(t => !t.startsWith('ml.'));
 

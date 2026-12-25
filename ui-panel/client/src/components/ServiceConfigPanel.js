@@ -9,7 +9,6 @@ import {
   Space, 
   Alert,
   Tooltip,
-  Typography,
   Radio,
   Select
 } from 'antd';
@@ -19,7 +18,6 @@ import {
   CheckCircleOutlined,
   ExclamationCircleOutlined,
   GlobalOutlined,
-  ThunderboltOutlined,
   LinkOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
@@ -227,8 +225,7 @@ const ServiceConfigPanel = ({ onDeploy }) => {
             htmlType="submit" 
             loading={loading}
             icon={<RocketOutlined />}
-            size="large"
-            block
+            className="form-submit"
           >
             {loading ? t('inference.service.deploying') : t('inference.service.deploy')}
           </Button>

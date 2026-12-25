@@ -9,9 +9,8 @@ img_version=latest
 region=$(aws configure get region)
 account=$(aws sts get-caller-identity --query Account --output text)
 
-# Login to private ECR + the AWS DLC base-image registry.
+# Login to private ECR. The base image is public.
 aws ecr get-login-password --region "${region}" | docker login --username AWS --password-stdin "${account}.dkr.ecr.${region}.amazonaws.com"
-aws ecr get-login-password --region "${region}" | docker login --username AWS --password-stdin "763104351884.dkr.ecr.${region}.amazonaws.com"
 
 aws ecr describe-repositories --region "$region" --repository-names "${algorithm_name}" >/dev/null 2>&1 || {
     echo "create repository: ${algorithm_name}"

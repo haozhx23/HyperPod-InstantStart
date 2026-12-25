@@ -9,10 +9,15 @@
  */
 import React from 'react';
 import { Layout } from 'antd';
-import { CloudServerOutlined } from '@ant-design/icons';
+import {
+  CheckCircleOutlined,
+  CloseCircleOutlined,
+  CloudServerOutlined,
+  LoadingOutlined,
+  WarningOutlined,
+} from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useSelector } from 'react-redux';
-import { getActiveTheme } from '../config/themeConfig';
 import GlobalRefreshButtonRedux from './GlobalRefreshButtonRedux';
 import ThemeModeToggle from './ThemeModeToggle';
 import LanguageToggle from './LanguageToggle';
@@ -20,14 +25,21 @@ import { selectActiveCluster } from '../store/selectors';
 
 const { Header } = Layout;
 
-function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
-  const theme = getActiveTheme();
+const CONNECTION = {
+  connected: { icon: <CheckCircleOutlined />, color: 'var(--theme-success-text)', labelKey: 'shell.connection.connected' },
+  connecting: { icon: <LoadingOutlined />, color: 'var(--theme-text-muted)', labelKey: 'shell.connection.connecting' },
+  disconnected: { icon: <WarningOutlined />, color: 'var(--theme-warning-text)', labelKey: 'shell.connection.disconnected' },
+  error: { icon: <CloseCircleOutlined />, color: 'var(--theme-error-text)', labelKey: 'shell.connection.error' },
+};
+
+function AppHeader({ connectionStatus }) {
+  const connection = CONNECTION[connectionStatus] || CONNECTION.error;
   const { t } = useTranslation();
   const activeCluster = useSelector(selectActiveCluster);
 
   return (
     <Header
-      className={`theme-header ${theme.name === 'aws' ? 'aws-header' : ''}`}
+      className="theme-header"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -43,7 +55,7 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
         </span>
         <span style={{
           fontSize: '11px',
-          color: '#d9d9d9',
+          color: 'color-mix(in srgb, var(--theme-header-text) 70%, transparent)',
           marginLeft: '12px',
           fontWeight: 'normal'
         }}>
@@ -55,31 +67,21 @@ function AppHeader({ connectionStatus, getConnectionStatusIndicator }) {
         {activeCluster && (
           <span
             title={activeCluster}
-            style={{ fontSize: '12px', color: '#fff', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            style={{ fontSize: '12px', color: 'var(--theme-header-text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
           >
             {t('shell.header.activeCluster', { name: activeCluster })}
           </span>
         )}
-        <div style={{
-          fontSize: '12px',
-          lineHeight: '1',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px'
-        }}>
-          <span style={{ color: '#d9d9d9' }}>
-            {connectionStatus === 'connected' ? t('shell.connection.connected') :
-             connectionStatus === 'connecting' ? t('shell.connection.connecting') :
-             connectionStatus === 'disconnected' ? t('shell.connection.disconnected') : t('shell.connection.error')}
-          </span>
-          {getConnectionStatusIndicator()}
-        </div>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, whiteSpace: 'nowrap', color: connection.color }}>
+          {connection.icon}
+          {t(connection.labelKey)}
+        </span>
 
         <LanguageToggle size="small" />
 
         <ThemeModeToggle size="small" />
 
-        {/* 全局刷新按钮：按钮样式是按深色标题栏配的（透明底 + 白字白边）。
+        {/* 全局刷新按钮：按钮颜色取 --theme-header-text（透明底，字和边框随标题栏深浅变化）。
             Neuron 项目通过 overlay 覆盖本文件定制品牌时，注意保留这一项。 */}
         <GlobalRefreshButtonRedux size="small" />
       </div>

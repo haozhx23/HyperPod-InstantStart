@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSelector } from 'react-redux';
 import { selectAppServices, selectServicesError } from '../store/selectors';
 import {
@@ -26,13 +26,22 @@ import {
   ReloadOutlined,
   CloudOutlined
 } from '@ant-design/icons';
-import { CONFIG } from '../config/constants';
 import LoadErrorAlert from './LoadErrorAlert';
 import { useTranslation } from 'react-i18next';
 
 const { TextArea } = Input;
 const { Option } = Select;
 const { Text, Paragraph } = Typography;
+
+const defaultPayload = (model) => JSON.stringify({
+  model,
+  messages: [
+    { role: 'system', content: 'You are an AI assistant.' },
+    { role: 'user', content: 'Hello, how are you today?' }
+  ],
+  max_tokens: 100,
+  temperature: 0.7
+}, null, 2);
 
 const TestPanel = ({ onRefresh }) => {
   const { t } = useTranslation();
@@ -57,7 +66,6 @@ const TestPanel = ({ onRefresh }) => {
       return false;
     }
     
-    const namespace = service.metadata?.namespace || 'default';
     const serviceName = service.metadata?.name || '';
     
     if (accessMode === 'loadbalancer') {
@@ -201,8 +209,7 @@ const TestPanel = ({ onRefresh }) => {
 
           if (updatedService) {
             console.log('Refreshing model ID for existing service:', currentServiceName);
-            const detectedType = detectModelType(updatedService);
-            updateFormDefaults(detectedType, updatedService);
+            fillModelId(updatedService);
             message.success(t('inference.test.refreshedWithModel'));
           } else {
             // 服务不存在的情况会由useEffect处理
@@ -219,14 +226,6 @@ const TestPanel = ({ onRefresh }) => {
     } finally {
       setFetchingModelId(false);
     }
-  };
-
-  // 获取真实的模型ID
-  const getRealModelId = async (service) => {
-    if (!service) return 'N/A';
-    
-    console.log('Fetching model ID for:', service.metadata.name);
-    return await fetchRealModelIdFromAPI(service);
   };
 
   // 检测模型类型
@@ -251,6 +250,7 @@ const TestPanel = ({ onRefresh }) => {
   useEffect(() => { onRefresh?.(); }, [onRefresh]);
 
   useEffect(() => {
+    if (servicesError) return; // 列表没读到时是空的，不代表服务没有了：保留选择和已经写好的请求
     // 检查当前选中的服务是否还存在
     if (selectedService) {
       const serviceStillExists = modelServices.find(
@@ -276,8 +276,7 @@ const TestPanel = ({ onRefresh }) => {
       const detectedType = detectModelType(firstService);
       setModelType(detectedType);
 
-      // 根据模型类型设置默认值（异步）
-      updateFormDefaults(detectedType, firstService);
+      updateFormDefaults(firstService);
     }
 
     // 如果没有可用服务且当前有选中服务，清空选择
@@ -289,52 +288,28 @@ const TestPanel = ({ onRefresh }) => {
       setCurlCommand('');
       setResponse('');
     }
-  }, [modelServices, selectedService, form]);
+  }, [modelServices, servicesError, selectedService, form]);
 
-  // 更新表单默认值
-  const updateFormDefaults = async (type, service) => {
+  // 填入默认的请求内容，查到模型 ID 再补上。查询可能要几秒，不挡住表单：
+  // 这期间换了服务，或者内容已经被改过（和上次自动填入的不同），就不再填
+  const latestLookup = useRef(0);
+  const filledPayload = useRef('');
+  const fillPayload = (model) => {
+    filledPayload.current = defaultPayload(model);
+    form.setFieldsValue({ payload: filledPayload.current });
+  };
+  const fillModelId = async (service) => {
+    const lookup = ++latestLookup.current;
     setFetchingModelId(true);
-    try {
-      console.log('updateFormDefaults called with:', { type, serviceName: service?.metadata?.name });
-      
-      // 尝试从 /v1/models API 获取模型 ID
-      let realModelId = "";
-      try {
-        const fetchedModelId = await fetchRealModelIdFromAPI(service);
-        // 如果成功获取到非空值，则使用
-        if (fetchedModelId) {
-          realModelId = fetchedModelId;
-          console.log('Successfully fetched model ID:', realModelId);
-        } else {
-          console.log('API returned empty, using empty string');
-        }
-      } catch (error) {
-        console.log('Failed to fetch model ID, using empty string:', error);
-      }
-      
-      // 统一使用相同的payload格式，只调整model参数
-      form.setFieldsValue({
-        apiPath: '/v1/chat/completions',
-        payload: JSON.stringify({
-          model: realModelId, // 使用获取到的 model ID 或空字符串
-          system: "You are an AI assistant.",
-          messages: [
-            {
-              role: "user",
-              content: "Hello, how are you today?"
-            }
-          ],
-          max_tokens: 100,
-          temperature: 0.7
-        }, null, 2)
-      });
-      console.log('Form values updated successfully');
-    } catch (error) {
-      console.error('Failed to update form defaults:', error);
-      message.error(t('inference.test.fetchModelInfoFailed'));
-    } finally {
-      setFetchingModelId(false);
-    }
+    const modelId = await fetchRealModelIdFromAPI(service);
+    if (lookup !== latestLookup.current) return;
+    if (modelId && form.getFieldValue('payload') === filledPayload.current) fillPayload(modelId);
+    setFetchingModelId(false);
+  };
+  const updateFormDefaults = (service) => {
+    form.setFieldsValue({ apiPath: '/v1/chat/completions' });
+    fillPayload('');
+    return fillModelId(service);
   };
 
   const getServiceUrl = (service) => {
@@ -369,7 +344,7 @@ const TestPanel = ({ onRefresh }) => {
     setModelType(detectedType);
     
     // 更新表单默认值
-    await updateFormDefaults(detectedType, service);
+    await updateFormDefaults(service);
   };
 
   const generateCurlCommand = async (values) => {
@@ -579,7 +554,6 @@ curl -X POST "${fullUrl}" \\
           <Radio.Group 
             value={accessMode} 
             onChange={(e) => setAccessMode(e.target.value)}
-            buttonStyle="solid"
             style={{ width: '100%' }}
           >
             <Radio.Button value="loadbalancer" style={{ width: '50%', textAlign: 'center' }}>
@@ -606,10 +580,9 @@ curl -X POST "${fullUrl}" \\
         <Space direction="vertical" style={{ width: '100%' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Text strong>
-              <ApiOutlined /> {t('inference.test.selectModelService')}
+              {t('inference.test.selectModelService')}
             </Text>
             <Button 
-              type="text" 
               icon={<ReloadOutlined />} 
               onClick={handleRefresh}
               loading={fetchingModelId}
@@ -672,7 +645,7 @@ curl -X POST "${fullUrl}" \\
 
           {/* 显示选中服务的URL */}
           {selectedService && (
-            <div style={{ marginTop: 8, padding: 8, backgroundColor: 'var(--theme-bg-code)', borderRadius: 4 }}>
+            <div style={{ marginTop: 8, padding: 8, backgroundColor: 'var(--theme-bg-code)', borderRadius: 'var(--theme-card-radius)' }}>
               <Text strong>{t('inference.test.baseUrl')}</Text>
               <Text code>{getServiceUrl(selectedService)}</Text>
             </div>
@@ -681,13 +654,12 @@ curl -X POST "${fullUrl}" \\
       </Card>
 
       {/* 测试表单 */}
-      <Spin spinning={fetchingModelId} tip={t('inference.test.fetchingModelId')}>
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={generateCurlCommand}
-          initialValues={{ localPort: 2020 }}
-        >
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={generateCurlCommand}
+        initialValues={{ localPort: 2020 }}
+      >
         {/* Local Port - 仅 Port-Forward 模式显示 */}
         {accessMode === 'portforward' && (
           <Form.Item
@@ -732,6 +704,7 @@ curl -X POST "${fullUrl}" \\
             </Space>
           }
           name="payload"
+          extra={fetchingModelId ? t('inference.test.fetchingModelId') : null}
           rules={[
             { required: true, message: t('inference.test.payloadRequired') },
             {
@@ -753,7 +726,7 @@ curl -X POST "${fullUrl}" \\
           />
         </Form.Item>
 
-        <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 6 }}>
+        <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 'var(--theme-card-radius)' }}>
           <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)', marginBottom: 8 }}>
             <strong>{t('inference.test.apiExamples')}</strong>
           </div>
@@ -782,7 +755,7 @@ curl -X POST "${fullUrl}" \\
           </div>
         </div>
 
-        <Space style={{ width: '100%' }} size="middle">
+        <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
           <Button 
             type="primary" 
             htmlType="submit" 
@@ -810,7 +783,6 @@ curl -X POST "${fullUrl}" \\
           </Button>
         </Space>
       </Form>
-      </Spin>
 
       <Divider />
 
@@ -841,7 +813,7 @@ curl -X POST "${fullUrl}" \\
             style={{ 
               backgroundColor: 'var(--theme-bg-code)',
               padding: 12, 
-              borderRadius: 6,
+              borderRadius: 'var(--theme-card-radius)',
               fontSize: '12px',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-all'
@@ -883,7 +855,7 @@ curl -X POST "${fullUrl}" \\
             <pre style={{ 
               backgroundColor: 'var(--theme-bg-code)',
               padding: 12, 
-              borderRadius: 6,
+              borderRadius: 'var(--theme-card-radius)',
               fontSize: '12px',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',

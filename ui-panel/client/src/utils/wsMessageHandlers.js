@@ -1,4 +1,3 @@
-import { notification } from 'antd';
 import i18n from '../i18n';
 import { setPodsServices } from '../store/slices/appStatusSlice';
 import { setDeploymentStatus } from '../store/slices/webSocketSlice';

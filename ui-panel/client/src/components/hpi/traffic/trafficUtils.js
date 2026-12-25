@@ -90,6 +90,7 @@ export const RULE_TEXT_KEYS = {
   engineVersion: 'managedInference.hpi.traffic.rule.engineVersion',
   modelTaken: 'managedInference.hpi.traffic.rule.modelTaken',
   modelTakenDirect: 'managedInference.hpi.traffic.rule.modelTakenDirect',
+  modelDetaching: 'managedInference.hpi.traffic.rule.modelDetaching',
   globalCap: 'managedInference.hpi.traffic.rule.globalCap',
   switchNotAttached: 'managedInference.hpi.traffic.rule.switchNotAttached',
   switchSame: 'managedInference.hpi.traffic.rule.switchSame',

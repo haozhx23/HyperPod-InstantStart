@@ -8,7 +8,7 @@ export default function TrainingHistoryPage() {
   return (
     <>
       <PageHeader title={t('trainingHistory.page.title')} breadcrumb={[t('shell.nav.home'), t('trainingHistory.page.title')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body">
         <TrainingHistoryPanel />
       </div>
     </>

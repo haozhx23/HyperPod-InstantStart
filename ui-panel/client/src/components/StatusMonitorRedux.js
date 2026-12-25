@@ -21,7 +21,6 @@ import {
 } from 'antd';
 import {
   CheckCircleOutlined,
-  ExclamationCircleOutlined,
   ClockCircleOutlined,
   ReloadOutlined,
   ApiOutlined,
@@ -39,6 +38,7 @@ import {
   getDeploymentStatus,
   getJobStatusFromCondition,
   getK8sJobSummary,
+  formatJobDuration,
   MONITORING_TABLE_SCROLL_Y,
   MONITORING_TABLE_SCROLL_X
 } from './statusMonitorHelpers';
@@ -72,9 +72,7 @@ import {
   selectDeploymentsError,
   selectK8sJobsError,
   selectInferenceEndpointsError,
-  selectAppStats
 } from '../store/selectors';
-import { CONFIG } from '../config/constants';
 
 // 新的事件总线
 import resourceEventBus from '../utils/resourceEventBus';
@@ -109,7 +107,6 @@ const StatusMonitorRedux = ({ activeTab }) => {
   const deploymentsError = useSelector(selectDeploymentsError);
   const k8sJobsError = useSelector(selectK8sJobsError);
   const inferenceEndpointsError = useSelector(selectInferenceEndpointsError);
-  const appStats = useSelector(selectAppStats);
 
   // 本地状态（操作相关）
   const [assigningPods, setAssigningPods] = useState(new Set());
@@ -122,7 +119,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
   const [deletingK8sJobs, setDeletingK8sJobs] = useState(new Set());
 
   // 🔄 Badge同步状态 - 确保Badge数字与表格数据完全同步
-  const [localRefreshTrigger, setLocalRefreshTrigger] = useState(0);
+  const [, setLocalRefreshTrigger] = useState(0);
   const [badgeCounts, setBadgeCounts] = useState({ pods: 0, services: 0 });
 
   // Scale Modal 状态 - 继承原部署管理功能
@@ -145,7 +142,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     // 订阅资源变化事件
     const refreshCallback = async (eventType) => {
       console.log('[AppStatus] Refreshing for event:', eventType);
-      await dispatch(refreshAllAppStatus());
+      await dispatch(refreshAllAppStatus({ force: true }));
       // 强制触发 Badge 更新
       setLocalRefreshTrigger(prev => prev + 1);
     };
@@ -172,7 +169,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
   const handleRefresh = useCallback(async () => {
     try {
       console.log('[StatusMonitor] Manual refresh triggered');
-      await dispatch(refreshAllAppStatus()).unwrap();
+      await dispatch(refreshAllAppStatus({ force: true })).unwrap();
       console.log('[StatusMonitor] Refresh completed - Pods:', pods.length, 'Services:', services.length);
       // 🔄 强制Badge重新渲染，确保与表格数据同步
       setLocalRefreshTrigger(prev => prev + 1);
@@ -200,7 +197,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (result.success) {
         message.success(t('monitoring.services.deleted', { name: serviceName }));
         // 触发刷新
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -257,7 +254,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (result.success) {
         message.success(t('monitoring.pods.assigned', { pod: podName, business: businessTag }));
         // 🚀 触发统一刷新机制更新所有数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -286,7 +283,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (response.ok) {
         message.success(t('monitoring.rayJobs.deleteStarted', { name: jobName }));
         // 刷新数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -335,7 +332,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (result.success) {
         message.success(t('monitoring.deployments.deleted', { type: deploymentType, name: deploymentName }));
         // 刷新数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
 
@@ -348,47 +345,6 @@ const StatusMonitorRedux = ({ activeTab }) => {
       message.error(t('monitoring.deployments.deleteRequestFailed', { type: deploymentType || 'deployment', error: error.message }));
     } finally {
       setDeletingDeployments(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(deploymentName);
-        return newSet;
-      });
-    }
-  };
-
-  // 扩缩容部署
-  const handleDeploymentScale = async (deployment, targetReplicas) => {
-    const deploymentName = deployment.deploymentName;
-    setScalingDeployments(prev => new Set([...prev, deploymentName]));
-
-    try {
-      const response = await fetch('/api/scale-deployment', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          deploymentName: deploymentName,
-          replicas: targetReplicas,
-          isModelPool: deployment.deploymentType === 'model-pool'
-        }),
-      });
-
-      const result = await response.json();
-
-      if (result.success) {
-        message.success(t('monitoring.deployments.scaled', { name: deploymentName, replicas: targetReplicas }));
-        // 刷新数据
-        await dispatch(refreshAllAppStatus());
-        // 🔄 强制Badge重新渲染
-        setLocalRefreshTrigger(prev => prev + 1);
-      } else {
-        message.error(t('monitoring.deployments.scaleFailedDetail', { error: result.error }));
-      }
-    } catch (error) {
-      console.error('Scale error:', error);
-      message.error(t('monitoring.deployments.scaleFailed'));
-    } finally {
-      setScalingDeployments(prev => {
         const newSet = new Set(prev);
         newSet.delete(deploymentName);
         return newSet;
@@ -410,7 +366,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (result.success) {
         message.success(t('monitoring.hyperpodJobs.deleted', { name: jobName }));
         // 刷新数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -442,7 +398,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       if (result.success) {
         message.success(t('monitoring.managedInference.deleted', { name: endpointName }));
         // 刷新数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -468,7 +424,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       const result = await response.json();
       if (result.success) {
         message.success(t('monitoring.k8sJobs.deleted', { name: jobName }));
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
         message.error(t('monitoring.k8sJobs.deleteFailedDetail', { error: result.error }));
@@ -515,7 +471,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
         message.success(t('monitoring.deployments.scaled', { name: deploymentName, replicas: targetReplicas }));
         setScaleModalVisible(false);
         // 刷新数据
-        await dispatch(refreshAllAppStatus());
+        await dispatch(refreshAllAppStatus({ force: true }));
         // 🔄 强制Badge重新渲染
         setLocalRefreshTrigger(prev => prev + 1);
       } else {
@@ -531,35 +487,6 @@ const StatusMonitorRedux = ({ activeTab }) => {
         return newSet;
       });
     }
-  };
-
-  // Delete Confirmation Modal - 继承原部署管理功能
-  const showDeleteConfirmation = (record) => {
-    Modal.confirm({
-      title: t('monitoring.deployments.deleteConfirmTitle', { name: record.deploymentName }),
-      icon: <ExclamationCircleOutlined />,
-      content: (
-        <div>
-          <p><Trans i18nKey="monitoring.deployments.deleteConfirmBody" values={{ name: record.deploymentName, type: record.deploymentType }} components={{ strong: <strong /> }} /></p>
-          <p>{t('monitoring.deployments.deleteConfirmPods')}</p>
-          <div style={{ marginTop: 16, padding: 12, backgroundColor: 'var(--theme-error-bg)', borderRadius: 6, border: '1px solid var(--theme-error-border)' }}>
-            <div style={{ fontSize: '12px', color: 'var(--theme-warning-text)' }}>
-              <strong>{t('monitoring.deployments.deleteConfirmIrreversible')}</strong>
-            </div>
-          </div>
-        </div>
-      ),
-      okText: t('monitoring.deployments.deleteEverything'),
-      okType: 'danger',
-      cancelText: t('common.action.cancel'),
-      width: 450,
-      onOk() {
-        handleDeploymentDelete(record.deploymentName, record.deploymentType, record.isRouter);
-      },
-      onCancel() {
-        console.log('Delete cancelled');
-      },
-    });
   };
 
   // Monitoring 页每个 tab 共享一套筛选/分页模式。Pods/Services/RayJobs 这些
@@ -813,16 +740,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       title: t('monitoring.columns.duration'),
       key: 'duration',
       width: 110,
-      render: (_, record) => {
-        if (!record.startTime) return '-';
-        const start = new Date(record.startTime);
-        const end = record.completionTime ? new Date(record.completionTime) : new Date();
-        const diffMs = end - start;
-        const hours = Math.floor(diffMs / (1000 * 60 * 60));
-        const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-        if (hours > 0) return <Text type="secondary">{hours}h {minutes}m</Text>;
-        return <Text type="secondary">{minutes > 0 ? `${minutes}m` : '< 1m'}</Text>;
-      },
+      render: (_, record) => <Text type="secondary">{formatJobDuration(record.startTime, record)}</Text>,
     },
     {
       title: t('common.field.actions'),
@@ -879,30 +797,30 @@ const StatusMonitorRedux = ({ activeTab }) => {
           marginBottom: 16,
           padding: 12,
           backgroundColor: 'var(--theme-bg-stat)',
-          borderRadius: 6,
+          borderRadius: 'var(--theme-card-radius)',
           display: 'flex',
           justifyContent: 'space-around'
         }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-info-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-text-primary)' }}>
               {stats.total}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.total')}</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-success-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-text-primary)' }}>
               {stats.running}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Running</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-warning-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: stats.pending > 0 ? 'var(--theme-warning-text)' : 'var(--theme-text-primary)' }}>
               {stats.pending}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Pending</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-error-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: stats.failed > 0 ? 'var(--theme-error-text)' : 'var(--theme-text-primary)' }}>
               {stats.failed}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>Failed</div>
@@ -917,24 +835,24 @@ const StatusMonitorRedux = ({ activeTab }) => {
           marginBottom: 16,
           padding: 12,
           backgroundColor: 'var(--theme-bg-stat)',
-          borderRadius: 6,
+          borderRadius: 'var(--theme-card-radius)',
           display: 'flex',
           justifyContent: 'space-around'
         }}>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-info-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-text-primary)' }}>
               {stats.total}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.total')}</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#722ed1' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-text-primary)' }}>
               {stats.loadBalancer}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>LoadBalancer</div>
           </div>
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-success-text)' }}>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: 'var(--theme-text-primary)' }}>
               {stats.ready}
             </div>
             <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>{t('monitoring.stats.ready')}</div>
@@ -1115,7 +1033,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
                 <strong>{t('monitoring.deployments.deploymentType')}</strong> {scaleTarget?.deploymentType}
               </div>
               {scaleTarget?.deploymentType === 'model-pool' && (
-                <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 4 }}>
+                <div style={{ marginBottom: 16, padding: 12, backgroundColor: 'var(--theme-bg-code)', borderRadius: 'var(--theme-card-radius)' }}>
                   <div style={{ fontSize: '12px', color: 'var(--theme-text-secondary)' }}>
                     <strong>{t('monitoring.deployments.poolRulesTitle')}</strong><br/>
                     • <Trans i18nKey="monitoring.deployments.poolRuleScaleUp" components={{ code: <code /> }} /><br/>
@@ -1229,7 +1147,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
               Pods
               <Badge
                 count={badgeCounts.pods}
-                style={{ backgroundColor: '#1890ff' }}
+                style={{ backgroundColor: 'var(--theme-info)' }}
                 showZero
               />
             </Space>
@@ -1277,7 +1195,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
             Services
             <Badge
               count={badgeCounts.services}
-              style={{ backgroundColor: '#52c41a' }}
+              style={{ backgroundColor: 'var(--theme-info)' }}
               showZero
             />
           </Space>

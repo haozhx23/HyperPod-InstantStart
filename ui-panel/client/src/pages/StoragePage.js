@@ -4,7 +4,6 @@ import {
   DownloadOutlined,
   SettingOutlined,
   CloudServerOutlined,
-  DatabaseOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -41,21 +40,15 @@ export default function StoragePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Card 视口满高 + body 内部滚动。和 MonitoringPage 同样的 B 方案。
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyStyle = { height: 'calc(100% - 57px)', overflow: 'auto' };
-
   return (
     <>
       <PageHeader title={t('storage.page.title')} breadcrumb={[t('shell.nav.home'), t('storage.page.title')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body page-fill">
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('storage.page.configCard')}
               className="theme-card storage"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <Tabs
                 defaultActiveKey="enhanced-download"
@@ -85,39 +78,36 @@ export default function StoragePage() {
               />
             </Card>
           </Col>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                  <Space>
-                    <DatabaseOutlined />
-                    {t('storage.page.contentsCard')}
-                    <Select
-                      size="small"
-                      value={selectedStorage}
-                      onChange={setSelectedStorage}
-                      style={{ minWidth: 150 }}
-                    >
-                      {availableStorages.map((storage) => (
-                        <Select.Option key={storage.pvcName} value={storage.pvcName}>
-                          {storage.name} ({storage.bucketName})
-                        </Select.Option>
-                      ))}
-                    </Select>
-                  </Space>
-                  <Button
-                    icon={<ReloadOutlined />}
-                    onClick={() => s3PanelRef.current?.refresh()}
-                    loading={s3PanelLoading}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, marginInlineEnd: 8 }}>
+                  {t('storage.page.contentsCard')}
+                  <Select
                     size="small"
+                    value={selectedStorage}
+                    onChange={setSelectedStorage}
+                    style={{ flex: '0 1 auto', minWidth: 120 }}
                   >
-                    {t('common.action.refresh')}
-                  </Button>
+                    {availableStorages.map((storage) => (
+                      <Select.Option key={storage.pvcName} value={storage.pvcName}>
+                        {storage.name} ({storage.bucketName})
+                      </Select.Option>
+                    ))}
+                  </Select>
                 </div>
               }
+              extra={
+                <Button
+                  icon={<ReloadOutlined />}
+                  onClick={() => s3PanelRef.current?.refresh()}
+                  loading={s3PanelLoading}
+                  size="small"
+                >
+                  {t('common.action.refresh')}
+                </Button>
+              }
               className="theme-card storage"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <S3StoragePanel
                 ref={s3PanelRef}

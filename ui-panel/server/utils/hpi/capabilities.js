@@ -382,6 +382,7 @@ function toCapabilities(facts) {
     } : null,
     gateways: facts.gateways,
     instances: facts.instances || [],
+    reserved: facts.reserved,
     bucket: facts.bucket,
     images: rules.IMAGES,
     rules: rules.RULES,

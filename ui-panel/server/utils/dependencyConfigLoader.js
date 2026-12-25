@@ -19,6 +19,7 @@ const DEFAULTS = {
     cliCommit: ''
   },
   kuberayOperatorChartVersion: '',
+  hamiChartVersion: '',
 };
 
 /**
@@ -36,6 +37,7 @@ function load() {
         cliCommit: raw.hyperpodHelmChart?.cliCommit || ''
       },
       kuberayOperatorChartVersion: raw.kuberayOperatorChartVersion || DEFAULTS.kuberayOperatorChartVersion,
+      hamiChartVersion: raw.hamiChartVersion || DEFAULTS.hamiChartVersion,
     };
   } catch (err) {
     console.warn(`[DependencyConfig] Failed to load ${CONFIG_PATH}, using defaults: ${err.message}`);

@@ -6,32 +6,27 @@ import usePodLogStreams from '../hooks/usePodLogStreams';
 import { MAX_LOG_LINES } from '../utils/podLogs';
 import LogLine from './LogLine';
 import {
-  Card,
   Select,
   Button,
   Space,
   Alert,
   Typography,
-  Spin,
   Empty,
   Row,
   Col,
   Tag,
-  Popconfirm,
   message,
   Divider,
   Modal,
   Switch
 } from 'antd';
 import {
-  LineChartOutlined,
   ReloadOutlined,
   PlayCircleOutlined,
   StopOutlined,
   ClearOutlined,
   DownloadOutlined,
-  EyeOutlined,
-  InfoCircleOutlined
+  EyeOutlined
 } from '@ant-design/icons';
 import {
   fetchTrainingJobs,
@@ -41,14 +36,12 @@ import {
 import {
   selectTrainingJobs,
   selectTrainingLoading,
-  selectTrainingError,
-  selectActiveJob,
-  selectJobLogs
+  selectTrainingError
 } from '../store/selectors';
 import TrainingGoodputStrip from './TrainingGoodputStrip';
 
 const { Option } = Select;
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 // Define colors for different pods
 const POD_COLORS = [
@@ -70,8 +63,6 @@ const TrainingMonitorPanelRedux = () => {
   const trainingJobs = Array.isArray(trainingJobsFromStore) ? trainingJobsFromStore : [];
   const loading = useSelector(selectTrainingLoading);
   const jobsError = useSelector(selectTrainingError);
-  const activeJob = useSelector(selectActiveJob);
-  const jobLogs = useSelector(state => selectJobLogs(state));
 
   // Local state for UI
   const [selectedJob, setSelectedJob] = useState(null);
@@ -329,7 +320,7 @@ const TrainingMonitorPanelRedux = () => {
           fontSize: '12px',
           lineHeight: '1.4',
           border: '1px solid var(--theme-border)',
-          borderRadius: '4px'
+          borderRadius: 'var(--theme-card-radius)'
         }}
       >
         {isEmpty && (
@@ -347,9 +338,9 @@ const TrainingMonitorPanelRedux = () => {
             right: 0,
             textAlign: 'right',
             padding: '4px 8px',
-            backgroundColor: 'rgba(250, 250, 250, 0.9)',
+            backgroundColor: 'var(--theme-bg-code)',
             fontSize: '10px',
-            color: autoScroll ? '#52c41a' : '#faad14',
+            color: autoScroll ? 'var(--theme-success-text)' : 'var(--theme-warning-text)',
             borderTop: '1px solid var(--theme-border)'
           }}>
             {autoScroll ? t('monitoring.trainingMonitor.autoScrollOn') : t('monitoring.trainingMonitor.manualScroll')}
@@ -593,16 +584,12 @@ const TrainingMonitorPanelRedux = () => {
 
       {!selectedJob && (
         <Empty
-          image={<LineChartOutlined style={{ fontSize: '64px', color: 'var(--theme-text-muted)' }} />}
+          style={{ padding: '40px 0' }}
           description={
-            <div>
-              <Title level={4} style={{ color: 'var(--theme-text-secondary)', marginBottom: '8px' }}>
-                {t('monitoring.trainingMonitor.emptyTitle')}
-              </Title>
-              <Text type="secondary">
-                {t('monitoring.trainingMonitor.emptyHint')}
-              </Text>
-            </div>
+            <>
+              <div><Text strong>{t('monitoring.trainingMonitor.emptyTitle')}</Text></div>
+              <Text type="secondary">{t('monitoring.trainingMonitor.emptyHint')}</Text>
+            </>
           }
         />
       )}

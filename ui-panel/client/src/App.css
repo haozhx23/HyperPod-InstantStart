@@ -1,5 +1,147 @@
+/* 页面外壳：总高度只在这里按视口算一次，里面全部用 flex 分配剩余空间。
+   不要在页面里写 calc(100vh - Npx)：N 是标题栏等固定高度之和，改了哪一处都会对不上。 */
 .app-layout {
-  min-height: 100vh;
+  height: calc(100vh / var(--zoom-factor));
+}
+
+.app-layout > .ant-layout {
+  min-height: 0;
+}
+
+.app-sidebar {
+  overflow: auto;
+}
+
+.app-page {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+/* 页面主体。加 .page-fill 的页面在两栏并排时占满剩余高度，两张卡片各自滚动；
+   窗口窄于 1200px 时两栏上下排列（Col 的 xl 断点），卡片按内容撑高，由 .app-page 滚动。 */
+.page-body {
+  flex: none;
+  padding: 16px;
+}
+
+@media (min-width: 1200px) {
+  .page-fill {
+    flex: 1;
+    min-height: 400px;
+  }
+
+  .page-fill > .ant-row,
+  .page-fill > .ant-row > .ant-col {
+    height: 100%;
+  }
+
+  .page-fill > .ant-row > .ant-col > .ant-card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  .page-fill > .ant-row > .ant-col > .ant-card > .ant-card-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+}
+
+/* 监控页：两张卡片里都是宽表格，各有约 1050px 才并排，否则上下排列。
+   用容器宽度判断，收起侧边栏时也会重新计算。 */
+.monitoring-page {
+  container-type: inline-size;
+  flex: 1 0 auto;
+}
+
+.monitoring-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.monitoring-pane {
+  padding: 8px 0 16px;
+}
+
+@container (min-width: 2112px) {
+  .monitoring-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    /* 正好等于剩余高度：内容再长也不撑高页面 */
+    height: 0;
+    min-height: 100%;
+  }
+
+  .monitoring-grid > .ant-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .monitoring-grid > .ant-card > .ant-card-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  /* App Status：统计和筛选固定，表格占剩余高度并在自己里面滚动 */
+  .monitoring-tabs,
+  .monitoring-tabs > .ant-tabs-content-holder > .ant-tabs-content,
+  .monitoring-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active {
+    height: 100%;
+  }
+
+  .monitoring-tabs > .ant-tabs-content-holder {
+    min-height: 0;
+  }
+
+  .monitoring-pane {
+    height: 100%;
+    overflow: auto;
+  }
+
+  .monitoring-pane > div {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .monitoring-pane > div > * {
+    flex: none;
+  }
+
+  .monitoring-pane > div > .ant-table-wrapper {
+    flex: 0 1 auto;
+    min-height: 200px;
+  }
+
+  .monitoring-pane .ant-table-wrapper,
+  .monitoring-pane .ant-table-wrapper > .ant-spin-nested-loading,
+  .monitoring-pane .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container,
+  .monitoring-pane .ant-table,
+  .monitoring-pane .ant-table-container {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .monitoring-pane .ant-table-wrapper > .ant-spin-nested-loading,
+  .monitoring-pane .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container,
+  .monitoring-pane .ant-table,
+  .monitoring-pane .ant-table-container,
+  .monitoring-pane .ant-table-body {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .monitoring-pane .ant-table-header,
+  .monitoring-pane .ant-table-pagination {
+    flex: none;
+  }
 }
 
 .app-header {
@@ -99,7 +241,7 @@
 .ant-typography code {
   background: var(--theme-bg-code);
   border: 1px solid var(--theme-border);
-  border-radius: 3px;
+  border-radius: var(--theme-card-radius);
   padding: 2px 4px;
   font-size: 12px;
   color: var(--theme-code-text);
@@ -156,7 +298,7 @@
 /* 统计卡片样式 */
 .stat-card {
   text-align: center;
-  border-radius: 8px;
+  border-radius: var(--theme-card-radius);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
 

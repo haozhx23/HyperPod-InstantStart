@@ -17,7 +17,7 @@
 .hpi-management-tabs > .ant-tabs-content-holder > .ant-tabs-content { height: 100%; }
 .hpi-management-tabs > .ant-tabs-content-holder > .ant-tabs-content > .ant-tabs-tabpane-active { height: 100%; overflow: auto; }
 .hpi-deploy { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.hpi-deploy-content { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+.hpi-deploy-content { flex: 1; min-height: 0; overflow: auto; padding-right: 8px; /* antd Row 的负边距是 8px */ }
 .hpi-deploy > .hpi-dp-actions { flex-shrink: 0; background: var(--theme-bg-surface); }
 .hpi-deploy-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .hpi-deploy-meta .ant-typography { font-size: 14px; }

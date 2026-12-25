@@ -7,8 +7,9 @@ const kubectlContext = require('./utils/kubectlContext');
  * 1. 统一的 Pods/Services 查询
  * 2. 智能缓存策略
  * 3. 并发控制和去重
- * 4. 数据预处理和状态计算
- * 5. 更好的错误处理和超时控制
+ * 4. 更好的错误处理和超时控制
+ *
+ * pods 和 services 都是 kubectl 返回的原始对象。
  */
 
 class AppStatusV2 {
@@ -80,17 +81,13 @@ class AppStatusV2 {
       const startTime = Date.now();
       
       const output = await this.executeKubectlWithDedup('get pods -A -o json', 15000, context);
-      const podsData = JSON.parse(output);
-      
-      // 预处理 Pod 数据
-      const processedPods = this.processPods(podsData.items || []);
+      const pods = JSON.parse(output).items || [];
       
       const result = {
-        pods: processedPods,
-        rawPods: podsData.items || [],
+        pods,
         fetchTime: Date.now() - startTime,
         timestamp: Date.now(),
-        count: processedPods.length,
+        count: pods.length,
         version: 'v2'
       };
 
@@ -158,15 +155,11 @@ class AppStatusV2 {
         allServices = allServices.concat(routingServices);
       }
       
-      // 预处理 Service 数据
-      const processedServices = this.processServices(allServices);
-      
       const result = {
-        services: processedServices,
-        rawServices: allServices,
+        services: allServices,
         fetchTime: Date.now() - startTime,
         timestamp: Date.now(),
-        count: processedServices.length,
+        count: allServices.length,
         version: 'v2'
       };
 
@@ -208,15 +201,9 @@ class AppStatusV2 {
       const pods = podsResult.status === 'fulfilled' ? podsResult.value : { pods: [], error: errorText(podsResult.reason) };
       const services = servicesResult.status === 'fulfilled' ? servicesResult.value : { services: [], error: errorText(servicesResult.reason) };
 
-      // 计算应用状态统计
-      const stats = this.calculateAppStats(pods.pods || [], services.services || []);
-      
       const result = {
-        pods: pods.pods || [],
-        services: services.services || [],
-        rawPods: pods.rawPods || [],
-        rawServices: services.rawServices || [],
-        stats,
+        pods: pods.pods,
+        services: services.services,
         fetchTime: Date.now() - startTime,
         timestamp: Date.now(),
         version: 'v2',
@@ -241,181 +228,6 @@ class AppStatusV2 {
         version: 'v2'
       };
     }
-  }
-
-  /**
-   * 预处理 Pod 数据，添加状态计算
-   */
-  processPods(pods) {
-    return pods.map(pod => {
-      const status = this.calculatePodStatus(pod);
-      const resources = this.extractPodResources(pod);
-      
-      return {
-        ...pod,
-        processedStatus: status,
-        resources,
-        age: this.calculateAge(pod.metadata?.creationTimestamp),
-        ready: status.ready,
-        restarts: this.calculateRestarts(pod)
-      };
-    });
-  }
-
-  /**
-   * 预处理 Service 数据 - 直接返回原始数据，保留完整的 loadBalancer 信息
-   */
-  processServices(services) {
-    return services;
-  }
-
-  /**
-   * 计算 Pod 状态
-   */
-  calculatePodStatus(pod) {
-    const phase = pod.status?.phase;
-    const conditions = pod.status?.conditions || [];
-    const containerStatuses = pod.status?.containerStatuses || [];
-    
-    const readyCondition = conditions.find(c => c.type === 'Ready');
-    const ready = readyCondition?.status === 'True';
-    
-    let status = phase?.toLowerCase() || 'unknown';
-    let reason = null;
-    
-    if (phase === 'Running' && !ready) {
-      status = 'not-ready';
-      reason = readyCondition?.reason || 'ContainerNotReady';
-    }
-    
-    // 检查容器状态
-    const failedContainer = containerStatuses.find(cs => 
-      cs.state?.waiting?.reason || cs.state?.terminated?.reason
-    );
-    
-    if (failedContainer) {
-      reason = failedContainer.state?.waiting?.reason || 
-               failedContainer.state?.terminated?.reason;
-    }
-
-    return {
-      phase,
-      status,
-      ready,
-      reason,
-      conditions: conditions.length,
-      containers: containerStatuses.length
-    };
-  }
-
-  /**
-   * 提取 Pod 资源信息
-   */
-  extractPodResources(pod) {
-    const containers = pod.spec?.containers || [];
-    let totalCpu = 0;
-    let totalMemory = 0;
-    let totalGpu = 0;
-
-    containers.forEach(container => {
-      const requests = container.resources?.requests || {};
-      const limits = container.resources?.limits || {};
-      
-      // 简单的资源计算（实际应用中可能需要更复杂的解析）
-      if (requests['nvidia.com/gpu']) {
-        totalGpu += parseInt(requests['nvidia.com/gpu']) || 0;
-      }
-    });
-
-    return { totalCpu, totalMemory, totalGpu };
-  }
-
-  /**
-   * 提取 Service 端点信息
-   * 注释原因：processServices 已简化为直接返回原始数据，此函数暂时不再使用 (2025-11-25)
-   */
-  // extractServiceEndpoints(service) {
-  //   const ports = service.spec?.ports || [];
-  //   const clusterIP = service.spec?.clusterIP;
-  //   const type = service.spec?.type;
-  //   
-  //   return {
-  //     clusterIP,
-  //     type,
-  //     ports: ports.map(port => ({
-  //       name: port.name,
-  //       port: port.port,
-  //       targetPort: port.targetPort,
-  //       protocol: port.protocol || 'TCP'
-  //     }))
-  //   };
-  // }
-
-  /**
-   * 计算重启次数
-   */
-  calculateRestarts(pod) {
-    const containerStatuses = pod.status?.containerStatuses || [];
-    return containerStatuses.reduce((total, cs) => total + (cs.restartCount || 0), 0);
-  }
-
-  /**
-   * 计算年龄
-   */
-  calculateAge(creationTimestamp) {
-    if (!creationTimestamp) return 'Unknown';
-    
-    const created = new Date(creationTimestamp);
-    const now = new Date();
-    const diffMs = now - created;
-    
-    const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-    const hours = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-    
-    if (days > 0) return `${days}d${hours}h`;
-    if (hours > 0) return `${hours}h${minutes}m`;
-    return `${minutes}m`;
-  }
-
-  /**
-   * 计算应用状态统计
-   */
-  calculateAppStats(pods, services) {
-    const podStats = pods.reduce((stats, pod) => {
-      const status = pod.processedStatus?.status || 'unknown';
-      stats.total++;
-      stats.byStatus[status] = (stats.byStatus[status] || 0) + 1;
-      
-      if (pod.processedStatus?.ready) stats.ready++;
-      if (pod.resources?.totalGpu > 0) stats.withGpu++;
-      
-      return stats;
-    }, {
-      total: 0,
-      ready: 0,
-      withGpu: 0,
-      byStatus: {}
-    });
-
-    const serviceStats = services.reduce((stats, service) => {
-      stats.total++;
-      // processServices() 原样返回 K8s Service 对象，类型在 spec.type（K8s 缺省即 ClusterIP）
-      const type = service.spec?.type || 'ClusterIP';
-      stats.byType[type] = (stats.byType[type] || 0) + 1;
-      return stats;
-    }, {
-      total: 0,
-      byType: {}
-    });
-
-    return {
-      pods: podStats,
-      services: serviceStats,
-      overall: {
-        healthScore: podStats.total > 0 ? Math.round((podStats.ready / podStats.total) * 100) : 100
-      }
-    };
   }
 
   /**

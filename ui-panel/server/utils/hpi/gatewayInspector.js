@@ -80,11 +80,12 @@ function parsePrometheusText(text) {
   return out;
 }
 
+/** The first of these metrics the server exports, summed over its samples (one per engine in the pod). */
 function sumFirst(metrics, names) {
   for (const n of names) {
     const samples = metrics.get(n);
     if (samples && samples.length) {
-      return { name: n, value: samples.reduce((a, s) => a + (Number.isFinite(s.value) ? s.value : 0), 0) };
+      return { name: n, count: samples.length, value: samples.reduce((a, s) => a + (Number.isFinite(s.value) ? s.value : 0), 0) };
     }
   }
   return null;
@@ -99,7 +100,8 @@ function scoreFromMetrics(text, engineType = 'vllm') {
   const running = sumFirst(metrics, names.running);
   const requests = sumFirst(metrics, names.requests);
   return {
-    kvCachePct: kv ? Math.round(kv.value * 1000) / 10 : null,
+    // a ratio per engine: averaged, not summed
+    kvCachePct: kv ? Math.round((kv.value / kv.count) * 1000) / 10 : null,
     waiting: waiting ? waiting.value : null,
     running: running ? running.value : null,
     requestsTotal: requests ? requests.value : null,
@@ -146,15 +148,16 @@ function shapeConditions(conds) {
 
 /**
  * operator 写的条目：同 namespace 里有一个 IEC 名字等于 scheduler 名，并且它的 spec.inferenceGateway 指向这个网关
- * （operator v3.8.3 用 IEC 名作 scheduler 名，见 CLUSTER_SETUP.md）。其余是直接写在 IGC 里的条目，operator 不管。
+ * （operator v3.8.3 用 IEC 名作 scheduler 名，见 CLUSTER_SETUP.md）。
+ * detaching：这个 IEC 刚从本网关移出（关掉了，或改挂到别的网关），operator 还没删掉条目。
+ * 其余是直接写在 IGC 里的条目，operator 不管。
  */
 function schedulerOwner(s, igc, iecs) {
-  const iec = iecs.find((i) => {
-    const gw = (i.spec && i.spec.inferenceGateway) || {};
-    const gwName = gw.name || (i.status && i.status.inferenceGateway && i.status.inferenceGateway.name);
-    return i.metadata.namespace === igc.metadata.namespace && i.metadata.name === s.name && gw.enabled && gwName === igc.metadata.name;
-  });
-  return iec ? { managedBy: 'operator', deployment: iec.metadata.name } : { managedBy: 'direct', deployment: null };
+  const iec = iecs.find((i) => i.metadata.namespace === igc.metadata.namespace && i.metadata.name === s.name);
+  const gw = iec?.spec?.inferenceGateway || {};
+  const names = [gw.name, iec?.status?.inferenceGateway?.name].filter(Boolean);
+  if (!names.includes(igc.metadata.name)) return { managedBy: 'direct', deployment: null };
+  return { managedBy: gw.enabled && names[0] === igc.metadata.name ? 'operator' : 'detaching', deployment: iec.metadata.name };
 }
 
 function shapeGateway(igc, { pods, nodes, gateways, ingresses, iecs = [] }) {

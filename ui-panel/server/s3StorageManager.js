@@ -4,6 +4,8 @@ const yaml = require('yaml');
 const { exec, execAsync } = require('./utils/exec');
 const kubectlContext = require('./utils/kubectlContext');
 const { runAws } = require('./utils/awsCli');
+const { runKubectl } = require('./utils/kubectl');
+const { tokenEnv, applyWithTokenSecret } = require('./utils/hfTokenSecret');
 const { listPvcsByCsiDriver, deletePvcAndPv } = require('./utils/csiVolumes');
 const { getEffectiveRegion } = require('./utils/regionResolver');
 const { getWorkspaceBucketInfo, getCurrentRegion } = require('./utils/awsHelpers');
@@ -137,13 +139,13 @@ class S3StorageManager {
           if (!trimmed) continue;
 
           if (trimmed.startsWith('PRE ')) {
-            // 文件夹格式: "PRE folder-name/"
+            // 文件夹格式: "PRE folder-name/"。S3 没有文件夹的修改时间
             const folderName = trimmed.substring(4); // 去掉 "PRE "
             s3Data.push({
               key: folderName,
               type: 'folder',
               size: null,
-              lastModified: new Date().toISOString()
+              lastModified: null
             });
           } else {
             // 文件格式: "2025-08-15 09:18:57 0 filename"
@@ -495,23 +497,19 @@ class S3StorageManager {
       const containerPath = ['spec', 'template', 'spec', 'containers', 0];
       const extraPatches = [];
 
-      // 资源请求 / 限制（-1 表示不设置 → 模板里本就没有，跳过）
-      if (resources.cpu !== -1 || resources.memory !== -1) {
-        extraPatches.push(P.set([...containerPath, 'resources'], {
-          requests: {
-            cpu: resources.cpu.toString(),
-            memory: `${resources.memory}Gi`,
-          },
-          limits: {
-            cpu: resources.cpu.toString(),
-            memory: `${resources.memory}Gi`,
-          },
-        }));
+      // 资源请求 / 限制（-1 表示不设置）
+      const amount = {
+        ...(resources.cpu !== -1 && { cpu: resources.cpu.toString() }),
+        ...(resources.memory !== -1 && { memory: `${resources.memory}Gi` }),
+      };
+      if (Object.keys(amount).length > 0) {
+        extraPatches.push(P.set([...containerPath, 'resources'], { requests: { ...amount }, limits: { ...amount } }));
       }
 
-      // HF Token 注入到 env 列表最前面
-      if (hfToken) {
-        extraPatches.push(P.prepend([...containerPath, 'env'], { name: 'HF_TOKEN', value: hfToken }));
+      // HF Token 注入到 env 列表最前面，值在 Secret 里
+      const tokenSecret = hfToken ? `${finalJobName}-hf-token` : null;
+      if (tokenSecret) {
+        extraPatches.push(P.prepend([...containerPath, 'env'], tokenEnv('HF_TOKEN', tokenSecret)));
       }
 
       // nodeSelector
@@ -541,23 +539,11 @@ class S3StorageManager {
       });
 
       // 对外返回真正写入 Kubernetes 的名称，调用方无需知道模板内部的前缀。
-      return { success: true, yamlContent, jobName: yaml.parse(yamlContent).metadata.name };
+      return { success: true, yamlContent, tokenSecret, jobName: yaml.parse(yamlContent).metadata.name };
     } catch (error) {
       console.error('Error generating enhanced download job:', error);
       return { success: false, error: error.message };
     }
-  }
-
-  static removeHfTokenFromJob(yamlContent) {
-    const document = yaml.parseDocument(yamlContent);
-    const envPath = ['spec', 'template', 'spec', 'containers', 0, 'env'];
-    const env = document.getIn(envPath, true);
-
-    if (yaml.isSeq(env)) {
-      env.items = env.items.filter(item => item.get('name') !== 'HF_TOKEN');
-    }
-
-    return document.toString({ lineWidth: 0 });
   }
 
   /**
@@ -622,36 +608,23 @@ class S3StorageManager {
       const modelTag = modelId.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
       const timestamp = new Date().toISOString().replace(/[-:.T]/g, '').slice(0, 14);
       const deploymentFile = path.join(deploymentsDir, `hf-download-${modelTag}-${timestamp}.yaml`);
-      const persistedYaml = hfToken
-        ? S3StorageManager.removeHfTokenFromJob(jobResult.yamlContent)
-        : jobResult.yamlContent;
-      await fs.writeFile(deploymentFile, persistedYaml);
+      await fs.writeFile(deploymentFile, jobResult.yamlContent);
 
       console.log(`📁 Saved deployment template: ${deploymentFile}`);
 
       // 应用Job到Kubernetes
-      const tempFile = `/tmp/enhanced-download-job-${Date.now()}.yaml`;
-      fs.writeFileSync(tempFile, jobResult.yamlContent, { mode: 0o600 });
+      const apply = () => runKubectl(['apply', '-f', deploymentFile]);
+      await (jobResult.tokenSecret
+        ? applyWithTokenSecret({ secretName: jobResult.tokenSecret, token: hfToken, owner: { kind: 'job', name: jobResult.jobName } }, apply)
+        : apply());
 
-      try {
-        const { stdout, stderr } = await execAsync(`kubectl apply -f ${tempFile}`);
-        fs.removeSync(tempFile);
-
-        console.log(`✅ Download job created successfully`);
-        return {
-          success: true,
-          message: `Download job created successfully`,
-          jobName: jobResult.jobName,
-          deploymentFile: path.basename(deploymentFile)
-        };
-      } catch (kubectlError) {
-        fs.removeSync(tempFile);
-        console.error('❌ Failed to create download job:', kubectlError.stderr || kubectlError.message);
-        return {
-          success: false,
-          error: kubectlError.stderr || kubectlError.message
-        };
-      }
+      console.log(`✅ Download job created successfully`);
+      return {
+        success: true,
+        message: `Download job created successfully`,
+        jobName: jobResult.jobName,
+        deploymentFile: path.basename(deploymentFile)
+      };
 
     } catch (error) {
       console.error('❌ Error in download:', error);

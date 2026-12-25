@@ -57,8 +57,10 @@ export default function DeployTab({ onDeployed, active = true }) {
   const [capsLoading, setCapsLoading] = useState(false);
   const [forms, setForms] = useState({});
   const [touched, setTouched] = useState({});
-  const [result, setResult] = useState(null);
+  // 校验、部署的结果和发出请求的那份表单绑在一起：切换模式或改了表单之后不显示，切回来还在
+  const [lastResult, setLastResult] = useState(null);
   const [busy, setBusy] = useState(null);
+  const [dgdText, setDgdText] = useState('');
 
   // 机型列表：与 Inference 页、Classic form 同一个接口（HyperPod 实例组 / HyperPod Karpenter / EKS node group 等）
   const [available, setAvailable] = useState({ data: null, error: null, loading: false });
@@ -148,10 +150,6 @@ export default function DeployTab({ onDeployed, active = true }) {
     setParams(next, { replace: true });
   }, [caps, params, setParams]);
 
-  useEffect(() => {
-    setResult(null);
-  }, [mode]);
-
   const setMode = (m) => {
     const next = new URLSearchParams(params);
     if (m === 'standard') next.delete('mode');
@@ -160,36 +158,36 @@ export default function DeployTab({ onDeployed, active = true }) {
   };
 
   const form = mode === 'dgd' ? null : forms[mode] || null;
+  const result = lastResult && lastResult.form === form ? lastResult : null;
   const { preview: shown, loading, error, current } = useDebouncedRender(form, caps && caps.collectedAt);
 
   const onChange = (path, value) => {
     setForms((prev) => ({ ...prev, [mode]: setIn(prev[mode], path, value) }));
     setTouched((prev) => ({ ...prev, [mode]: true }));
-    setResult(null);
   };
 
   const validate = async () => {
     setBusy('validate');
-    setResult(null);
+    setLastResult(null);
     setTouched((prev) => ({ ...prev, [mode]: true }));
     try {
       const r = await hpiApi.post('/endpoints/validate', form);
-      setResult({ kind: 'validate', ok: r.ok, message: r.message });
+      setLastResult({ form, kind: 'validate', ok: r.ok, message: r.message });
     } catch (e) {
-      setResult({ kind: 'validate', ok: false, message: e.message });
+      setLastResult({ form, kind: 'validate', ok: false, message: e.message });
     } finally {
       setBusy(null);
     }
   };
   const deploy = async () => {
     setBusy('deploy');
-    setResult(null);
+    setLastResult(null);
     try {
       const r = await hpiApi.post('/endpoints', form);
       message.success(t('managedInference.hpi.deploy.tab.created', { id: `${r.namespace}/${r.name}` }));
       onDeployed(r.namespace, r.name);
     } catch (e) {
-      setResult({ kind: 'deploy', ok: false, message: e.message });
+      setLastResult({ form, kind: 'deploy', ok: false, message: e.message });
     } finally {
       setBusy(null);
     }
@@ -252,7 +250,7 @@ export default function DeployTab({ onDeployed, active = true }) {
           ) : null}
 
           {mode === 'dgd' ? (
-            <DgdImport caps={caps} onCreated={onDeployed} />
+            <DgdImport caps={caps} text={dgdText} onText={setDgdText} onCreated={onDeployed} />
           ) : !caps && !capsError ? (
             <Spin tip={t('managedInference.hpi.deploy.tab.readingCaps')}><div style={{ height: 200 }} /></Spin>
           ) : form ? (
@@ -277,11 +275,11 @@ export default function DeployTab({ onDeployed, active = true }) {
       </div>
       {form ? (
         <div className="hpi-dp-actions">
-          <Button size="large" icon={<CheckCircleOutlined />} loading={busy === 'validate'} disabled={!act.canValidate} onClick={validate}>
+          <Button icon={<CheckCircleOutlined />} loading={busy === 'validate'} disabled={!act.canValidate} onClick={validate}>
             {t('managedInference.hpi.common.validateDryRun')}
           </Button>
           <Tooltip title={act.canDeploy ? t('managedInference.hpi.deploy.tab.deployTip') : act.deployReason}>
-            <span style={{ flex: 1 }}>
+            <span>
               <Popconfirm
                 title={caps
                   ? t('managedInference.hpi.deploy.tab.createConfirmOn', { id: `${form.namespace || 'default'}/${form.name || '…'}`, cluster: caps.cluster.name })
@@ -290,7 +288,7 @@ export default function DeployTab({ onDeployed, active = true }) {
                 onConfirm={deploy}
                 disabled={!act.canDeploy}
               >
-                <Button type="primary" size="large" block icon={<RocketOutlined />} loading={busy === 'deploy'} disabled={!act.canDeploy}>{t('common.action.deploy')}</Button>
+                <Button type="primary" icon={<RocketOutlined />} loading={busy === 'deploy'} disabled={!act.canDeploy}>{t('common.action.deploy')}</Button>
               </Popconfirm>
             </span>
           </Tooltip>

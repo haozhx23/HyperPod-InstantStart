@@ -70,26 +70,6 @@ function updateCreatingClustersStatus(clusterTag, status, additionalData = {}) {
   });
 }
 
-/**
- * 更新已存在集群的状态
- */
-async function updateClusterStatus(clusterTag, status) {
-  try {
-    const metadataDir = clusterManager.getClusterMetadataDir(clusterTag);
-    const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
-
-    if (fs.existsSync(clusterInfoPath)) {
-      const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
-      clusterInfo.status = status;
-      clusterInfo.lastModified = new Date().toISOString();
-      fs.writeFileSync(clusterInfoPath, JSON.stringify(clusterInfo, null, 2));
-      console.log(`Updated cluster ${clusterTag} status to: ${status}`);
-    }
-  } catch (error) {
-    console.error(`Failed to update cluster status for ${clusterTag}:`, error);
-  }
-}
-
 /** 把创建记录标成失败。记录保留到用户清理（cancel-creation），页面据此显示原因 */
 function markCreationFailed(clusterTag, error) {
   updateCreatingClustersStatus(clusterTag, 'FAILED', { error, failedAt: new Date().toISOString() });

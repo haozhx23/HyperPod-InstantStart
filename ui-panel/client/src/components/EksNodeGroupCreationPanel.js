@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Form, Input, Select, InputNumber, Button, Switch, message, Space, Typography, AutoComplete } from 'antd';
+import { Form, Input, Select, InputNumber, Button, Switch, message, Space, Typography, AutoComplete } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 
@@ -98,7 +98,7 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
   };
 
   return (
-    <Card title={t('nodeGroups.eksCreate.title')} size="small">
+    <div>
       <Form
         form={form}
         layout="vertical"
@@ -215,13 +215,13 @@ const EksNodeGroupCreationPanel = ({ onCreated }) => {
             htmlType="submit"
             loading={loading}
             icon={<PlusOutlined />}
-            block
+            className="form-submit"
           >
             {t('nodeGroups.eksCreate.submit')}
           </Button>
         </Form.Item>
       </Form>
-    </Card>
+    </div>
   );
 };
 

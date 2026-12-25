@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getAuthToken } from '../components/AuthGate';
+import { openPanelSocket } from '../utils/panelSocket';
 import { applyLogMessages } from '../utils/podLogs';
 
 const RECONNECT_DELAY = 3000;
@@ -52,9 +52,7 @@ export default function usePodLogStreams({ enabled = true, onMessage } = {}) {
 
     const connect = () => {
       setStatus('connecting');
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getAuthToken();
-      const socket = new WebSocket(`${protocol}//${window.location.host}/ws${token ? `?token=${token}` : ''}`);
+      const socket = openPanelSocket();
       socketRef.current = socket;
 
       socket.onopen = () => {

@@ -10,7 +10,9 @@ const { cleanInstanceGroupForUpdate } = require('./instanceGroupUtils');
 const HyperPodKarpenterInstaller = require('./hyperpodKarpenterInstaller');
 const HyperPodKarpenterManager = require('./hyperpodKarpenterManager');
 const dependencyConfig = require('./dependencyConfigLoader');
-const { assertSafeToken } = require('./validateInput');
+const { iamRoleName } = require('./iamRoleName');
+const { deleteRoleAndPolicies, createOrUpdatePolicy } = require('./iamResources');
+const { listResources } = require('./kubeResources');
 
 /**
  * HyperPod Managed Features Manager
@@ -319,6 +321,7 @@ class ManagedFeaturesManager {
     if (eksClusterName) {
       try {
         const irsaStatus = await this._getTieredStorageIRSAStatus(eksClusterName, region);
+        requireKnownStatus(irsaStatus.status, 'the Tiered Storage service account');
         if (tieredStorage.enabled && !irsaStatus.installed) {
           results.irsa = await this._installTieredStorageIRSA(eksClusterName, region, clusterInfo);
         } else if (!tieredStorage.enabled && irsaStatus.installed) {
@@ -326,10 +329,14 @@ class ManagedFeaturesManager {
         }
       } catch (irsaError) {
         console.error('IRSA operation failed:', irsaError.message);
-        results.irsa = { success: false, error: irsaError.message };
+        results.irsa = { success: false, message: irsaError.message };
       }
     }
 
+    if (results.irsa?.success === false) {
+      const state = tieredStorage.enabled ? 'on' : 'off';
+      return { success: false, message: `Tiered Storage is ${state}, but its access to S3 was not updated: ${results.irsa.message}`, ...results };
+    }
     return { success: true, ...results };
   }
 
@@ -377,19 +384,19 @@ class ManagedFeaturesManager {
     const saName = ManagedFeaturesManager.TIERED_STORAGE_SA_NAME;
     const namespace = ManagedFeaturesManager.TIERED_STORAGE_SA_NAMESPACE;
     try {
-      const { stdout } = await execAsync(
-        `kubectl get sa ${saName} -n ${namespace} -o jsonpath='{.metadata.annotations.eks\\.amazonaws\\.com/role-arn}' 2>/dev/null || echo ""`
-      );
-      const roleArn = stdout.trim().replace(/^'|'$/g, '');
-      if (!roleArn) return { installed: false, status: 'NOT_FOUND' };
+      const sa = await runKubectl(['get', 'sa', saName, '-n', namespace, '--ignore-not-found', '-o', 'json']);
+      const roleArn = sa.trim() && JSON.parse(sa).metadata.annotations?.['eks.amazonaws.com/role-arn'];
+      if (!roleArn) return { installed: false, status: 'NOT_FOUND', saName };
 
       // Verify the IAM role exists
       const roleName = roleArn.split('/').pop();
       // roleName 来自 ServiceAccount 注解，内容不受 Kubernetes 校验
-      const installed = await runAws(['iam', 'get-role', '--role-name', roleName]).then(() => true, () => false);
-      return { installed, status: installed ? 'ACTIVE' : 'NOT_FOUND', saName, roleArn: installed ? roleArn : null, roleName: installed ? roleName : null };
-    } catch {
-      return { installed: false, status: 'NOT_FOUND', saName };
+      await runAws(['iam', 'get-role', '--role-name', roleName]);
+      return { installed: true, status: 'ACTIVE', saName, roleArn, roleName };
+    } catch (error) {
+      if (error.message.includes('NoSuchEntity')) return { installed: false, status: 'NOT_FOUND', saName };
+      console.error('Cannot read the Tiered Storage service account:', error.message);
+      return { ...toFeatureStatus('UNKNOWN'), saName };
     }
   }
 
@@ -408,19 +415,27 @@ class ManagedFeaturesManager {
     );
     const oidcId = oidcIssuer.trim().replace('https://', '');
 
-    const roleName = `SM_HP_TieredCkpt_Role_${eksClusterName}`;
+    const roleName = iamRoleName(`SM_HP_TieredCkpt_Role_${eksClusterName}`);
     const policyName = `SM_HP_TieredCkpt_S3Policy_${eksClusterName}`;
 
-    // 1. Create IAM Policy (S3 full access + CloudWatch logs)
-    const policyDoc = JSON.stringify({
+    // 1. Create IAM Policy (read and write S3 objects + CloudWatch logs). The checkpoint
+    // bucket is chosen per training job, so it is not known here.
+    const policyDoc = {
       Version: '2012-10-17',
       Statement: [
-        { Effect: 'Allow', Action: ['s3:*'], Resource: '*' },
+        {
+          Effect: 'Allow',
+          Action: [
+            's3:GetBucketLocation', 's3:ListBucket', 's3:GetObject', 's3:PutObject', 's3:DeleteObject',
+            's3:AbortMultipartUpload', 's3:ListMultipartUploadParts', 's3:ListBucketMultipartUploads'
+          ],
+          Resource: '*'
+        },
         { Effect: 'Allow', Action: ['logs:CreateLogGroup','logs:CreateLogStream','logs:PutLogEvents'], Resource: '*' }
       ]
-    });
+    };
     const policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
-    await execAsync(`aws iam create-policy --policy-name "${policyName}" --policy-document '${policyDoc}' 2>/dev/null || true`);
+    await createOrUpdatePolicy(policyArn, policyDoc);
 
     // 2. Create IAM Role with OIDC trust
     const trustDoc = JSON.stringify({
@@ -450,20 +465,16 @@ class ManagedFeaturesManager {
     const saName = ManagedFeaturesManager.TIERED_STORAGE_SA_NAME;
     const namespace = ManagedFeaturesManager.TIERED_STORAGE_SA_NAMESPACE;
     const accountId = EnvInjector.extractAccountIdFromArn(clusterInfo.eksCluster?.arn);
-    const roleName = `SM_HP_TieredCkpt_Role_${eksClusterName}`;
+    const roleName = iamRoleName(`SM_HP_TieredCkpt_Role_${eksClusterName}`);
     const policyName = `SM_HP_TieredCkpt_S3Policy_${eksClusterName}`;
     const policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
 
-    // 1. Delete K8s ServiceAccount
-    await execAsync(`kubectl delete sa ${saName} -n ${namespace} 2>/dev/null || true`);
+    await runKubectl(['delete', 'sa', saName, '-n', namespace, '--ignore-not-found']);
 
-    // 2. Detach policy and delete role
-    await execAsync(`aws iam detach-role-policy --role-name "${roleName}" --policy-arn "${policyArn}" 2>/dev/null || true`);
-    await execAsync(`aws iam delete-role --role-name "${roleName}" 2>/dev/null || true`);
-
-    // 3. Delete policy
-    await execAsync(`aws iam delete-policy --policy-arn "${policyArn}" 2>/dev/null || true`);
-
+    const leftovers = await deleteRoleAndPolicies(roleName, [policyArn]);
+    if (leftovers.length > 0) {
+      return { success: false, message: `these IAM resources were not deleted: ${leftovers.join('; ')}` };
+    }
     return { success: true, message: 'Tiered Storage IRSA uninstalled' };
   }
 
@@ -564,93 +575,84 @@ class ManagedFeaturesManager {
   }
 
   /**
+   * 删除 HyperPod Karpenter 的 NodePool，等它们的节点全部移除，再删除 HyperpodNodeClass。
+   *
+   * **只能删自己的 NodePool。** `karpenter.sh/v1` 的 NodePool、NodeClaim 这两个 CRD 在同一个
+   * 集群上可能被多套 Karpenter 共用，彼此只靠 nodeClassRef.kind 区分（本功能用的是
+   * HyperpodNodeClass）。所以原先的 `kubectl delete nodepool --all` 会把别家的 NodePool 一起
+   * 删掉，它们的节点随后被回收，连带杀掉上面在跑的负载。`hyperpodnodeclass` 是 HyperPod
+   * 独有的 CRD，可以 `--all`。
+   *
+   * 注：这段注释刻意不点名另一套 Karpenter——它在标准版 manifest 里是 withheld
+   * 功能，写出产品名会触发 release 的 residual 闸。完整对照见
+   * developer-docs/260920-refactor.md 的 7.18（该目录不进公开版）。
+   *
+   * 默认最多等 3 分钟：调用方的 HTTP 请求一直开着，有的浏览器 5 分钟没有响应就会断开。
+   *
+   * @throws 查询或删除失败，或者到时间仍有节点没有移除
+   */
+  async _removeKarpenterNodes({ timeoutMs = 180000, pollMs = 10000 } = {}) {
+    const isMine = (nodeClassRef) => nodeClassRef?.kind === 'HyperpodNodeClass';
+
+    const nodePools = await listResources(['nodepool']);
+    const mine = nodePools.filter(np => isMine(np.spec?.template?.spec?.nodeClassRef)).map(np => np.metadata.name);
+    if (mine.length > 0) {
+      await runKubectl(['delete', 'nodepool', ...mine, '--ignore-not-found', '--wait=false']);
+    }
+
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const remaining = (await listResources(['nodeclaim'])).filter(nc => isMine(nc.spec?.nodeClassRef)).map(nc => nc.metadata.name);
+      if (remaining.length === 0) break;
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `${remaining.length} node(s) are still being drained and removed: ${remaining.join(', ')}. ` +
+          'Karpenter stays on so that it can finish. Turn it off again when they are gone. ' +
+          'If they do not go away, look for Pods that block eviction.'
+        );
+      }
+      console.log(`Waiting for ${remaining.length} Karpenter node(s) to be removed: ${remaining.join(', ')}`);
+      await new Promise(resolve => setTimeout(resolve, pollMs));
+    }
+
+    // NodeClass 的 finalizer 由控制器处理，要在关闭之前删完
+    try {
+      await runKubectl(['delete', 'hyperpodnodeclass', '--all', '--ignore-not-found', '--timeout=60s'], { timeout: 70000 });
+    } catch (error) {
+      if (!error.isResourceTypeNotFound) throw error;
+    }
+    return { success: true, deletedNodePools: mine, keptForeignNodePools: nodePools.length - mine.length };
+  }
+
+  /**
    * 禁用 HyperPod Karpenter
+   *
+   * 节点没有移除完就不关闭：关闭之后没有控制器回收它们，实例会一直运行和计费。
    */
   async _disableKarpenter(clusterTag, hyperPodCluster, region) {
-    const results = { cleanup: null, disable: null, iamCleanup: null };
-
-    // 1. 清理 K8s 资源（NodePool → NodeClass）
-    //
-    // **只能删自己的 NodePool。** `karpenter.sh/v1` 的 NodePool 这个 CRD 在同一个集群
-    // 上可能被多套 Karpenter 共用，彼此只靠 `spec.template.spec.nodeClassRef.kind`
-    // 区分（本功能用的是 HyperpodNodeClass）。所以原先的
-    // `kubectl delete nodepool --all` 会把别家的 NodePool 一起删掉——关掉一个开关，
-    // 顺手拆掉另一个功能，而且 Karpenter 会因为 NodePool 消失去回收它管的节点，
-    // 连带杀掉上面在跑的负载。
-    // `hyperpodnodeclass` 是 HyperPod 独有的 CRD（karpenter.sagemaker.amazonaws.com），
-    // 那一条保留 `--all`。
-    //
-    // 注：这段注释刻意不点名另一套 Karpenter——它在标准版 manifest 里是 withheld
-    // 功能，写出产品名会触发 release 的 residual 闸。完整对照见
-    // developer-docs/260920-refactor.md 的 7.18（该目录不进公开版）。
-    try {
-      const { stdout } = await execAsync('kubectl get nodepool -o json 2>/dev/null || echo "{}"');
-      const items = JSON.parse(stdout.trim() || '{}').items || [];
-      const mine = items.filter(
-        np => np?.spec?.template?.spec?.nodeClassRef?.kind === 'HyperpodNodeClass'
-      );
-      const skipped = items.length - mine.length;
-
-      for (const np of mine) {
-        const name = np?.metadata?.name;
-        // 名字来自集群（K8s 保证是 DNS-1123），仍然按项目约定过一遍白名单
-        assertSafeToken(name, 'nodePoolName');
-        await execAsync(`kubectl delete nodepool ${name} --ignore-not-found`);
-      }
-      await execAsync('kubectl delete hyperpodnodeclass --all --ignore-not-found');
-
-      results.cleanup = {
-        success: true,
-        deletedNodePools: mine.map(np => np.metadata.name),
-        keptForeignNodePools: skipped,
-      };
-      console.log(
-        `Karpenter K8s resources cleaned up: 删除 ${mine.length} 个 HyperPod NodePool，` +
-        `保留 ${skipped} 个非 HyperPod NodePool`
-      );
-    } catch (error) {
-      console.warn('K8s cleanup warning:', error.message);
-      results.cleanup = { success: false, error: error.message };
-    }
+    // 1. 清理 K8s 资源
+    const cleanup = await this._removeKarpenterNodes();
 
     // 2. Disable autoscaling
-    try {
-      await execAsync(`aws sagemaker update-cluster --cluster-name "${hyperPodCluster.ClusterName}" --auto-scaling Mode=Disable --region ${region}`);
-      results.disable = { success: true };
-      console.log('Karpenter autoscaling disabled');
-    } catch (error) {
-      console.error('Failed to disable autoscaling:', error.message);
-      throw new Error(`Failed to disable Karpenter: ${error.message}`);
-    }
+    await runAws(['sagemaker', 'update-cluster', '--cluster-name', hyperPodCluster.ClusterName, '--auto-scaling', 'Mode=Disable', '--region', region]);
+    console.log('Karpenter autoscaling disabled');
 
     // 3. 清理 IAM（role + policy）
-    const meta = await HyperPodKarpenterInstaller.getInstallationStatus(clusterTag);
-    if (meta.roleName) {
-      try {
-        const roleName = meta.roleName;
-        const policyName = `SageMakerHyperPodKarpenterPolicy-${clusterTag}`;
-        const { getCurrentAccountId } = require('./awsHelpers');
-        const accountId = await getCurrentAccountId();
-        const policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
-
-        // detach + delete policy, then delete role
-        await execAsync(`aws iam detach-role-policy --role-name "${roleName}" --policy-arn "${policyArn}" 2>/dev/null || true`);
-        await execAsync(`aws iam delete-policy --policy-arn "${policyArn}" 2>/dev/null || true`);
-        // 也清理旧的 inline policy（兼容旧安装）
-        await execAsync(`aws iam delete-role-policy --role-name "${roleName}" --policy-name "${roleName}-Karpenter-Policy" 2>/dev/null || true`);
-        await execAsync(`aws iam delete-role --role-name "${roleName}" 2>/dev/null || true`);
-        results.iamCleanup = { success: true };
-        console.log(`IAM resources cleaned up: ${roleName}`);
-      } catch (error) {
-        console.warn('IAM cleanup warning:', error.message);
-        results.iamCleanup = { success: false, error: error.message };
-      }
+    const { roleName } = await HyperPodKarpenterInstaller.getInstallationStatus(clusterTag);
+    let leftovers = [];
+    if (roleName) {
+      const { getCurrentAccountId } = require('./awsHelpers');
+      const accountId = await getCurrentAccountId();
+      leftovers = await deleteRoleAndPolicies(roleName, [`arn:aws:iam::${accountId}:policy/SageMakerHyperPodKarpenterPolicy-${clusterTag}`]);
     }
 
     // 4. 更新 metadata
     await HyperPodKarpenterInstaller.updateMetadata(clusterTag, { installed: false });
 
-    return { success: true, action: 'disabled', ...results };
+    if (leftovers.length > 0) {
+      return { success: false, message: `Karpenter is off, but these IAM resources were not deleted: ${leftovers.join('; ')}`, cleanup };
+    }
+    return { success: true, action: 'disabled', cleanup };
   }
 
   /**
@@ -869,7 +871,7 @@ class ManagedFeaturesManager {
     }
 
     // 创建 IAM Role
-    const roleName = `SM_HP_FSX_CSI_ROLE_${eksClusterName}`;
+    const roleName = iamRoleName(`SM_HP_FSX_CSI_ROLE_${eksClusterName}`);
     await execAsync(`eksctl create iamserviceaccount --name fsx-csi-controller-sa --namespace kube-system --override-existing-serviceaccounts --cluster ${eksClusterName} --attach-policy-arn arn:aws:iam::aws:policy/AmazonFSxFullAccess --role-name ${roleName} --region ${region} --approve --role-only 2>/dev/null || true`);
 
     const { stdout: roleArn } = await execAsync(`aws iam get-role --role-name ${roleName} --query "Role.Arn" --output text`);
@@ -893,8 +895,16 @@ class ManagedFeaturesManager {
     await execAsync(`aws eks delete-addon --cluster-name ${eksClusterName} --addon-name ${addonName} --region ${region}`);
 
     // 清理 eksctl 创建的 IAM service account 及其 CloudFormation stack
-    const roleName = `SM_HP_FSX_CSI_ROLE_${eksClusterName}`;
-    await execAsync(`eksctl delete iamserviceaccount --name fsx-csi-controller-sa --namespace kube-system --cluster ${eksClusterName} --region ${region} 2>/dev/null || true`);
+    try {
+      await execAsync(`eksctl delete iamserviceaccount --name fsx-csi-controller-sa --namespace kube-system --cluster ${eksClusterName} --region ${region} --wait`);
+    } catch (error) {
+      // 角色不是这个面板建的（例如在控制台安装的），eksctl 没有可删的，不算失败
+      const roleName = iamRoleName(`SM_HP_FSX_CSI_ROLE_${eksClusterName}`);
+      const isGone = await runAws(['iam', 'get-role', '--role-name', roleName]).then(() => false, e => e.message.includes('NoSuchEntity'));
+      if (!isGone) {
+        return { success: false, message: `FSx CSI Driver was uninstalled, but its IAM role ${roleName} was not deleted: ${error.message}` };
+      }
+    }
 
     return { success: true, message: 'FSx CSI Driver uninstalled successfully' };
   }
@@ -975,7 +985,7 @@ class ManagedFeaturesManager {
    * 只 uninstall release，不删 namespace（留给用户的 RayCluster CR 一席之地）。
    */
   async _uninstallKuberayOperator(eksClusterName, region) {
-    await execAsync(`helm uninstall kuberay-operator -n kuberay-operator 2>/dev/null || true`);
+    await execAsync('helm uninstall kuberay-operator -n kuberay-operator');
     return { success: true, message: 'KubeRay Operator uninstalled successfully' };
   }
 

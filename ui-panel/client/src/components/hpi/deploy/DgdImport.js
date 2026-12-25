@@ -80,11 +80,15 @@ spec:
 }
 
 // Import DGD：粘贴已有 DynamoGraphDeployment，后端解析、校验 kind、重新序列化后 dry-run / create。
-export default function DgdImport({ caps, onCreated }) {
+// text 由 DeployTab 保存，关掉再打开时还在。
+export default function DgdImport({ caps, text, onText, onCreated }) {
   const { t } = useTranslation();
-  const [text, setText] = useState('');
   const [busy, setBusy] = useState(null);
   const [result, setResult] = useState(null);
+  const edit = (next) => {
+    onText(next);
+    setResult(null);
+  };
 
   const run = async (kind) => {
     setBusy(kind);
@@ -111,14 +115,14 @@ export default function DgdImport({ caps, onCreated }) {
       />
       <Space style={{ marginBottom: 6 }}>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>{t('managedInference.hpi.deploy.dgd.paste')}</Typography.Text>
-        <Button size="small" type="link" onClick={() => setText(buildSample(caps))}>{t('managedInference.hpi.deploy.dgd.insertExample')}</Button>
+        <Button size="small" type="link" onClick={() => edit(buildSample(caps))}>{t('managedInference.hpi.deploy.dgd.insertExample')}</Button>
       </Space>
       <Input.TextArea
         className="hpi-dp-yaml-input"
         aria-label="DynamoGraphDeployment YAML"
         autoSize={{ minRows: 16, maxRows: 32 }}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         placeholder={'apiVersion: nvidia.com/v1beta1\nkind: DynamoGraphDeployment\n…'}
         spellCheck={false}
       />
@@ -131,15 +135,17 @@ export default function DgdImport({ caps, onCreated }) {
             description={<pre className="hpi-mono" style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 12 }}>{result.message}</pre>}
           />
           {(result.warnings || []).length ? <Alert type="warning" showIcon message={<ul className="hpi-dp-issues">{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>} /> : null}
-          {(result.reservedHit || []).length ? <Alert type="error" showIcon message={t('managedInference.hpi.deploy.dgd.reservedHit', { types: result.reservedHit.join(', ') })} /> : null}
+          {(result.reservedUse || []).map(({ type, components }) => (
+            <Alert key={type} type="error" showIcon message={t('managedInference.hpi.deploy.dgd.reservedUse', { type, components: components.join(', ') })} />
+          ))}
         </Space>
       ) : null}
       <div className="hpi-dp-actions" style={{ marginTop: 12 }}>
-        <Button size="large" icon={<CheckCircleOutlined />} loading={busy === 'validate'} disabled={!text.trim() || !!busy} onClick={() => run('validate')}>{t('managedInference.hpi.common.validateDryRun')}</Button>
+        <Button icon={<CheckCircleOutlined />} loading={busy === 'validate'} disabled={!text.trim() || !!busy} onClick={() => run('validate')}>{t('managedInference.hpi.common.validateDryRun')}</Button>
         {/* 后端执行的是 kubectl create（不会改已有的同名对象），按钮与 IEC 的 Deploy 同名同图标 */}
-        <span style={{ flex: 1 }}>
+        <span>
           <Popconfirm title={t('managedInference.hpi.deploy.dgd.createConfirm')} okText={t('common.action.deploy')} onConfirm={() => run('apply')} disabled={!text.trim() || !!busy}>
-            <Button type="primary" size="large" block icon={<RocketOutlined />} loading={busy === 'apply'} disabled={!text.trim() || !!busy || (result && (result.reservedHit || []).length > 0)}>{t('common.action.deploy')}</Button>
+            <Button type="primary" icon={<RocketOutlined />} loading={busy === 'apply'} disabled={!text.trim() || !!busy || (result && (result.reservedUse || []).length > 0)}>{t('common.action.deploy')}</Button>
           </Popconfirm>
         </span>
       </div>

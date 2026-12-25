@@ -1,13 +1,13 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { jsonOrThrow } from '../../utils/jsonOrThrow';
 
-// 异步操作：获取集群状态
+// 异步操作：获取集群状态。后端缓存 30 秒；手动刷新和操作之后传 force，跳过缓存
 export const fetchClusterStatus = createAsyncThunk(
   'clusterStatus/fetchClusterStatus',
-  async (_, { rejectWithValue }) => {
+  async ({ force = false } = {}, { rejectWithValue }) => {
     try {
       console.log('Fetching cluster status via Redux...');
-      const data = await jsonOrThrow(await fetch('/api/cluster-status'));
+      const data = await jsonOrThrow(await fetch(`/api/cluster-status${force ? '?force=true' : ''}`));
       console.log('Cluster status response:', data);
 
       return {
@@ -42,10 +42,10 @@ export const fetchPendingGPUs = createAsyncThunk(
 // 组合操作：同时获取集群状态和 Pending GPUs
 export const refreshClusterData = createAsyncThunk(
   'clusterStatus/refreshClusterData',
-  async (_, { dispatch, rejectWithValue }) => {
+  async ({ force } = {}, { dispatch, rejectWithValue }) => {
     try {
       const results = await Promise.allSettled([
-        dispatch(fetchClusterStatus()).unwrap(),
+        dispatch(fetchClusterStatus({ force })).unwrap(),
         dispatch(fetchPendingGPUs()).unwrap()
       ]);
 

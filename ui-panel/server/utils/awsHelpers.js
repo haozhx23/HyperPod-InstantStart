@@ -47,12 +47,13 @@ function getCurrentRegion() {
 
   // 3. EC2 IMDS（实例元数据）
   try {
-    const az = execSync(
-      'curl -s --max-time 2 http://169.254.169.254/latest/meta-data/placement/availability-zone',
+    // 先取 token：强制 IMDSv2 的实例（工作机模板的设置）不接受不带 token 的请求
+    const region = execSync(
+      'TOKEN=$(curl -sf --max-time 2 -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token) && ' +
+      'curl -sf --max-time 2 -H "X-aws-ec2-metadata-token: $TOKEN" http://169.254.169.254/latest/meta-data/placement/region',
       { encoding: 'utf8', timeout: 5000 }
     ).trim();
-    if (az) {
-      const region = az.replace(/[a-z]$/, '');
+    if (region) {
       _cachedRegion = region;
       console.log(`Region from IMDS: ${_cachedRegion}`);
       return _cachedRegion;

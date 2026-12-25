@@ -9,9 +9,7 @@ export default function PageHeader({ title, breadcrumb = [], actions }) {
   return (
     <div
       style={{
-        padding: '16px 24px 12px',
-        borderBottom: '1px solid var(--theme-border)',
-        background: 'var(--theme-bg-surface)',
+        padding: '16px 16px 4px',
       }}
     >
       {crumbItems.length > 0 && (

@@ -241,9 +241,9 @@ class MetadataUtils {
   }
 
   /**
-   * 通过AWS CLI获取导入集群的资源信息（包含HyperPod子网）
+   * 通过AWS CLI获取导入集群的资源信息
    */
-  static async fetchImportedClusterResources(eksClusterName, awsRegion, hyperPodClusters = null) {
+  static async fetchImportedClusterResources(eksClusterName, awsRegion) {
     const { runAws } = require('./awsCli');
     
     try {
@@ -253,27 +253,6 @@ class MetadataUtils {
       const clusterCmd = ['eks', 'describe-cluster', '--name', eksClusterName, '--region', awsRegion, '--output', 'json'];
       const clusterResult = JSON.parse(await runAws(clusterCmd));
       const cluster = clusterResult.cluster;
-      
-      // 获取HyperPod计算节点信息（容错处理）
-      let hyperPodClusterData = null;
-      if (hyperPodClusters) {
-        try {
-          const hyperPodNames = hyperPodClusters.split(',').map(name => name.trim());
-          // 只取第一个HyperPod集群（一个EKS只能有一个HyperPod）
-          const hpClusterName = hyperPodNames[0];
-          
-          const hpCmd = ['sagemaker', 'describe-cluster', '--cluster-name', hpClusterName, '--region', awsRegion, '--output', 'json'];
-          const hpResult = await runAws(hpCmd);
-          hyperPodClusterData = JSON.parse(hpResult);
-          
-          // 添加来源标识
-          hyperPodClusterData.source = 'imported';
-          
-          console.log(`Found imported HyperPod cluster: ${hpClusterName}`);
-        } catch (error) {
-          console.warn('Error fetching HyperPod cluster info (continuing import):', error.message);
-        }
-      }
       
       // 构建与创建集群格式对齐的资源信息
       // 导入的 EKS 没有 S3 和 SageMaker Role，这些在创建 HyperPod 时由 CF 创建
@@ -309,18 +288,8 @@ class MetadataUtils {
         console.warn('Failed to fetch VPC CIDR:', error.message);
       }
       
-      // 返回EKS资源信息和HyperPod集群数据
-      const result = {
-        cloudFormationOutputs: resources,
-        hyperPodCluster: hyperPodClusterData,
-        vpcCidr: vpcCidr
-      };
-      
-      console.log('Fetched imported cluster resources:', Object.keys(result.cloudFormationOutputs));
-      if (result.hyperPodCluster) {
-        console.log('Fetched HyperPod cluster:', result.hyperPodCluster.ClusterName);
-      }
-      return result;
+      console.log('Fetched imported cluster resources:', Object.keys(resources));
+      return { cloudFormationOutputs: resources, vpcCidr };
       
     } catch (error) {
       console.error('Error fetching imported cluster resources:', error);
@@ -333,17 +302,15 @@ class MetadataUtils {
    * @param {string} clusterTag
    * @param {string} eksClusterName
    * @param {string} awsRegion
-   * @param {string} hyperPodClusters - 用户指定的 HyperPod 集群名
+   * @param {Object|null} [hyperPodCluster] - 关联的 HyperPod 集群（describe-cluster 的结果）。
+   *   null 表示没有，不传表示没查到结果，这时保留已记录的
    * @param {Object} depsStackInfo - eks-hp-deps stack 输出（没有 HyperPod 时必须提供）
    * @param {string} userSecurityGroup - 用户指定的 Compute Security Group（可选）
    */
-  static async saveImportedClusterResources(clusterTag, eksClusterName, awsRegion, hyperPodClusters = null, depsStackInfo = null, userSecurityGroup = null) {
+  static async saveImportedClusterResources(clusterTag, eksClusterName, awsRegion, hyperPodCluster, depsStackInfo = null, userSecurityGroup = null) {
     try {
-      // 获取资源信息（包含HyperPod集群数据和VPC CIDR）
-      const resourceData = await this.fetchImportedClusterResources(eksClusterName, awsRegion, hyperPodClusters);
-      const resources = resourceData.cloudFormationOutputs;
-      const hyperPodCluster = resourceData.hyperPodCluster;
-      const vpcCidr = resourceData.vpcCidr;
+      // 获取资源信息（包含VPC CIDR）
+      const { cloudFormationOutputs: resources, vpcCidr } = await this.fetchImportedClusterResources(eksClusterName, awsRegion);
 
       // 如果用户指定了 Compute Security Group，使用用户指定的值覆盖自动检测的值
       if (userSecurityGroup && userSecurityGroup.trim()) {
@@ -351,11 +318,8 @@ class MetadataUtils {
         resources.OutputSecurityGroupId = userSecurityGroup.trim();
       }
 
-      const hasHyperPod = hyperPodClusters && hyperPodClusters.trim();
-      
-      if (hasHyperPod && hyperPodCluster) {
-        // 有 HyperPod：从 HyperPod 集群获取 S3 和 Role
-        const hpVpcConfig = hyperPodCluster.VpcConfig || {};
+      if (hyperPodCluster) {
+        // 有 HyperPod：从 HyperPod 集群获取 Role
         // HyperPod 的 ExecutionRole 在 InstanceGroups 中
         const executionRole = hyperPodCluster.InstanceGroups?.[0]?.ExecutionRole;
         if (executionRole) {
@@ -376,15 +340,21 @@ class MetadataUtils {
         throw new Error(`Cluster info not found for: ${clusterTag}`);
       }
       
+      // 重新导入时，这次读不到的值（S3 bucket 和角色在创建 HyperPod 时才写入）沿用已记录的
+      const recorded = clusterInfo.cloudFormation || {};
+      for (const key of Object.keys(resources)) resources[key] ??= recorded.outputs?.[key] ?? null;
+      
       // 添加CloudFormation输出格式的资源信息
       clusterInfo.cloudFormation = {
-        stackName: depsStackInfo ? depsStackInfo.stackName : null,
-        stackId: depsStackInfo ? depsStackInfo.stackId : null,
-        outputs: resources
+        ...recorded,
+        stackName: depsStackInfo ? depsStackInfo.stackName : recorded.stackName ?? null,
+        stackId: depsStackInfo ? depsStackInfo.stackId : recorded.stackId ?? null,
+        outputs: { ...recorded.outputs, ...resources }
       };
       
       // 添加结构化的EKS集群信息
       clusterInfo.eksCluster = {
+        ...clusterInfo.eksCluster,
         name: resources.OutputEKSClusterName,
         arn: resources.OutputEKSClusterArn,
         vpcId: resources.OutputVpcId,
@@ -396,8 +366,10 @@ class MetadataUtils {
       
       // 如果有HyperPod集群，保存完整的集群数据
       if (hyperPodCluster) {
-        clusterInfo.hyperPodCluster = hyperPodCluster;
+        clusterInfo.hyperPodCluster = { ...hyperPodCluster, source: 'imported' };
         console.log(`Saved complete HyperPod cluster data for ${clusterTag} (imported)`);
+      } else if (hyperPodCluster === null) {
+        delete clusterInfo.hyperPodCluster;
       }
       
       clusterInfo.lastModified = new Date().toISOString();
@@ -409,7 +381,8 @@ class MetadataUtils {
       
       // 基于 VPC CIDR 生成并保存 cidr_configuration.json（用于后续创建 HyperPod）
       // 只有没有 HyperPod 时才预生成（已有 HyperPod 的集群不需要再创建 compute subnet）
-      if (vpcCidr && !hyperPodCluster) {
+      const cidrConfigPath = path.join(this.getMetadataDir(clusterTag), 'cidr_configuration.json');
+      if (vpcCidr && !hyperPodCluster && !fs.existsSync(cidrConfigPath)) {
         // 导入的 EKS 保存基本 CIDR 信息
         const cidrConfig = {
           vpcCidr,
@@ -418,7 +391,6 @@ class MetadataUtils {
           autoGenerated: true,
           comment: 'Generated CIDR config for imported cluster'
         };
-        const cidrConfigPath = path.join(this.getMetadataDir(clusterTag), 'cidr_configuration.json');
         fs.writeFileSync(cidrConfigPath, JSON.stringify(cidrConfig, null, 2));
         console.log(`Saved CIDR configuration for imported cluster: ${clusterTag}`);
       }

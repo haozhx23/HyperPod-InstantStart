@@ -29,7 +29,8 @@ echo "Algorithm name: $algorithm_name"
 # 登录到私有 ECR
 echo "Logging into private ECR..."
 aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin "${account}.dkr.ecr.${region}.amazonaws.com"
-aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin "763104351884.dkr.ecr.${region}.amazonaws.com"
+# 基础镜像（Dockerfile 里的 FROM）固定在 us-west-2，与当前 region 无关
+aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin "763104351884.dkr.ecr.us-west-2.amazonaws.com"
 
 # 登录到 ECR Public (必须使用 us-east-1)
 echo "Logging into ECR Public..."

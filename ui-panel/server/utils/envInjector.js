@@ -16,17 +16,6 @@ class EnvInjector {
   }
 
   /**
-   * 获取账户 ID（从 EKS ARN 提取）
-   */
-  static getAccountId(clusterInfo) {
-    // 从 eksCluster.arn 提取
-    if (clusterInfo.eksCluster?.arn) {
-      return this.extractAccountIdFromArn(clusterInfo.eksCluster.arn);
-    }
-    return null;
-  }
-
-  /**
    * 获取集群的所有环境变量
    */
   static getClusterEnvs(clusterTag) {
@@ -36,7 +25,6 @@ class EnvInjector {
     }
 
     const outputs = MetadataUtils.getCloudFormationOutputs(clusterTag);
-    const accountId = this.getAccountId(clusterInfo);
 
     // 基础环境变量（bash 命令使用）
     const envs = {

@@ -28,7 +28,7 @@ function NodeBox({ node }) {
     <div
       style={{
         border: '1px solid var(--theme-border)',
-        borderRadius: 8,
+        borderRadius: 'var(--theme-card-radius)',
         padding: 10,
         minWidth: 160,
         background: 'var(--theme-bg-surface)',

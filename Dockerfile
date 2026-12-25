@@ -37,7 +37,9 @@ COPY ui-panel/client/ ./client/
 # `npm run build` 走 env-cmd 读 ui-panel/client/user.env（见 client/package.json）。
 # 所有 REACT_APP_* 变量以 user.env 为单一来源，这里不再硬编码任何值。
 
-# Build React production bundle
+# Build React production bundle. The page header shows the version and this commit
+# (ui-panel/source-commit.sh; build.sh and start-prod.sh pass it).
+ARG SOURCE_COMMIT=
 RUN cd client && npm run build
 
 # ---- Stage 2: Production image ----
@@ -107,17 +109,23 @@ RUN npm ci --omit=dev
 # where python3-pip pulls in Debian's python3-packaging. --force-reinstall tries
 # to uninstall it and fails ("no RECORD file"); --ignore-installed installs the
 # same set into /usr/local without touching the Debian-managed copies.
-RUN pip3 install --break-system-packages --ignore-installed \
-    'mlflow>=3.0.0' \
-    'sagemaker-mlflow>=0.2.0' \
+# Every version, including indirect dependencies, comes from the constraints file.
+# importlib_metadata: sagemaker-mlflow 0.7.0 imports it but does not declare it. Without
+# it MLflow rejects tracking server ARNs, and only the training history page shows that.
+COPY ui-panel/python-constraints.txt ./
+RUN pip3 install --break-system-packages --ignore-installed -c python-constraints.txt \
+    mlflow \
+    sagemaker-mlflow \
+    importlib_metadata \
     pandas \
     boto3 \
-    'httpx>=0.27.0'
+    httpx \
+    && python3 -c 'import sagemaker_mlflow'
 
 # MCP server dependencies (required by hypd-inst-mcp/server.py)
-RUN pip3 install --break-system-packages --ignore-installed \
-    'mcp>=1.28.0,<2' \
-    'cryptography>=43,<50' \
+RUN pip3 install --break-system-packages --ignore-installed -c python-constraints.txt \
+    mcp \
+    cryptography \
     && pip3 check
 
 # Copy server code
@@ -151,5 +159,8 @@ ENV HOME=/home/node
 
 # Unified single-port: HTTP + WebSocket (/ws) share this TCP port
 EXPOSE 3099
+
+ARG SOURCE_COMMIT=
+LABEL org.opencontainers.image.revision=$SOURCE_COMMIT
 
 CMD ["node", "server/index.js"]

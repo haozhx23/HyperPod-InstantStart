@@ -12,7 +12,7 @@ import { fetchAppStatusV2 } from '../store/slices/appStatusSlice';
 // Managed Inference 独立页面：把原 Inference 页面里 managed-inference sentinel
 // 块（Managed Inference + Managed Scaling 两个 tab）拆出来单独承载。布局与
 // InferencePage 保持一致 —— 左侧 Tabs Card + 右侧 Model Testing Card，复用
-// 同样的 cardHeight / cardBodyStyle，让两个页面视觉一致。
+// 同样的 .page-fill 布局，让两个页面视觉一致。
 export default function ManagedInferencePage() {
   const { t } = useTranslation();
   const dispatch = useDispatch();
@@ -24,21 +24,15 @@ export default function ManagedInferencePage() {
     dispatch(fetchAppStatusV2());
   }, [dispatch]);
 
-  // Card 视口满高 + body 内部滚动。和 InferencePage / MonitoringPage 同样的 B 方案。
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyStyle = { height: 'calc(100% - 57px)', overflow: 'auto' };
-
   return (
     <>
       <PageHeader title={t('managedInference.panel.page.title')} breadcrumb={[t('shell.nav.home'), t('managedInference.panel.page.title')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body page-fill">
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('managedInference.panel.page.configCard')}
               className="theme-card compute"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <Tabs
                 activeKey={configTab}
@@ -52,12 +46,10 @@ export default function ManagedInferencePage() {
               />
             </Card>
           </Col>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('managedInference.panel.page.testingCard')}
               className="theme-card ml"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <TestPanel onRefresh={onServicesRefresh} />
             </Card>

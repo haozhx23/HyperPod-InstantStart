@@ -8,7 +8,7 @@
 /* 可点选卡片：选中时用主色边框 + info 底色，未选中保持表面色 */
 .hpi-t-select {
   border: 1px solid var(--theme-border);
-  border-radius: 8px;
+  border-radius: var(--theme-card-radius);
   padding: 10px 12px;
   background: var(--theme-bg-surface, var(--theme-surface));
   color: var(--theme-text-primary);
@@ -24,7 +24,7 @@
 
 .hpi-t-placeholder {
   border: 1px dashed var(--theme-border);
-  border-radius: 8px;
+  border-radius: var(--theme-card-radius);
   padding: 12px;
   color: var(--theme-text-secondary);
   background: transparent;
@@ -40,7 +40,7 @@
 
 
 /* 网关后面的路由：模型名 → 部署（GatewayRoutes） */
-.hpi-t-routes { display: flex; flex-direction: column; border: 1px solid var(--theme-border); border-radius: 6px; }
+.hpi-t-routes { display: flex; flex-direction: column; border: 1px solid var(--theme-border); border-radius: var(--theme-card-radius); }
 .hpi-t-route { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; }
 .hpi-t-route + .hpi-t-route { border-top: 1px solid var(--theme-border); }
 .hpi-t-route-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

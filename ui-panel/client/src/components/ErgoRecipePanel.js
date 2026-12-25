@@ -259,7 +259,7 @@ export default function ErgoRecipePanel({ onLaunch }) {
         </div>
         <Form.Item>
           <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={busy === 'launch'} disabled={!canRun}
-            size="large" className="training-btn" block>
+            className="form-submit">
             {t('training.recipe.launch.hyperpodTraining')}
           </Button>
         </Form.Item>

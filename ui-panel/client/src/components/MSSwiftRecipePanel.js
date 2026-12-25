@@ -258,7 +258,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
                   <CodeOutlined />
                   <Text strong>{t('training.msswift.project')}</Text>
                   <Tooltip title={t('training.msswift.projectTooltip')}>
-                    <QuestionCircleOutlined style={{ color: '#1890ff' }} />
+                    <QuestionCircleOutlined style={{ color: 'var(--theme-info-text)' }} />
                   </Tooltip>
                 </Space>
               }
@@ -328,9 +328,10 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
         </Form.Item>
         */}
 
-        {/* 高级配置 */}
+        {/* 高级配置。forceRender：折叠着的字段也要注册，否则提交和保存时会丢掉它的值 */}
         <Collapse ghost>
           <Panel 
+            forceRender
             header={
               <Space>
                 <SettingOutlined />
@@ -373,9 +374,7 @@ const MSSwiftRecipePanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoad
             icon={<PlayCircleOutlined />}
             loading={loading}
             disabled={infoLoading}
-            size="large"
-            className="training-btn"
-            block
+            className="form-submit"
           >
             {t('training.recipe.launch.hyperpodTraining')}
           </Button>

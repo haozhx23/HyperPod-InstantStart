@@ -100,7 +100,7 @@ export default function PodDescribeModal({ podName, namespace, visible, onClose 
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
           fontSize: 12,
           lineHeight: 1.5,
-          borderRadius: 4,
+          borderRadius: 'var(--theme-card-radius)',
           border: '1px solid var(--theme-border)',
           whiteSpace: 'pre',
         }}

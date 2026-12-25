@@ -111,7 +111,7 @@ const PodLogModal = ({ podName, namespace, visible, onClose }) => {
           fontFamily: 'Monaco, Consolas, "Courier New", monospace',
           fontSize: '12px',
           lineHeight: '1.5',
-          borderRadius: 4,
+          borderRadius: 'var(--theme-card-radius)',
           border: '1px solid var(--theme-border)',
         }}
       >

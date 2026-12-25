@@ -55,9 +55,6 @@ export default function HyperPodInferencePage() {
     }, { replace: true });
   };
 
-  // 与 InferencePage 相同：卡片视口满高 + body 内部滚动
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyStyle = { height: 'calc(100% - 57px)', overflow: 'auto' };
   const panes = {
     // Deploy 首次打开后保持挂载（antd Tabs 默认保留已打开的 pane），切走后半填的表单不丢
     deploy: <DeployTab active={active.key === 'deploy'} onDeployed={(ns, name) => go('deployments', { open: `${ns}/${name}` })} />,
@@ -82,9 +79,9 @@ export default function HyperPodInferencePage() {
   return (
     <>
       <PageHeader title={t('managedInference.hpi.page.title')} breadcrumb={[t('shell.nav.home'), t('managedInference.hpi.page.title')]} />
-      <div className="hpi-page" style={{ padding: 16 }}>
+      <div className="hpi-page page-body page-fill">
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={showTesting && testingOpen ? (active.key === 'deploy' ? 14 : 12) : 24}>
+          <Col xs={24} xl={showTesting && testingOpen ? (active.key === 'deploy' ? 14 : 12) : 24}>
             <Card
               title={t('managedInference.hpi.page.management')}
               extra={showTesting ? (
@@ -100,8 +97,7 @@ export default function HyperPodInferencePage() {
                 </Button>
               ) : null}
               className="theme-card compute hpi-management"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: { ...cardBodyStyle, display: 'flex', flexDirection: 'column', overflow: 'hidden' } }}
+              styles={{ body: { display: 'flex', flexDirection: 'column', overflow: 'hidden' } }}
             >
               <Tabs
                 activeKey={active.key}
@@ -113,13 +109,11 @@ export default function HyperPodInferencePage() {
             </Card>
           </Col>
           {showTesting ? (
-            <Col xs={24} lg={active.key === 'deploy' ? 10 : 12} style={{ display: testingOpen ? undefined : 'none' }}>
+            <Col xs={24} xl={active.key === 'deploy' ? 10 : 12} style={{ display: testingOpen ? undefined : 'none' }}>
               <Card
                 id="hpi-model-testing"
                 title={t('managedInference.hpi.page.testing')}
                 className="theme-card ml"
-                style={{ height: cardHeight, overflow: 'hidden' }}
-                styles={{ body: cardBodyStyle }}
               >
                 <PlaygroundPanel />
               </Card>

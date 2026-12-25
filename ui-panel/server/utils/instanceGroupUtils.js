@@ -68,7 +68,7 @@ function cleanInstanceGroupForUpdate(instanceGroup) {
       if (imageReleaseVersion !== undefined) {
         cleaned.ImageReleaseVersion = imageReleaseVersion;
       }
-    } else if (instanceGroup.hasOwnProperty(field)) {
+    } else if (Object.hasOwn(instanceGroup, field)) {
       cleaned[field] = FROM_DETAILS[field] ? FROM_DETAILS[field](instanceGroup[field]) : instanceGroup[field];
     }
   });

@@ -9,7 +9,7 @@
 const express = require('express');
 const router = express.Router();
 const KedaManager = require('../utils/kedaManager');
-const { collectInvalid, collectPresent, rejectInvalid } = require('../utils/validateInput');
+const { collectPresent, rejectInvalid } = require('../utils/validateInput');
 
 /**
  * 统一扩缩容配置的字段校验（S1 边界）。

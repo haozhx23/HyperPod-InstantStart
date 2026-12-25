@@ -72,32 +72,24 @@ export default function TrainingPage() {
     },
   ].filter(Boolean);
 
-  // Card 视口满高 + body 内部滚动。和 MonitoringPage 同样的 B 方案。
-  const cardHeight = 'calc((100vh - 170px) / var(--zoom-factor))';
-  const cardBodyStyle = { height: 'calc(100% - 57px)', overflow: 'auto' };
-
   return (
     <>
       <PageHeader title={t('training.page.recipesTitle')} breadcrumb={[t('shell.nav.home'), t('training.page.recipesTitle')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body page-fill">
         <Row gutter={[16, 16]}>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('training.page.recipesCard')}
               className="theme-card compute"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError?.message} />
               <Tabs activeKey={recipeTab} onChange={setRecipeTab} size="small" items={items} />
             </Card>
           </Col>
-          <Col xs={24} lg={12}>
+          <Col xs={24} xl={12}>
             <Card
               title={t('training.page.monitorCard')}
               className="theme-card analytics"
-              style={{ height: cardHeight, overflow: 'hidden' }}
-              styles={{ body: cardBodyStyle }}
             >
               <TrainingMonitorPanel />
             </Card>

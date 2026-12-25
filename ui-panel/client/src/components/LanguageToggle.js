@@ -30,7 +30,7 @@ export default function LanguageToggle({ size = 'small' }) {
         icon={<GlobalOutlined />}
         aria-label={`${t('shell.language.label')}: ${current.label}`}
         style={{
-          color: 'rgba(255, 255, 255, 0.9)',
+          color: 'var(--theme-header-text)',
           backgroundColor: 'transparent',
           display: 'inline-flex',
           alignItems: 'center',

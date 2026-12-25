@@ -35,7 +35,8 @@ spec:
               echo "Downloading Complete ..."
               rm -rf "$STAGING_DIR/.cache"
               mkdir -p "$DEST_DIR"
-              cp -r "$STAGING_DIR"/. "$DEST_DIR"/
+              # -f: Mountpoint cannot overwrite a file in place. A model that is downloaded again replaces its files
+              cp -rf "$STAGING_DIR"/. "$DEST_DIR"/
               rm -rf "$STAGING_DIR"
               echo "Transfer to S3 Complete ..."
           volumeMounts:

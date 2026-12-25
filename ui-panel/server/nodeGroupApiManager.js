@@ -5,10 +5,6 @@
  *
  * 包含的 API:
  * - GET /nodegroups - 获取节点组列表（EKS + HyperPod）
- * - PUT /nodegroups/:name/scale - 缩放 EKS 节点组
- * - DELETE /nodegroup/:nodeGroupName - 删除 EKS 节点组
- * - POST /create-nodegroup - 创建 EKS 节点组
- * - GET /:clusterTag/nodegroup/:nodeGroupName/dependencies/status - 检查依赖状态
  *
  * 扩展点（供 Neuron 项目覆盖）:
  * - getNodeGroups(): 可被覆盖以支持不同的实例类型检测逻辑

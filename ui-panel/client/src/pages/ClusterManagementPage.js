@@ -8,7 +8,7 @@ export default function ClusterManagementPage() {
   return (
     <>
       <PageHeader title={t('cluster.page.title')} breadcrumb={[t('shell.nav.home'), t('cluster.page.title')]} />
-      <div style={{ padding: 16 }}>
+      <div className="page-body">
         <ClusterManagement />
       </div>
     </>

@@ -9,6 +9,7 @@ Kubernetes credentials out of the GPU training pods.
 from __future__ import annotations
 
 import os
+import shlex
 import time
 from typing import Any
 
@@ -72,8 +73,8 @@ def _wait_ready(name: str, timeout_seconds: int = POD_TIMEOUT_SECONDS) -> None:
 def _exec(name: str, command: str, timeout_seconds: int, workdir: str) -> tuple[str, int]:
     marker = "__AGENTIC_RL_EXIT_CODE__:"
     wrapped = (
-        f"cd {workdir} 2>/dev/null || cd /; "
-        f"timeout {timeout_seconds} bash -lc {command!r}; "
+        f"cd {shlex.quote(workdir)} 2>/dev/null || cd /; "
+        f"timeout {timeout_seconds} bash -lc {shlex.quote(command)}; "
         f"code=$?; printf '\\n{marker}%s\\n' \"$code\""
     )
     output = stream(
@@ -88,13 +89,12 @@ def _exec(name: str, command: str, timeout_seconds: int, workdir: str) -> tuple[
         _preload_content=True,
     )
     output = output or ""
-    if marker in output:
-        body, _, tail = output.rpartition(marker)
-        try:
-            return body.rstrip("\n"), int(tail.strip().splitlines()[0])
-        except Exception:
-            return output, 0
-    return output, 0
+    body, found, tail = output.rpartition(marker)
+    code = tail.split()
+    if found and code and code[0].isdigit():
+        return body.rstrip("\n"), int(code[0])
+    # The connection or the pod ended before the command did
+    return f"{output}\n[sandbox] the command ended without an exit code", 1
 
 
 @app.get("/healthz")

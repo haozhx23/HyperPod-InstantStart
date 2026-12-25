@@ -3,7 +3,6 @@ const kubectlContext = require('./kubectlContext');
 const { listResources } = require('./kubeResources');
 const fs = require('fs');
 const path = require('path');
-const EKSServiceHelper = require('./eksServiceHelper');
 const { generateNLBAnnotations } = require('./inferenceUtils');
 
 // SGLang 1.0 起官方 router 是独立的 sgl-router（Rust），旧的 sglang_router / sgl-model-gateway 已从 SGLang 镜像移除
@@ -59,7 +58,6 @@ class RoutingManager {
   static generateRouterYaml(config, targetModel) {
     const {
       deploymentName = 'sglang-router',
-      routingPolicy = 'cache_aware',
       routerPort = 30000,
       serviceType = 'external'
     } = config;

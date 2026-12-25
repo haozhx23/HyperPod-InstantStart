@@ -1,7 +1,6 @@
-const fs = require('fs-extra');
-const path = require('path');
 const { exec } = require('./utils/exec');
 const { runKubectl } = require('./utils/kubectl');
+const { runAws } = require('./utils/awsCli');
 const kubectlContext = require('./utils/kubectlContext');
 const ClusterManager = require('./clusterManager');
 const { getCurrentIdentity, extractRoleArn } = require('./utils/awsHelpers');
@@ -476,7 +475,8 @@ class MultiClusterAPIs {
     // 声明在 try 外：endpoint 不可达时失败发生在后面的 kubectl 步骤，报错里要带上这条提示
     let endpointWarning = null;
     try {
-      const { eksClusterName, awsRegion, hyperPodClusters, computeSecurityGroup } = req.body;
+      const { eksClusterName, awsRegion, computeSecurityGroup } = req.body;
+      const hyperPodName = String(req.body.hyperPodClusters || '').trim();
 
       // 这里是**整个系统里名字的源头**：eksClusterName 之后会
       //   1. 进 `aws eks describe-cluster --name ${eksClusterName}`（shell）；
@@ -488,11 +488,8 @@ class MultiClusterAPIs {
         ['eksClusterName', eksClusterName, 'token', { maxLength: 100 }],
         ['awsRegion', awsRegion, 'region'],
       ]);
-      // hyperPodClusters 是逗号分隔的名字列表；给了就每一段都要干净
-      if (hyperPodClusters && String(hyperPodClusters).trim()) {
-        String(hyperPodClusters).split(',').forEach((name, i) => {
-          importProblems.push(...collectInvalid([[`hyperPodClusters[${i}]`, name.trim(), 'token', { maxLength: 63 }]]));
-        });
+      if (hyperPodName) {
+        importProblems.push(...collectInvalid([['hyperPodClusters', hyperPodName, 'token', { maxLength: 63 }]]));
       }
       if (computeSecurityGroup && String(computeSecurityGroup).trim()) {
         importProblems.push(...collectInvalid([['computeSecurityGroup', String(computeSecurityGroup).trim(), 'token', { maxLength: 64 }]]));
@@ -507,8 +504,8 @@ class MultiClusterAPIs {
       }
 
       console.log(`Importing existing cluster: ${eksClusterName} in ${awsRegion}`);
-      if (hyperPodClusters) {
-        console.log(`User specified HyperPod clusters: ${hyperPodClusters}`);
+      if (hyperPodName) {
+        console.log(`User specified HyperPod cluster: ${hyperPodName}`);
       }
       if (computeSecurityGroup) {
         console.log(`User specified Compute Security Group: ${computeSecurityGroup}`);
@@ -524,6 +521,28 @@ class MultiClusterAPIs {
       }
       endpointWarning = clusterExists.endpointWarning || null;
       if (endpointWarning) console.warn(`Import ${eksClusterName}: ${endpointWarning}`);
+
+      // 面板用 EKS 名字标识集群：另一个区域或账号的同名集群不能覆盖已有的记录
+      const recorded = await this.clusterManager.getClusterInfo(eksClusterName);
+      const recordedArn = recorded?.eksCluster?.arn;
+      if (recorded && (recordedArn ? recordedArn !== clusterExists.context : recorded.region !== awsRegion)) {
+        return res.status(409).json({
+          success: false,
+          error: `The panel already has another cluster named ${eksClusterName} (${recordedArn || recorded.region}) and identifies clusters by their EKS name. ` +
+            `To import ${clusterExists.context} instead, first remove managed_clusters_info/${eksClusterName} on the panel host.`
+        });
+      }
+
+      // 关联的 HyperPod 集群。undefined 表示没能查到结果，null 表示没有
+      let hyperPodCluster;
+      let hyperPodWarning = null;
+      try {
+        hyperPodCluster = await this.findHyperPodCluster(clusterExists.context, awsRegion, hyperPodName);
+      } catch (error) {
+        if (hyperPodName) return res.status(400).json({ success: false, error: error.message });
+        hyperPodWarning = `Could not look for the HyperPod cluster of ${eksClusterName}: ${error.message}. If it has one, import again with the HyperPod cluster name.`;
+        console.warn(hyperPodWarning);
+      }
 
       // 2. 确保当前EC2 role有集群访问权限
       const accessResult = await this.ensureClusterAccess(eksClusterName, awsRegion);
@@ -542,20 +561,19 @@ class MultiClusterAPIs {
       };
       
       // 5. 先保存基础配置（不包含检测状态）
-      const hasHyperPod = hyperPodClusters && hyperPodClusters.trim();
-      await this.clusterManager.saveImportConfigBasic(eksClusterName, importConfig, accessResult, hasHyperPod);
+      await this.clusterManager.saveImportConfigBasic(eksClusterName, importConfig, accessResult, Boolean(hyperPodCluster));
 
       // 6. 写入 kubeconfig 条目（不改 current-context，导入不切换活跃集群）
       const kubeconfig = await serializeClusterSwitch(() => this.addKubeconfigEntry(eksClusterName));
 
-      // 7. 检测集群实际状态（传递用户指定的HyperPod集群）
-      const detectedState = await this.detectClusterState(eksClusterName, awsRegion, hyperPodClusters, clusterExists.context);
+      // 7. 检测集群实际状态
+      const detectedState = await this.detectClusterState(eksClusterName, awsRegion, hyperPodCluster || null, clusterExists.context);
       
       // 8. 获取并保存集群资源信息（与创建集群格式对齐）
       try {
         const MetadataUtils = require('./utils/metadataUtils');
         await MetadataUtils.saveImportedClusterResources(
-          eksClusterName, eksClusterName, awsRegion, hyperPodClusters, null, computeSecurityGroup
+          eksClusterName, eksClusterName, awsRegion, hyperPodCluster, null, computeSecurityGroup
         );
         console.log(`Successfully saved imported cluster resources for: ${eksClusterName}`);
       } catch (error) {
@@ -576,7 +594,7 @@ class MultiClusterAPIs {
         nodeCount,
         accessInfo: accessResult,
         detectedState: detectedState,
-        warnings: [endpointWarning, kubeconfig.warning].filter(Boolean)
+        warnings: [endpointWarning, hyperPodWarning, kubeconfig.warning].filter(Boolean)
       });
 
     } catch (error) {
@@ -655,14 +673,20 @@ class MultiClusterAPIs {
     return JSON.parse(output).items.length;
   }
 
-  // 检测集群实际状态
-  async detectClusterState(eksClusterName, awsRegion, userSpecifiedHyperPodClusters = null,
+  // 检测集群实际状态。hyperPodCluster 是已经查到的 HyperPod 集群，不传时在这里查
+  async detectClusterState(eksClusterName, awsRegion, hyperPodCluster,
     context = kubectlContext.resolveClusterTarget(eksClusterName).context) {
     if (!kubectlContext.isValidContextName(context)) throw new Error('A target EKS context is required');
     console.log(`Detecting state for cluster: ${eksClusterName}`);
     
+    const hyperPod = hyperPodCluster === undefined ? await this.findHyperPodCluster(context, awsRegion) : hyperPodCluster;
     const state = {
-      hyperPodClusters: await this.detectHyperPodClusters(eksClusterName, awsRegion, userSpecifiedHyperPodClusters),
+      hyperPodClusters: hyperPod ? [{
+        name: hyperPod.ClusterName,
+        arn: hyperPod.ClusterArn,
+        status: hyperPod.ClusterStatus,
+        creationTime: hyperPod.CreationTime
+      }] : [],
       nodeGroups: await this.detectNodeGroups(context),
       detectedAt: new Date().toISOString()
     };
@@ -671,44 +695,27 @@ class MultiClusterAPIs {
     return state;
   }
 
-  // 检测 HyperPod 集群 - 使用用户指定的集群名称
-  async detectHyperPodClusters(eksClusterName, awsRegion, userSpecifiedCluster = null) {
-    try {
-      const relatedClusters = [];
-      
-      if (userSpecifiedCluster && userSpecifiedCluster.trim()) {
-        // 使用用户指定的HyperPod集群名称（单个）
-        const clusterName = userSpecifiedCluster.trim();
-        console.log(`Using user-specified HyperPod cluster: ${clusterName}`);
-        
-        try {
-          // 验证HyperPod集群是否存在
-          const detailResult = await this.execCommand(`aws sagemaker describe-cluster --cluster-name ${clusterName} --region ${awsRegion} --output json 2>/dev/null`);
-          if (detailResult.success) {
-            const clusterDetail = JSON.parse(detailResult.output);
-            relatedClusters.push({
-              name: clusterDetail.ClusterName,
-              arn: clusterDetail.ClusterArn,
-              status: clusterDetail.ClusterStatus,
-              creationTime: clusterDetail.CreationTime
-            });
-            console.log(`Found user-specified HyperPod cluster: ${clusterName}`);
-          } else {
-            console.warn(`User-specified HyperPod cluster not found: ${clusterName}`);
-          }
-        } catch (error) {
-          console.warn(`Failed to verify HyperPod cluster ${clusterName}:`, error.message);
-        }
-      } else {
-        // 如果用户没有指定，则不检测任何HyperPod集群
-        console.log('No HyperPod cluster specified by user, skipping detection');
+  /**
+   * 使用这个 EKS 的 HyperPod 集群（两者一对一）。给了名字时核对它，没给时在同一个区域里查找。
+   * @returns {Promise<object|null>} describe-cluster 的结果，没有时是 null
+   */
+  async findHyperPodCluster(eksArn, awsRegion, name) {
+    const describe = async (clusterName) => JSON.parse(await runAws([
+      'sagemaker', 'describe-cluster', '--cluster-name', clusterName, '--region', awsRegion, '--output', 'json',
+    ]));
+    const eksOf = (cluster) => cluster.Orchestrator?.Eks?.ClusterArn;
+
+    if (name) {
+      const cluster = await describe(name);
+      if (eksOf(cluster) !== eksArn) {
+        throw new Error(`HyperPod cluster ${name} runs on ${eksOf(cluster) || 'Slurm'}, not on ${eksArn}`);
       }
-      
-      return relatedClusters;
-    } catch (error) {
-      console.warn('Error detecting HyperPod clusters:', error.message);
+      return cluster;
     }
-    return [];
+
+    const { ClusterSummaries } = JSON.parse(await runAws(['sagemaker', 'list-clusters', '--region', awsRegion, '--output', 'json']));
+    const clusters = await Promise.all(ClusterSummaries.map(({ ClusterName }) => describe(ClusterName)));
+    return clusters.find(cluster => eksOf(cluster) === eksArn) || null;
   }
 
   // 检测节点组
@@ -775,7 +782,7 @@ class MultiClusterAPIs {
 
       // 重新检测状态
       const detectedState = await this.detectClusterState(
-        clusterInfo.eksCluster.name, clusterInfo.region, null,
+        clusterInfo.eksCluster.name, clusterInfo.region, undefined,
         kubectlContext.resolveClusterTarget(clusterTag).context
       );
       

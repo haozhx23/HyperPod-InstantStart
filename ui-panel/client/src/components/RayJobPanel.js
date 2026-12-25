@@ -205,7 +205,7 @@ const RayJobPanel = ({ onLaunch, hyperPodInstanceTypes, instanceTypesLoading, re
         <EnvVarListField />
 
         <Form.Item style={{ marginTop: 24 }}>
-          <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={loading} disabled={infoLoading} size="large" block>
+          <Button type="primary" htmlType="submit" icon={<PlayCircleOutlined />} loading={loading} disabled={infoLoading} className="form-submit">
             {t('training.rayJob.launch')}
           </Button>
         </Form.Item>

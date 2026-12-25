@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Popconfirm, Result, Space, Spin, Tabs, Tag, Tooltip } from 'antd';
 import { ReloadOutlined, DeleteOutlined, MessageOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
@@ -21,16 +21,22 @@ export default function DeploymentDrawer({ target, tab, onTab, onClose, onTest, 
   const ns = target && target.ns;
   const name = target && target.name;
 
+  // 只采用最近一次请求的结果：打开另一个部署之后，前一个的响应可能才到
+  const latestRequest = useRef(0);
   const load = useCallback(async () => {
     if (!ns || !name) return;
+    const request = ++latestRequest.current;
+    const outdated = () => request !== latestRequest.current;
     setLoading(true);
     try {
-      setData(await hpiApi.get(`/endpoints/${encodeSeg(ns)}/${encodeSeg(name)}`));
+      const next = await hpiApi.get(`/endpoints/${encodeSeg(ns)}/${encodeSeg(name)}`);
+      if (outdated()) return;
+      setData(next);
       setError(null);
     } catch (err) {
-      setError(err);
+      if (!outdated()) setError(err);
     } finally {
-      setLoading(false);
+      if (!outdated()) setLoading(false);
     }
   }, [ns, name]);
 

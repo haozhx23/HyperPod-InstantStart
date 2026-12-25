@@ -190,8 +190,9 @@ export function InstanceSelect({ available, availableError, loading, onRefresh, 
 
 // 开关卡片（KV cache L1 / L2、模型缓存）。开关用 antd Switch（与页面其他开关同一控件）；
 // 外层是 <label>，点卡片任意位置等同于点开关。
+// reason 是不能打开的原因。已经打开的（例如开着 KV cache 又换了引擎）仍然可以关掉。
 export function ToggleCard({ checked, onChange, title, description, reason }) {
-  const disabled = !!reason;
+  const disabled = !!reason && !checked;
   return (
     <label className={`hpi-dp-card${checked ? ' selected' : ''}${disabled ? ' disabled' : ''}`}>
       <div className="hpi-dp-card-title">
@@ -199,7 +200,7 @@ export function ToggleCard({ checked, onChange, title, description, reason }) {
         {title}
       </div>
       {description ? <div className="hpi-dp-card-desc">{description}</div> : null}
-      {disabled ? <div className="hpi-dp-card-reason"><InfoCircleOutlined /> {reason}</div> : null}
+      {reason ? <div className="hpi-dp-card-reason"><InfoCircleOutlined /> {reason}</div> : null}
     </label>
   );
 }

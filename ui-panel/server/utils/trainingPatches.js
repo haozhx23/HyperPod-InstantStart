@@ -17,18 +17,17 @@ const POD_SPEC_PATH = ['spec', 'replicaSpecs', 0, 'template', 'spec'];
 const RUN_POLICY_PATH = ['spec', 'runPolicy'];
 
 /**
- * Flatten a multi-line shell-style parameter string into a single line.
+ * Join parameters that are written on several lines, with or without a backslash at the
+ * end of each line. The shell would run the second line as a command of its own.
  * "--foo bar \\\n    --baz qux"  →  "--foo bar --baz qux"
- *
- * Preserves original string if no backslash-continuation is present.
  */
 function formatPythonParams(input) {
   if (!input) return '';
-  if (!input.includes('\\')) return input;
   return input
-    .replace(/\\\s*\n\s*/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .split('\n')
+    .map((line) => line.trim().replace(/\s*\\$/, ''))
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**

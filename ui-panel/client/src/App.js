@@ -12,6 +12,7 @@ import { fetchClusters } from './store/slices/clustersSlice';
 import './utils/authFetch';
 import './App.css';
 import './styles/dynamic-theme.css';
+import './styles/aws-theme.css';
 
 // 每个页面单独打一个 chunk，进入对应路由时才下载（R4）。<Suspense> 在 NewRoot 里包住
 // <Outlet />，加载期间头部和侧边栏保持不动。被 `paths` 剥离的页面，它的 lazy 声明必须
@@ -50,7 +51,8 @@ function App() {
     <ThemeProvider>
       <AuthGate>
         <AppBootstrap>
-          <BrowserRouter>
+          {/* v7 默认把切换页面包进 transition：新页面的文件下载完之前，点菜单没有任何反应 */}
+          <BrowserRouter useTransitions={false}>
             <Routes>
               <Route element={<NewRoot />}>
                 <Route path="/" element={<Navigate to="/cluster-management" replace />} />

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert, Spin } from 'antd';
+import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert } from 'antd';
 import { CloudOutlined, DeleteOutlined, CheckCircleOutlined, ReloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import LoadErrorAlert from './LoadErrorAlert';
@@ -331,7 +331,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
           )}
 
           <Form.Item>
-            <Space>
+            <Space style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <Button
                 icon={<InfoCircleOutlined />}
                 onClick={handleGetFSxInfo}
@@ -354,10 +354,11 @@ const FSxStorageManager = ({ onStorageChange }) => {
 
       {/* FSx存储列表 */}
       <Card
+        size="small"
         title={t('fsxLustreConfig.listTitle')}
         extra={
           <Button
-            type="text"
+            size="small"
             icon={<ReloadOutlined />}
             onClick={fetchStorages}
             loading={loading}

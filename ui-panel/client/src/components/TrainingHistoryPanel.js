@@ -4,7 +4,6 @@ import {
   Button, 
   Space, 
   Tag, 
-  Popconfirm,
   message,
   Card,
   Tooltip,
@@ -35,7 +34,7 @@ import {
 } from '@ant-design/icons';
 import { useAutoRefresh } from '../hooks/useAutoRefresh';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 const { Panel } = Collapse;
 
 const TrainingHistoryPanel = () => {
@@ -78,7 +77,7 @@ const TrainingHistoryPanel = () => {
   };
 
   // 使用自动刷新Hook，但不启用自动刷新和立即执行
-  const { manualRefresh, config } = useAutoRefresh(
+  const { manualRefresh } = useAutoRefresh(
     'training-history',
     fetchTrainingHistory,
     { 
@@ -186,7 +185,8 @@ const TrainingHistoryPanel = () => {
     setConfigModalVisible(true);
   };
 
-  // 显示创建Tracking Server Modal
+  // 显示创建Tracking Server Modal。按钮暂时隐藏（见下方 TODO），所以没有调用方
+  // eslint-disable-next-line no-unused-vars
   const showCreateTrackingServerModal = () => {
     createTrackingServerForm.resetFields();
     setCreateTrackingServerModalVisible(true);
@@ -603,11 +603,7 @@ const TrainingHistoryPanel = () => {
       ),
     },
     {
-      title: (
-        <div style={{ textAlign: 'center', lineHeight: '1.2' }}>
-          <Trans i18nKey="trainingHistory.columns.runName" components={{ br: <br /> }} />
-        </div>
-      ),
+      title: t('trainingHistory.columns.runName'),
       dataIndex: 'run_name',
       key: 'run_name',
       width: 150,
@@ -622,18 +618,13 @@ const TrainingHistoryPanel = () => {
       title: t('common.field.status'),
       dataIndex: 'status',
       key: 'status',
-      width: 80,
+      width: 130,
       render: (status) => getStatusTag(status),
     },
     // 动态插入所有tag列
     ...tagColumns,
     {
-      title: (
-        <Space>
-          <ThunderboltOutlined style={{ color: 'var(--theme-warning-text)' }} />
-          Samples/s
-        </Space>
-      ),
+      title: 'Samples/s',
       key: 'train_samples_per_second',
       width: 90,
       render: (_, record) => {
@@ -643,28 +634,28 @@ const TrainingHistoryPanel = () => {
         }
         
         // 根据样本处理速度设置不同的颜色和样式
-        let textColor = '#1890ff'; // 默认蓝色
+        let textColor = 'var(--theme-info-text)'; // 默认蓝色
         let backgroundColor = 'var(--theme-info-bg)';
-        let borderColor = '#91d5ff';
+        let borderColor = 'var(--theme-info-border)';
         
         if (value >= 2.0) {
-          textColor = '#389e0d'; // 深绿色 - 高效
+          textColor = 'var(--theme-success-text)'; // 绿色 - 高效
           backgroundColor = 'var(--theme-success-bg)';
-          borderColor = '#b7eb8f';
+          borderColor = 'var(--theme-success-border)';
         } else if (value >= 1.0) {
-          textColor = '#d48806'; // 深橙色 - 中等
+          textColor = 'var(--theme-warning-text)'; // 黄褐色 - 中等
           backgroundColor = 'var(--theme-warning-bg)';
-          borderColor = '#ffd666';
+          borderColor = 'var(--theme-warning-border)';
         } else if (value < 0.5) {
-          textColor = '#cf1322'; // 深红色 - 较慢
+          textColor = 'var(--theme-error-text)'; // 红色 - 较慢
           backgroundColor = 'var(--theme-error-bg)';
-          borderColor = '#ffadd2';
+          borderColor = 'var(--theme-error-border)';
         }
         
         return (
           <div style={{
             padding: '3px 8px',
-            borderRadius: '6px',
+            borderRadius: 'var(--theme-card-radius)',
             backgroundColor: backgroundColor,
             border: `1px solid ${borderColor}`,
             display: 'inline-block',
@@ -687,11 +678,7 @@ const TrainingHistoryPanel = () => {
       ),
     },
     {
-      title: (
-        <div style={{ textAlign: 'center', lineHeight: '1.2' }}>
-          <Trans i18nKey="trainingHistory.columns.startTime" components={{ br: <br /> }} />
-        </div>
-      ),
+      title: t('trainingHistory.columns.startTime'),
       dataIndex: 'start_time',
       key: 'start_time',
       width: 130,
@@ -713,7 +700,7 @@ const TrainingHistoryPanel = () => {
     {
       title: t('common.field.actions'),
       key: 'actions',
-      width: 100,
+      width: 120,
       fixed: 'right',
       render: (_, record) => (
         <Button
@@ -742,6 +729,7 @@ const TrainingHistoryPanel = () => {
           <Space>
             {/* TODO: 暂时隐藏，待支持新的 MLflow App 后恢复
             <Button
+              size="small"
               icon={<CloudServerOutlined />}
               onClick={showCreateTrackingServerModal}
               title="Create MLflow Tracking Server"
@@ -750,6 +738,7 @@ const TrainingHistoryPanel = () => {
             </Button>
             */}
             <Button
+              size="small"
               icon={<SettingOutlined />}
               onClick={showConfigModal}
               title={t('trainingHistory.list.configTooltip')}
@@ -757,6 +746,7 @@ const TrainingHistoryPanel = () => {
               {t('trainingHistory.list.config')}
             </Button>
             <Button
+              size="small"
               icon={<DownloadOutlined />}
               onClick={downloadCSV}
               title={t('trainingHistory.list.csvTooltip')}
@@ -765,6 +755,7 @@ const TrainingHistoryPanel = () => {
               CSV
             </Button>
             <Button
+              size="small"
               icon={<ReloadOutlined />}
               onClick={manualRefresh}
               loading={loading}
@@ -1067,8 +1058,8 @@ const TrainingHistoryPanel = () => {
           
           <div style={{ 
             backgroundColor: 'var(--theme-success-bg)',
-            border: '1px solid var(--theme-success-border)',
-            borderRadius: '6px', 
+            borderLeft: '2px solid var(--theme-success-text)',
+            borderRadius: 'var(--theme-card-radius)', 
             padding: '12px',
             marginTop: '16px'
           }}>
@@ -1098,8 +1089,8 @@ const TrainingHistoryPanel = () => {
             marginTop: '24px',
             padding: '16px',
             backgroundColor: 'var(--theme-warning-bg)',
-            border: '1px solid var(--theme-warning-border)',
-            borderRadius: '8px'
+            borderLeft: '2px solid var(--theme-warning-text)',
+            borderRadius: 'var(--theme-card-radius)'
           }}>
             <Typography.Title level={5} style={{ color: 'var(--theme-warning-text)', marginBottom: '16px' }}>
               <Space>
@@ -1116,10 +1107,6 @@ const TrainingHistoryPanel = () => {
               type="primary" 
               loading={configAuthLoading}
               onClick={configureMLflowAuth}
-              style={{ 
-                backgroundColor: '#d48806',
-                borderColor: '#d48806'
-              }}
             >
               <Space>
                 <SettingOutlined />
@@ -1133,8 +1120,8 @@ const TrainingHistoryPanel = () => {
             marginTop: '24px',
             padding: '16px',
             backgroundColor: 'var(--theme-info-bg)',
-            border: '1px solid var(--theme-info-border)',
-            borderRadius: '8px'
+            borderLeft: '2px solid var(--theme-info-text)',
+            borderRadius: 'var(--theme-card-radius)'
           }}>
             <Typography.Title level={5} style={{ color: 'var(--theme-info-text)', marginBottom: '16px' }}>
               <Space>
@@ -1216,10 +1203,6 @@ const TrainingHistoryPanel = () => {
                     }).catch(errorInfo => {
                       console.log('Sync form validation failed:', errorInfo);
                     });
-                  }}
-                  style={{ 
-                    backgroundColor: '#1890ff',
-                    borderColor: '#1890ff'
                   }}
                 >
                   <Space>

@@ -5,7 +5,7 @@
 
 ```
 agentic-rl-verl-project/
-├── Dockerfile          # 框架镜像：AWS DLC torch2.10/cu130 + vLLM0.19.1 + Ray2.51 + flash-attn + veRL main + 项目 deps
+├── Dockerfile          # 框架镜像：基于本项目的 Verl recipe 镜像（torch2.10/cu130 + vLLM0.19.1 + veRL v0.9.0）+ 项目 deps
 ├── build-and-push.sh   # build 并推到私有 ECR，输出镜像 URI
 ├── entry-gsm8k.sh      # 容器入口脚本（GSM8K 全异步任务，env 可调）；放到 S3 或 FSx 挂载点
 ├── entry-*-k8s.sh      # SWE / DevOps / Terminal：通过集群内 sandbox service 跑
@@ -14,7 +14,7 @@ agentic-rl-verl-project/
 ├── sandbox/server.py   # ClusterIP sandbox manager：创建/exec/delete sandbox Pod
 ├── k8s/                # sandbox manager RBAC / Deployment / Service
 ├── training/           # 训练 task 索引、RayJob 直提模板和 renderer
-├── overlay/            # 覆盖到原项目的 veRL K8s sandbox tool configs
+├── overlay/            # 覆盖到原项目的 veRL tool 和 tool configs（K8s sandbox、GSM8K）
 ├── patches/            # veRL BaseTool 持久生命周期 patch
 └── README.md
 ```
@@ -48,10 +48,10 @@ bash build-and-push.sh          # 输出形如:
 # <account>.dkr.ecr.<region>.amazonaws.com/hypd-agentic-verl:latest
 ```
 
-> 版本沿用本地项目 README 的 fully-async 实测包版本（torch 2.10.0 / vLLM 0.19.1 / Ray 2.51.1 /
-> flash-attn 2.8.3 / veRL main）。本地项目原栈是 Python 3.12 + CUDA 12.8；这里改用 AWS DLC
-> `pytorch-training:2.10.0-gpu-py313-cu130-ubuntu22.04-ec2-v1.7`，避免在旧 DLC 上二次 pip 安装 torch。
-> 镜像 build 未在此环境验证，首次 build 若有 `vllm` / `flash-attn` ABI 冲突按 log 微调。
+> 镜像以 Verl recipe 镜像为基础，torch、vLLM、transformers、veRL 的版本由
+> `../docker-build-training-op/Dockerfile.verl` 决定。veRL v0.9.1 起要求 Python 低于 3.13，而 AWS DLC 的
+> torch 2.10 只有 Python 3.13，所以停在 v0.9.0。
+> 2026-12-25 验证过构建、`fully_async_main` 的导入、GSM8K 工具和 `patches/`；没有在 GPU 上训练过。
 > fully-async recipe **必须用 vLLM**（项目 README 明确 SGLang 不支持该 recipe）。
 
 ---
@@ -71,6 +71,7 @@ SRC_PROJECT=/path/to/rl-agentic-on-aws bash sync-to-fsx.sh   # SRC_PROJECT 必�
 
 - `tooluse/envs/k8s_sandbox_tool.py`
 - `tooluse/configs/*_k8s_tool_config.yaml`
+- `tooluse/envs/gsm8k_tool.py`、`tooluse/configs/gsm8k_tool_config.yaml`（veRL v0.8.0 起不再自带）
 - `aws/entry-*.sh`
 - `aws/sandbox/`、`aws/k8s/`、`aws/patches/`、`aws/training/`
 
