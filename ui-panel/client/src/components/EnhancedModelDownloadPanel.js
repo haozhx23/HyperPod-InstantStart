@@ -3,7 +3,9 @@ import { Form, Input, Button, Space, Collapse, message, Select, InputNumber, Row
 import { DownloadOutlined, KeyOutlined, RobotOutlined, SettingOutlined, ReloadOutlined, DatabaseOutlined } from '@ant-design/icons';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 import resourceEventBus from '../utils/resourceEventBus';
+import { fetchAvailableInstanceTypes } from '../utils/hyperPodInstanceTypes';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 
 const { Panel } = Collapse;
 const { Option, OptGroup } = Select;
@@ -13,9 +15,12 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [storages, setStorages] = useState([]);
+  const [storageError, setStorageError] = useState(null);
   const [fsxStorages, setFsxStorages] = useState([]);
+  const [fsxError, setFsxError] = useState(null);
   const [instanceTypes, setInstanceTypes] = useState({ hyperpod: [], karpenterHyperPod: [], eksNodeGroup: [], karpenter: [] });
   const [instanceTypesLoading, setInstanceTypesLoading] = useState(false);
+  const [instanceTypesError, setInstanceTypesError] = useState(null);
   const [repoType, setRepoType] = useState('model'); // 'model' or 'dataset'
   const selectedStorage = Form.useWatch('s3Storage', form);
   const usesS3Storage = selectedStorage && !fsxStorages.some(storage => storage.pvcName === selectedStorage);
@@ -23,32 +28,28 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
   // 获取可用的S3存储配置
   const fetchStorages = async () => {
     try {
-      const response = await fetch('/api/s3-storages');
-      if (response.ok) {
-        const result = await response.json();
-        if (result.success) {
-          setStorages(result.storages || []);
-        }
-      }
+      const result = await (await fetch('/api/s3-storages')).json();
+      if (!result.success) throw new Error(result.error);
+      setStorages(result.storages || []);
+      setStorageError(null);
     } catch (error) {
       console.error('Error fetching S3 storages:', error);
       setStorages([]);
+      setStorageError(error.message);
     }
   };
 
   // 获取可用的FSx存储配置
   const fetchFsxStorages = async () => {
     try {
-      const response = await fetch('/api/fsx-storages');
-      if (response.ok) {
-        const result = await response.json();
-        if (result.success) {
-          setFsxStorages(result.storages || []);
-        }
-      }
+      const result = await (await fetch('/api/fsx-storages')).json();
+      if (!result.success) throw new Error(result.error);
+      setFsxStorages(result.storages || []);
+      setFsxError(null);
     } catch (error) {
       console.error('Error fetching FSx storages:', error);
       setFsxStorages([]);
+      setFsxError(error.message);
     }
   };
 
@@ -56,13 +57,11 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
   const fetchInstanceTypes = useCallback(async () => {
     setInstanceTypesLoading(true);
     try {
-      const response = await fetch('/api/cluster/cluster-available-instance');
-      const data = await response.json();
-      if (data.success) {
-        setInstanceTypes(data.data);
-      }
+      setInstanceTypes(await fetchAvailableInstanceTypes());
+      setInstanceTypesError(null);
     } catch (error) {
       console.error('Error fetching instance types:', error);
+      setInstanceTypesError(error.message);
     } finally {
       setInstanceTypesLoading(false);
     }
@@ -215,6 +214,8 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
         />
       </Form.Item>
 
+      <LoadErrorAlert error={storageError || fsxError} />
+
       {/* 存储选择 — Refresh 按钮在 Select 右侧 */}
       <Form.Item
         name="s3Storage"
@@ -271,6 +272,7 @@ const EnhancedModelDownloadPanel = ({ onStorageChange }) => {
           key="advanced"
         >
           {/* Instance Type */}
+          <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError} />
           <Form.Item name="instanceType" label={t('common.field.instanceType')}>
             <Select
               placeholder={t('inference.modelDownload.anyInstanceType')}

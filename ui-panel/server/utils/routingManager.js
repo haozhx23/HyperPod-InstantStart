@@ -1,5 +1,6 @@
-const { execSync } = require('./exec');
 const { runKubectl } = require('./kubectl');
+const kubectlContext = require('./kubectlContext');
+const { listResources } = require('./kubeResources');
 const fs = require('fs');
 const path = require('path');
 const EKSServiceHelper = require('./eksServiceHelper');
@@ -18,11 +19,11 @@ class RoutingManager {
    * sgl-router 必须有 --model-id，cache_aware 还要自己加载 tokenizer。
    * 取参规则与 SGLang 的 `sglang.cli.utils.try_get_model_path` 一致：只认 --model-path / --model。
    * @param {string} targetDeployment - 部署标签，对应 Deployment `sglang-${targetDeployment}-inference`
-   * @returns {{modelId: string, tokenizerPath: string, localTokenizer: boolean}}
+   * @returns {Promise<{modelId: string, tokenizerPath: string, localTokenizer: boolean}>}
    */
-  static resolveTargetModel(targetDeployment) {
+  static async resolveTargetModel(targetDeployment) {
     const deploymentName = `sglang-${targetDeployment}-inference`;
-    const deployment = JSON.parse(execSync(`kubectl get deployment ${deploymentName} -o json`, { encoding: 'utf8' }));
+    const deployment = JSON.parse(await runKubectl(['get', 'deployment', deploymentName, '-o', 'json']));
     const container = deployment.spec.template.spec.containers[0];
     const tokens = [...(container.command || []), ...(container.args || [])];
     const flagValue = (...flags) => {
@@ -331,7 +332,7 @@ ${portsSection}`;
 
   static async applyRouterConfiguration(config) {
     try {
-      const yaml = this.generateRouterYaml(config, this.resolveTargetModel(config.targetDeployment));
+      const yaml = this.generateRouterYaml(config, await this.resolveTargetModel(config.targetDeployment));
 
       // Create deployments/inference directory if it doesn't exist
       const deploymentDir = path.join(__dirname, '../../deployments/inference');
@@ -355,8 +356,7 @@ ${portsSection}`;
       console.log(`SGLang Router YAML saved to: ${yamlPath}`);
 
       // Apply to Kubernetes
-      const applyCommand = `kubectl apply -f ${yamlPath}`;
-      const result = execSync(applyCommand, { encoding: 'utf8' });
+      const result = await runKubectl(['apply', '-f', yamlPath]);
 
       return {
         success: true,
@@ -376,84 +376,23 @@ ${portsSection}`;
     }
   }
 
-  static async getRouterStatus() {
-    try {
-      // Check SGLang Router deployment
-      const deploymentCmd = 'kubectl get deployment sglang-router -o json';
-      const deploymentResult = execSync(deploymentCmd, { encoding: 'utf8' });
-      const deployment = JSON.parse(deploymentResult);
-
-      // Check SGLang Router service
-      const serviceCmd = 'kubectl get service sglang-router-service -o json';
-      const serviceResult = execSync(serviceCmd, { encoding: 'utf8' });
-      const service = JSON.parse(serviceResult);
-
-      // Check pods
-      const podsCmd = 'kubectl get pods -l app=sglang-router -o json';
-      const podsResult = execSync(podsCmd, { encoding: 'utf8' });
-      const pods = JSON.parse(podsResult);
-
-      return {
-        success: true,
-        deployment: {
-          name: deployment.metadata.name,
-          replicas: deployment.status.replicas || 0,
-          readyReplicas: deployment.status.readyReplicas || 0,
-          creationTime: deployment.metadata.creationTimestamp
-        },
-        service: {
-          name: service.metadata.name,
-          type: service.spec.type,
-          clusterIP: service.spec.clusterIP,
-          externalIP: service.status?.loadBalancer?.ingress?.[0]?.ip || 'Pending',
-          ports: service.spec.ports
-        },
-        pods: pods.items.map(pod => ({
-          name: pod.metadata.name,
-          status: pod.status.phase,
-          ready: pod.status.containerStatuses?.[0]?.ready || false,
-          restarts: pod.status.containerStatuses?.[0]?.restartCount || 0,
-          creationTime: pod.metadata.creationTimestamp
-        }))
-      };
-
-    } catch (error) {
-      console.error('Error getting SGLang Router status:', error);
-      return {
-        success: false,
-        error: error.message,
-        routerInstalled: false
-      };
-    }
-  }
-
   /**
    * 获取所有Router部署列表
    * @returns {Array} Router部署列表
    */
   static async getRouterDeployments() {
-    try {
-      // 查找所有Router类型的Deployment
-      const cmd = 'kubectl get deployments -l service-type=router -o json';
-      const result = execSync(cmd, { encoding: 'utf8' });
-      const deployments = JSON.parse(result);
-
-      return deployments.items.map(deployment => ({
-        resourceName: deployment.metadata.name,           // sglang-router-1761786858801
-        deploymentName: deployment.metadata.labels['deployment-name'] || 'unknown', // sglang-router
-        namespace: deployment.metadata.namespace || 'default',
-        creationTime: deployment.metadata.creationTimestamp,
-        replicas: deployment.status.replicas || 0,
-        readyReplicas: deployment.status.readyReplicas || 0,
-        labels: deployment.metadata.labels,
-        status: (deployment.status.replicas === deployment.status.readyReplicas &&
-                deployment.status.readyReplicas > 0) ? 'Ready' : 'NotReady'
-      }));
-
-    } catch (error) {
-      console.error('Error getting Router deployments:', error);
-      return [];
-    }
+    const deployments = await listResources(['deployments', '-l', 'service-type=router']);
+    return deployments.map(deployment => ({
+      resourceName: deployment.metadata.name,           // sglang-router-1761786858801
+      deploymentName: deployment.metadata.labels['deployment-name'] || 'unknown', // sglang-router
+      namespace: deployment.metadata.namespace || 'default',
+      creationTime: deployment.metadata.creationTimestamp,
+      replicas: deployment.status.replicas || 0,
+      readyReplicas: deployment.status.readyReplicas || 0,
+      labels: deployment.metadata.labels,
+      status: (deployment.status.replicas === deployment.status.readyReplicas &&
+              deployment.status.readyReplicas > 0) ? 'Ready' : 'NotReady'
+    }));
   }
 
   /**
@@ -465,11 +404,14 @@ ${portsSection}`;
     try {
       console.log(`Deleting Router deployment: ${deploymentName}`);
 
+      // 查找和删除是多步操作，切换集群不能让它们落到不同的集群上
+      const context = kubectlContext.resolveActiveContext();
+
       // 步骤1: 智能查找Router Deployment
       // 现在labels使用完整resourceName，支持直接按resourceName查询
-      const cmd = `kubectl get deployment -l deployment-name=${deploymentName},service-type=router -o json`;
-      const result = execSync(cmd, { encoding: 'utf8' });
-      const deployments = JSON.parse(result).items;
+      const deployments = await listResources(
+        ['deployment', '-l', `deployment-name=${deploymentName},service-type=router`], { context }
+      );
 
       if (deployments.length === 0) {
         return {
@@ -479,94 +421,43 @@ ${portsSection}`;
       }
 
       const results = [];
-      let totalDeleted = 0;
 
       for (const deployment of deployments) {
         const resourceName = deployment.metadata.name; // 获取实际名称: sglang-router-1761786858801
-        const timestamp = resourceName.split('-').pop(); // 提取时间戳: 1761786858801
-
         console.log(`Processing Router instance: ${resourceName}`);
 
         // 步骤2: 删除各类资源 - 按照创建时的命名规律
-        const deleteOperations = [
-          // Deployment - 直接删除
-          {
-            type: 'deployment',
-            cmd: `kubectl delete deployment ${resourceName}`,
-            name: resourceName
-          },
-
-          // Service - 基于实际Router Service的命名格式
+        const resources = [
+          ['deployment', resourceName],
           // Router Service的实际命名格式是: {resourceName}-nlb 和 {resourceName}-service
-          {
-            type: 'service-nlb',
-            cmd: `kubectl delete service ${resourceName}-nlb --ignore-not-found=true`,
-            name: `${resourceName}-nlb`
-          },
-          {
-            type: 'service-clusterip',
-            cmd: `kubectl delete service ${resourceName}-service --ignore-not-found=true`,
-            name: `${resourceName}-service`
-          },
-
+          ['service', `${resourceName}-nlb`],
+          ['service', `${resourceName}-service`],
           // RBAC资源 - 基于resourceName（命名规则确定）
-          {
-            type: 'serviceaccount',
-            cmd: `kubectl delete serviceaccount ${resourceName} --ignore-not-found=true`,
-            name: resourceName
-          },
-          {
-            type: 'clusterrole',
-            cmd: `kubectl delete clusterrole ${resourceName} --ignore-not-found=true`,
-            name: resourceName
-          },
-          {
-            type: 'clusterrolebinding',
-            cmd: `kubectl delete clusterrolebinding ${resourceName} --ignore-not-found=true`,
-            name: resourceName
-          }
+          ['serviceaccount', resourceName],
+          ['clusterrole', resourceName],
+          ['clusterrolebinding', resourceName],
         ];
-
-        // 执行删除操作
-        for (const operation of deleteOperations) {
+        for (const [resource, name] of resources) {
           try {
-            console.log(`Executing: ${operation.cmd}`);
-            const output = execSync(operation.cmd, { encoding: 'utf8' });
-            const cleanOutput = output.trim();
-
-            if (cleanOutput && !cleanOutput.includes('not found') && !cleanOutput.includes('No resources found')) {
-              totalDeleted++;
-              results.push({
-                resource: operation.type,
-                name: operation.name,
-                success: true,
-                output: cleanOutput
-              });
-            } else {
-              results.push({
-                resource: operation.type,
-                name: operation.name,
-                success: true,
-                output: 'Resource not found (already deleted or never existed)'
-              });
-            }
+            // 带负载均衡器的 Service 要等 NLB 删完才消失，不在请求里等
+            const output = (await runKubectl(['delete', resource, name, '--ignore-not-found=true', '--wait=false'], { context })).trim();
+            // 没有这个资源时输出为空，不算删除
+            if (output) results.push({ resource, name, success: true, output });
           } catch (error) {
-            console.warn(`Failed to delete ${operation.type} ${operation.name}:`, error.message);
-            results.push({
-              resource: operation.type,
-              name: operation.name,
-              success: false,
-              error: error.message
-            });
+            results.push({ resource, name, success: false, error: error.message });
           }
         }
       }
 
+      const failed = results.filter(r => !r.success);
       return {
-        success: true,
-        message: `Router deployment '${deploymentName}' deleted successfully`,
+        success: failed.length === 0,
+        message: failed.length === 0
+          ? `Router deployment '${deploymentName}' deleted successfully`
+          : `Router deployment '${deploymentName}' was not deleted completely`,
+        error: failed.map(r => `${r.resource} ${r.name}: ${r.error}`).join('; ') || undefined,
         processedInstances: deployments.length,
-        totalDeleted: totalDeleted,
+        totalDeleted: results.length - failed.length,
         results: results
       };
 
@@ -602,9 +493,11 @@ ${portsSection}`;
         results.push(result);
       }
 
+      const failed = results.filter(r => !r.success);
       return {
-        success: true,
-        message: `Deleted ${routers.length} Router deployment(s)`,
+        success: failed.length === 0,
+        message: `Deleted ${results.length - failed.length} of ${routers.length} Router deployment(s)`,
+        error: failed.map(r => r.error || r.message).join('; ') || undefined,
         results: results
       };
 
@@ -688,7 +581,7 @@ ${portsSection}`;
         };
       }
 
-      const yaml = this.generateRouterYaml(config, this.resolveTargetModel(config.targetDeployment));
+      const yaml = this.generateRouterYaml(config, await this.resolveTargetModel(config.targetDeployment));
 
       return {
         success: true,
@@ -711,13 +604,11 @@ ${portsSection}`;
   static async getRouterServices() {
     try {
       // 1. 获取所有Router类型的Services
-      const servicesCmd = 'kubectl get services -l service-type=router -o json';
-      const servicesResult = execSync(servicesCmd, { encoding: 'utf8' });
-      const services = JSON.parse(servicesResult);
+      const services = await listResources(['services', '-l', 'service-type=router']);
 
       const routerServices = [];
 
-      for (const service of services.items) {
+      for (const service of services) {
         try {
           // 2. 从Service labels中获取deployment-name
           const deploymentName = service.metadata.labels['deployment-name'];
@@ -741,9 +632,7 @@ ${portsSection}`;
 
           try {
             // 获取Router deployment的详细配置
-            const deploymentCmd = `kubectl get deployment ${deploymentName} -o json`;
-            const deploymentResult = execSync(deploymentCmd, { encoding: 'utf8' });
-            const deployment = JSON.parse(deploymentResult);
+            const deployment = JSON.parse(await runKubectl(['get', 'deployment', deploymentName, '-o', 'json']));
 
             // 解析容器参数中的 --selector
             const containers = deployment.spec?.template?.spec?.containers || [];

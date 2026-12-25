@@ -1,4 +1,6 @@
-const { execSync } = require('./exec');
+const { execAsync } = require('./exec');
+const { runAws } = require('./awsCli');
+const { runKubectl } = require('./kubectl');
 const fs = require('fs-extra');
 const path = require('path');
 const { getCurrentAccountId, getWorkspaceBucketInfo, getCurrentRoleArn, getCurrentRegion } = require('./awsHelpers');
@@ -36,8 +38,8 @@ class MLflowTrackingServerManager {
     const cmd = `source ${clusterEnvsPath} && echo $${varName}`;
     
     try {
-      const result = execSync(cmd, { shell: '/bin/bash', encoding: 'utf8' });
-      return result.trim();
+      const { stdout } = await execAsync(cmd, { shell: '/bin/bash' });
+      return stdout.trim();
     } catch (error) {
       console.warn(`Failed to get environment variable ${varName}:`, error.message);
       return null;
@@ -121,20 +123,16 @@ class MLflowTrackingServerManager {
       
       console.log(`Parameters: Region=${region}, S3Bucket=${s3Bucket}, IAMRole=${iamRoleArn}`);
       
-      // 构建AWS CLI命令
-      const cmd = `aws sagemaker create-mlflow-tracking-server \
-        --tracking-server-name ${serverName} \
-        --artifact-store-uri "s3://${s3Bucket}" \
-        --tracking-server-size "${serverSize}" \
-        --mlflow-version "3.0" \
-        --role-arn ${iamRoleArn} \
-        --region ${region}`;
-      
-      console.log('Executing command:', cmd);
-      
-      // 执行命令
-      const result = execSync(cmd, { encoding: 'utf8' });
-      
+      const result = await runAws([
+        'sagemaker', 'create-mlflow-tracking-server',
+        '--tracking-server-name', serverName,
+        '--artifact-store-uri', `s3://${s3Bucket}`,
+        '--tracking-server-size', serverSize,
+        '--mlflow-version', '3.0',
+        '--role-arn', iamRoleArn,
+        '--region', region,
+      ]);
+
       console.log('MLflow tracking server created successfully');
       console.log('Result:', result);
       
@@ -190,83 +188,6 @@ class MLflowTrackingServerManager {
     }
   }
 
-  // 获取tracking server状态
-  async getTrackingServerStatus(serverName, region = null) {
-    try {
-      if (!region) {
-        region = getEffectiveRegion();
-      }
-      
-      const cmd = `aws sagemaker describe-mlflow-tracking-server --tracking-server-name ${serverName} --region ${region}`;
-      const result = execSync(cmd, { encoding: 'utf8' });
-      
-      return JSON.parse(result);
-      
-    } catch (error) {
-      if (error.message.includes('does not exist')) {
-        return null;
-      }
-      throw new Error(`Failed to get tracking server status: ${error.message}`);
-    }
-  }
-
-  // 列出所有tracking servers
-  async listTrackingServers(region = null) {
-    try {
-      if (!region) {
-        region = getEffectiveRegion();
-      }
-      
-      const cmd = `aws sagemaker list-mlflow-tracking-servers --region ${region}`;
-      const result = execSync(cmd, { encoding: 'utf8' });
-      
-      return JSON.parse(result);
-      
-    } catch (error) {
-      throw new Error(`Failed to list tracking servers: ${error.message}`);
-    }
-  }
-
-  // 删除tracking server
-  async deleteTrackingServer(serverName, region = null) {
-    try {
-      if (!region) {
-        region = getEffectiveRegion();
-      }
-      
-      const cmd = `aws sagemaker delete-mlflow-tracking-server --tracking-server-name ${serverName} --region ${region}`;
-      const result = execSync(cmd, { encoding: 'utf8' });
-      
-      // 删除本地保存的服务器信息
-      await this.removeTrackingServerInfo();
-      
-      return {
-        success: true,
-        message: `MLflow tracking server "${serverName}" deleted successfully`
-      };
-      
-    } catch (error) {
-      throw new Error(`Failed to delete tracking server: ${error.message}`);
-    }
-  }
-
-  // 删除本地保存的tracking server信息
-  async removeTrackingServerInfo() {
-    try {
-      const activeCluster = this.getActiveCluster();
-      const trackingServerInfoPath = path.join(this.managedClustersPath, activeCluster, 'config', 'mlflow-server-info.json');
-      
-      if (await fs.pathExists(trackingServerInfoPath)) {
-        await fs.remove(trackingServerInfoPath);
-        console.log('Local MLflow server info removed');
-      }
-      
-    } catch (error) {
-      console.error('Error removing local tracking server info:', error);
-      // 不抛出错误
-    }
-  }
-
   // 配置MLflow认证
   async configureAuthentication() {
     try {
@@ -274,7 +195,7 @@ class MLflowTrackingServerManager {
       
       const activeCluster = this.getActiveCluster();
       const region = getEffectiveRegion(activeCluster);
-      const accountId = getCurrentAccountId();
+      const accountId = await getCurrentAccountId();
       const eksClusterName = await this.getEnvVar('EKS_CLUSTER_NAME', activeCluster);
       const clusterTag = await this.getEnvVar('CLUSTER_TAG', activeCluster);
       
@@ -313,7 +234,7 @@ class MLflowTrackingServerManager {
   async createServiceAccount() {
     try {
       console.log('Creating service account...');
-      execSync('kubectl create serviceaccount mlflow-service-account -n default', { encoding: 'utf8' });
+      await runKubectl(['create', 'serviceaccount', 'mlflow-service-account', '-n', 'default']);
       console.log('Service account created successfully');
     } catch (error) {
       if (error.message.includes('already exists')) {
@@ -328,8 +249,10 @@ class MLflowTrackingServerManager {
   async getOIDCInfo(eksClusterName, region) {
     console.log('Getting OIDC information...');
     
-    const oidcIssuerCmd = `aws eks describe-cluster --name ${eksClusterName} --region ${region} --query 'cluster.identity.oidc.issuer' --output text`;
-    const oidcIssuer = execSync(oidcIssuerCmd, { encoding: 'utf8' }).trim();
+    const oidcIssuer = (await runAws([
+      'eks', 'describe-cluster', '--name', eksClusterName, '--region', region,
+      '--query', 'cluster.identity.oidc.issuer', '--output', 'text',
+    ])).trim();
     const oidcId = oidcIssuer.split('/')[4];
     
     console.log(`OIDC Issuer: ${oidcIssuer}`);
@@ -412,10 +335,10 @@ class MLflowTrackingServerManager {
       // 创建IAM角色
       console.log(`Creating IAM role: ${roleName}`);
       try {
-        execSync(`aws iam get-role --role-name ${roleName} --region ${region}`, { encoding: 'utf8' });
+        await runAws(['iam', 'get-role', '--role-name', roleName, '--region', region]);
         console.log('Role already exists, skipping creation');
       } catch (error) {
-        execSync(`aws iam create-role --role-name ${roleName} --assume-role-policy-document file://${trustPolicyPath} --region ${region}`, { encoding: 'utf8' });
+        await runAws(['iam', 'create-role', '--role-name', roleName, '--assume-role-policy-document', `file://${trustPolicyPath}`, '--region', region]);
         console.log('IAM role created');
       }
 
@@ -423,15 +346,15 @@ class MLflowTrackingServerManager {
       console.log(`Creating IAM policy: ${policyName}`);
       const policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
       try {
-        execSync(`aws iam get-policy --policy-arn ${policyArn} --region ${region}`, { encoding: 'utf8' });
+        await runAws(['iam', 'get-policy', '--policy-arn', policyArn, '--region', region]);
         console.log('Policy already exists, skipping creation');
       } catch (error) {
-        execSync(`aws iam create-policy --policy-name ${policyName} --policy-document file://${permissionsPolicyPath} --region ${region}`, { encoding: 'utf8' });
+        await runAws(['iam', 'create-policy', '--policy-name', policyName, '--policy-document', `file://${permissionsPolicyPath}`, '--region', region]);
         console.log('IAM policy created');
       }
 
       // 绑定策略到角色
-      execSync(`aws iam attach-role-policy --role-name ${roleName} --policy-arn ${policyArn} --region ${region}`, { encoding: 'utf8' });
+      await runAws(['iam', 'attach-role-policy', '--role-name', roleName, '--policy-arn', policyArn, '--region', region]);
       console.log('Policy attached to role');
 
     } finally {
@@ -448,15 +371,12 @@ class MLflowTrackingServerManager {
     
     console.log('Binding role to service account...');
     
-    const cmd = `kubectl annotate serviceaccount mlflow-service-account -n default eks.amazonaws.com/role-arn=${roleArn} --overwrite`;
-    execSync(cmd, { encoding: 'utf8' });
-    
+    await runKubectl([
+      'annotate', 'serviceaccount', 'mlflow-service-account', '-n', 'default',
+      `eks.amazonaws.com/role-arn=${roleArn}`, '--overwrite',
+    ]);
+
     console.log('Role bound to service account successfully');
-    
-    // 验证配置
-    const verifyCmd = 'kubectl get serviceaccount mlflow-service-account -n default -o yaml';
-    const result = execSync(verifyCmd, { encoding: 'utf8' });
-    console.log('Service account configuration verified');
   }
 
   // 验证服务器名称

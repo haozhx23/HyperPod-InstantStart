@@ -11,6 +11,7 @@ import {
   CodeOutlined,
 } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader';
+import LoadErrorAlert from '../components/LoadErrorAlert';
 import ErgoRecipePanel from '../components/ErgoRecipePanel';
 import ScriptRecipePanel from '../components/ScriptRecipePanel';
 import TorchRecipePanel from '../components/TorchRecipePanel';
@@ -30,6 +31,7 @@ export default function TrainingPage() {
   const {
     instanceTypes: hyperPodInstanceTypes,
     loading: instanceTypesLoading,
+    error: instanceTypesError,
     refresh: refreshInstanceTypes,
   } = useHyperPodInstanceTypes();
   const [recipeTab, setRecipeTab] = useState('torch');
@@ -86,6 +88,7 @@ export default function TrainingPage() {
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
             >
+              <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError?.message} />
               <Tabs activeKey={recipeTab} onChange={setRecipeTab} size="small" items={items} />
             </Card>
           </Col>

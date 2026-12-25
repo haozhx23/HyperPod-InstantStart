@@ -50,6 +50,7 @@ const inFlight = new Map();
  * @param {boolean} [opts.logSuccess=false] 成功时打印摘要（index.js 的既有行为）
  * @param {string}  [opts.context] 显式指定目标集群 context，覆盖活跃集群解析
  * @param {object}  [opts.env] 透传给 child_process.execFile 的环境变量（不传则继承本进程）
+ * @param {string}  [opts.input] 写入标准输入，配合 `-f -` 使用
  * @returns {Promise<string>} stdout
  */
 function runKubectl(command, opts = {}) {
@@ -61,6 +62,7 @@ function runKubectl(command, opts = {}) {
     logSuccess = false,
     context: explicitContext,
     env,
+    input,
   } = opts;
 
   const context = explicitContext !== undefined ? explicitContext : kubectlContext.resolveActiveContext();
@@ -79,7 +81,7 @@ function runKubectl(command, opts = {}) {
     const execOptions = { timeout, maxBuffer: MAX_BUFFER };
     if (env) execOptions.env = env;
 
-    execFile('kubectl', args, execOptions, (error, stdout, stderr) => {
+    const child = execFile('kubectl', args, execOptions, (error, stdout, stderr) => {
       if (error) {
         reject(buildKubectlError({ error, stderr, command, fullCommand, context, timeout, optimizeError }));
         return;
@@ -88,6 +90,7 @@ function runKubectl(command, opts = {}) {
       if (logSuccess) logSuccessSummary(fullCommand, stdout);
       resolve(trim ? stdout.trim() : stdout);
     });
+    if (input !== undefined) child.stdin.end(input);
   });
 
   if (dedup) {
@@ -129,7 +132,7 @@ function buildKubectlError({ error, stderr, command, fullCommand, context, timeo
   if (timedOut) {
     message = `Command timed out after ${timeout / 1000} seconds. The cluster may be slow to respond.`;
   } else if (optimizeError && !isResourceTypeNotFound) {
-    message = optimizeErrorMessage(error.message || stderrText || 'Unknown kubectl error');
+    message = optimizeErrorMessage(error.message || stderrText || 'Unknown kubectl error', parseKubectlArgs(command)[0]);
   } else {
     // 默认把 stderr 带上——这正是 D5 里被兜底字符串吃掉的那部分信息
     const base = error.message || 'Unknown kubectl error';
@@ -164,7 +167,7 @@ function buildKubectlError({ error, stderr, command, fullCommand, context, timeo
  * 这段逻辑原先在 `index.js` 里有两份：一个叫 `optimizeErrorMessage` 的函数（无调用方，
  * E4 记录的死代码）和 `executeKubectl` 里内联重写的一份。收敛到这里，只保留一份。
  */
-function optimizeErrorMessage(errorMessage) {
+function optimizeErrorMessage(errorMessage, verb = 'get') {
   if (!errorMessage) return 'Unknown error';
 
   if (errorMessage.includes(`doesn't have a resource type "hyperpodpytorchjob"`)) {
@@ -173,7 +176,8 @@ function optimizeErrorMessage(errorMessage) {
   if (errorMessage.includes(`doesn't have a resource type "rayjob"`)) {
     return 'No RayJobs found (Ray operator may not be installed)';
   }
-  if (errorMessage.includes('not found') || errorMessage.includes('NotFound')) {
+  // 写操作的 not found 是真实失败，例如命名空间或 CRD 不存在，原文要留给用户
+  if (verb === 'get' && (errorMessage.includes('not found') || errorMessage.includes('NotFound'))) {
     return 'Resource not found - this may be normal if no resources have been created yet';
   }
   if (errorMessage.includes('connection refused') || errorMessage.includes('unable to connect')) {

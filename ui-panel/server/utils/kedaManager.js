@@ -1,7 +1,8 @@
-const { execSync, exec } = require('./exec');
+const { exec } = require('./exec');
 const fs = require('fs');
 const path = require('path');
 const YAML = require('yaml');
+const { runKubectl } = require('./kubectl');
 
 class KedaManager {
 
@@ -10,13 +11,10 @@ class KedaManager {
   static async getKedaStatus() {
     try {
       // Check if KEDA operator is installed
-      const kedaStatusCommand = 'kubectl get deployment keda-operator -n keda';
-      const kedaStatus = execSync(kedaStatusCommand, { encoding: 'utf8' });
+      const kedaStatus = await runKubectl(['get', 'deployment', 'keda-operator', '-n', 'keda']);
 
       // Get ScaledObjects
-      const scaledObjectsCommand = 'kubectl get scaledobjects -o json';
-      const scaledObjectsResult = execSync(scaledObjectsCommand, { encoding: 'utf8' });
-      const scaledObjects = JSON.parse(scaledObjectsResult);
+      const scaledObjects = JSON.parse(await runKubectl(['get', 'scaledobjects', '-o', 'json']));
 
       return {
         success: true,
@@ -31,27 +29,6 @@ class KedaManager {
         success: false,
         kedaInstalled: false,
         error: error.message
-      };
-    }
-  }
-
-  static async deleteScaledObject(name, namespace = 'default') {
-    try {
-      const deleteCommand = `kubectl delete scaledobject ${name} -n ${namespace}`;
-      const result = execSync(deleteCommand, { encoding: 'utf8' });
-
-      return {
-        success: true,
-        message: `ScaledObject ${name} deleted successfully`,
-        kubectlOutput: result
-      };
-
-    } catch (error) {
-      console.error('Error deleting ScaledObject:', error);
-      return {
-        success: false,
-        error: error.message,
-        message: `Failed to delete ScaledObject ${name}`
       };
     }
   }
@@ -85,11 +62,30 @@ class KedaManager {
 
 
   /**
+   * 集群里现有的扩缩容配置。每个 Router 一个抓取任务、每个模型部署一个 ScaledObject，
+   * 配置第二个 Router 时要保留第一个的。
+   * @param {string} deploymentName - 要扩缩容的部署
+   * @returns {Promise<{prometheusYml?: string, scaledObjectName?: string}>}
+   */
+  static async getCurrentScaling(deploymentName) {
+    const [configMap, scaledObjects] = await Promise.all([
+      runKubectl(['get', 'configmap', 'prometheus-server', '-n', 'monitoring', '--ignore-not-found', '-o', 'json']),
+      runKubectl(['get', 'scaledobjects.keda.sh', '-n', 'default', '-o', 'json']),
+    ]);
+    const existing = JSON.parse(scaledObjects).items.find(o => o.spec.scaleTargetRef?.name === deploymentName);
+    return {
+      prometheusYml: configMap.trim() ? JSON.parse(configMap).data?.['prometheus.yml'] : undefined,
+      scaledObjectName: existing?.metadata.name,
+    };
+  }
+
+  /**
    * 生成统一扩缩容YAML（使用内嵌模板）
    * @param {Object} config - 配置对象
+   * @param {Object} [current] - 现有配置，见 getCurrentScaling
    * @returns {string} 完整的YAML内容
    */
-  static generateUnifiedScalingYaml(config) {
+  static generateUnifiedScalingYaml(config, current = {}) {
     try {
       // S5：不再用「内嵌模板 + 一串 template.replace」生成 YAML。
       //
@@ -105,21 +101,24 @@ class KedaManager {
 
       // Prometheus 的配置是 ConfigMap 里的**嵌套 YAML 文档**（block scalar），
       // 所以先序列化成字符串，再作为 data 的值——由外层序列化器负责转义。
-      const prometheusYml = {
+      // 只替换或追加这个 Router 的抓取任务，其他 Router 和 Prometheus 自带的任务保持不变。
+      const job = {
+        job_name: `${serviceName}-prom-job`,
+        static_configs: [{
+          targets: [`${serviceName}.default.svc.cluster.local:${config.routerMetricPort}`],
+        }],
+        scrape_interval: scrapeInterval,
+        metrics_path: '/metrics',
+      };
+      const existing = current.prometheusYml ? YAML.parse(current.prometheusYml) : {
         global: {
           scrape_interval: '1m',
           evaluation_interval: '1m',
         },
-        scrape_configs: [
-          {
-            job_name: `${serviceName}-prom-job`,
-            static_configs: [{
-              targets: [`${serviceName}.default.svc.cluster.local:${config.routerMetricPort}`],
-            }],
-            scrape_interval: scrapeInterval,
-            metrics_path: '/metrics',
-          },
-        ],
+      };
+      const prometheusYml = {
+        ...existing,
+        scrape_configs: [...(existing.scrape_configs || []).filter(j => j.job_name !== job.job_name), job],
       };
 
       const configMap = {
@@ -170,7 +169,8 @@ class KedaManager {
       const scaledObject = {
         apiVersion: 'keda.sh/v1alpha1',
         kind: 'ScaledObject',
-        metadata: { name: 'sglang-router-scaler', namespace: 'default' },
+        // 重新配置同一个部署时沿用原来的名字：KEDA 不允许两个 ScaledObject 指向同一个部署
+        metadata: { name: current.scaledObjectName || deploymentName, namespace: 'default' },
         spec: {
           scaleTargetRef: { name: deploymentName },
           // 这四个在 KEDA 里都是整数字段
@@ -207,7 +207,7 @@ class KedaManager {
         };
       }
 
-      const fullYaml = this.generateUnifiedScalingYaml(config);
+      const fullYaml = this.generateUnifiedScalingYaml(config, await this.getCurrentScaling(config.deploymentName));
 
       // 保存到 deployments/inference 目录，与其他推理组件保持一致
       const deploymentDir = path.join(__dirname, '../../deployments/inference');
@@ -222,8 +222,7 @@ class KedaManager {
       console.log(`Unified KEDA configuration saved to: ${configFilePath}`);
 
       // 应用到 Kubernetes
-      const applyCommand = `kubectl apply -f ${configFilePath}`;
-      const result = execSync(applyCommand, { encoding: 'utf8' });
+      const result = await runKubectl(['apply', '-f', configFilePath]);
 
       // 异步触发 Prometheus server rollout status 检查
       setImmediate(() => {
@@ -331,7 +330,7 @@ class KedaManager {
         };
       }
 
-      const yaml = this.generateUnifiedScalingYaml(config);
+      const yaml = this.generateUnifiedScalingYaml(config, await this.getCurrentScaling(config.deploymentName));
 
       return {
         success: true,

@@ -3,7 +3,9 @@ import { useSelector, useDispatch } from 'react-redux';
 import { selectDeploymentStatus } from '../store/selectors';
 import { clearDeploymentStatus } from '../store/slices/webSocketSlice';
 import resourceEventBus from '../utils/resourceEventBus';
+import { fetchAvailableInstanceTypes } from '../utils/hyperPodInstanceTypes';
 import { useTranslation, Trans } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 import {
   Form,
   Input,
@@ -79,6 +81,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
     karpenterHyperPod: []
   });
   const [instanceTypesLoading, setInstanceTypesLoading] = useState(false);
+  const [instanceTypesError, setInstanceTypesError] = useState(null);
   const [s3Buckets, setS3Buckets] = useState([]);
   const [s3Region, setS3Region] = useState('');
 
@@ -177,20 +180,12 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
   const fetchInstanceTypes = useCallback(async () => {
     setInstanceTypesLoading(true);
     try {
-      const response = await fetch('/api/cluster/cluster-available-instance');
-      const data = await response.json();
-
-      if (data.success) {
-        setInstanceTypes({
-          hyperpod: data.data.hyperpod || [],
-          karpenterHyperPod: data.data.karpenterHyperPod || []
-        });
-        console.log('Instance types loaded:', data.data);
-      } else {
-        console.error('Failed to fetch instance types:', data.error);
-      }
+      const { hyperpod, karpenterHyperPod } = await fetchAvailableInstanceTypes();
+      setInstanceTypes({ hyperpod, karpenterHyperPod });
+      setInstanceTypesError(null);
     } catch (error) {
       console.error('Error fetching instance types:', error);
+      setInstanceTypesError(error.message);
     } finally {
       setInstanceTypesLoading(false);
     }
@@ -535,6 +530,7 @@ const ManagedInferencePanel = ({ engine = 'vllm' }) => {
           </Col>
         </Row>
 
+        <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError} />
         <Row gutter={16}>
           <Col span={24}>
             <Form.Item

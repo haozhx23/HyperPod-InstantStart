@@ -35,14 +35,7 @@ router.get('/cluster/hyperpod-karpenter/resources', async (req, res) => {
     });
   } catch (error) {
     console.error('Error getting HyperPod Karpenter resources:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message,
-      data: {
-        nodeClasses: [],
-        nodePools: []
-      }
-    });
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
@@ -126,6 +119,7 @@ router.post('/cluster/hyperpod-karpenter/install', async (req, res) => {
 router.get('/cluster/hyperpod-karpenter/status', async (req, res) => {
   try {
     const activeCluster = clusterManager.getActiveCluster();
+    if (!activeCluster) return res.status(400).json({ success: false, error: 'No active cluster found' });
     const status = await HyperPodKarpenterInstaller.getInstallationStatus(activeCluster);
 
     res.json({
@@ -134,11 +128,7 @@ router.get('/cluster/hyperpod-karpenter/status', async (req, res) => {
     });
   } catch (error) {
     console.error('Error getting HyperPod Karpenter status:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message,
-      data: { installed: false }
-    });
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 

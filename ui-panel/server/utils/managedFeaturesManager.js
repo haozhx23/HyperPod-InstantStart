@@ -1,5 +1,7 @@
 const { execAsync } = require('./exec');
 const { runAws } = require('./awsCli');
+const { runKubectl } = require('./kubectl');
+const { getAddonStatus, toFeatureStatus, requireKnownStatus } = require('./eksAddons');
 const fs = require('fs');
 const path = require('path');
 const InferenceOperatorManager = require('./inferenceOperatorManager');
@@ -78,6 +80,7 @@ class ManagedFeaturesManager {
         : { enabled: false, configMode: 'default', irsa: tieredStorageIRSA },
       inferenceOperator: {
         enabled: inferenceOpStatus.installed,
+        status: inferenceOpStatus.addonStatus,
         iamRoles: inferenceOpStatus.iamRoles
       },
       trainingOperator: {
@@ -113,21 +116,18 @@ class ManagedFeaturesManager {
    * 获取 cert-manager 状态（快速版，接受预解析参数）
    */
   async _getCertManagerStatusFast(eksClusterName, region) {
+    if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
+    // 1. 检查 EKS addon
+    const status = await getAddonStatus(eksClusterName, region, 'cert-manager');
+    if (status !== 'NOT_FOUND') return toFeatureStatus(status);
+    // 2. Fallback: kubectl 检测（覆盖 Helm/HyperPod Space 等非 addon 安装方式）
     try {
-      if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
-      // 1. 检查 EKS addon
-      const cmd = `aws eks describe-addon --cluster-name ${eksClusterName} --addon-name cert-manager --region ${region} --query "addon.status" --output text 2>/dev/null || echo "NOT_FOUND"`;
-      const { stdout } = await execAsync(cmd);
-      const status = stdout.trim();
-      if (status !== 'NOT_FOUND') return { installed: status === 'ACTIVE', status };
-      // 2. Fallback: kubectl 检测（覆盖 Helm/HyperPod Space 等非 addon 安装方式）
-      const { stdout: pods } = await execAsync('kubectl get pods -n cert-manager --field-selector=status.phase=Running --no-headers 2>/dev/null || echo ""');
-      if (pods.trim() && pods.includes('cert-manager')) {
-        return { installed: true, status: 'ACTIVE (non-addon)' };
-      }
-      return { installed: false, status: 'NOT_FOUND' };
+      const pods = await runKubectl(['get', 'pods', '-n', 'cert-manager', '--field-selector=status.phase=Running', '--no-headers']);
+      return pods.includes('cert-manager')
+        ? { installed: true, status: 'ACTIVE (non-addon)' }
+        : { installed: false, status: 'NOT_FOUND' };
     } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
+      return toFeatureStatus('UNKNOWN');
     }
   }
 
@@ -135,15 +135,8 @@ class ManagedFeaturesManager {
    * 获取 Training Operator 状态（快速版，接受预解析参数）
    */
   async _getTrainingOperatorStatusFast(eksClusterName, region) {
-    try {
-      if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
-      const cmd = `aws eks describe-addon --cluster-name ${eksClusterName} --addon-name amazon-sagemaker-hyperpod-training-operator --region ${region} --query "addon.status" --output text 2>/dev/null || echo "NOT_FOUND"`;
-      const { stdout } = await execAsync(cmd);
-      const status = stdout.trim();
-      return { installed: status === 'ACTIVE', status };
-    } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
-    }
+    if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
+    return toFeatureStatus(await getAddonStatus(eksClusterName, region, 'amazon-sagemaker-hyperpod-training-operator'));
   }
 
   /**
@@ -157,9 +150,9 @@ class ManagedFeaturesManager {
         path.join(this.clusterManager.getClusterDir(activeClusterName), 'metadata', 'cluster_info.json'), 'utf8'
       ));
       const eksClusterName = clusterInfo.eksCluster?.name;
-      return this._getTrainingOperatorStatusFast(eksClusterName, region);
+      return await this._getTrainingOperatorStatusFast(eksClusterName, region);
     } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
+      return toFeatureStatus('UNKNOWN');
     }
   }
 
@@ -343,6 +336,8 @@ class ManagedFeaturesManager {
    * 更新 Inference Operator
    */
   async _updateInferenceOperator(inferenceOperator) {
+    const { addonStatus } = await this.inferenceOpManager.checkStatus();
+    requireKnownStatus(addonStatus, 'HyperPod Inference Operator');
     if (inferenceOperator.enabled) {
       // 安装
       return await this.inferenceOpManager.install();
@@ -637,7 +632,7 @@ class ManagedFeaturesManager {
         const roleName = meta.roleName;
         const policyName = `SageMakerHyperPodKarpenterPolicy-${clusterTag}`;
         const { getCurrentAccountId } = require('./awsHelpers');
-        const accountId = getCurrentAccountId();
+        const accountId = await getCurrentAccountId();
         const policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
 
         // detach + delete policy, then delete role
@@ -689,6 +684,7 @@ class ManagedFeaturesManager {
     if (!eksClusterName) throw new Error('EKS cluster not found');
 
     const currentStatus = await this._getTrainingOperatorStatus();
+    requireKnownStatus(currentStatus.status, 'HyperPod Training Operator');
 
     if (trainingOperator.enabled && !currentStatus.installed) {
       // 安装 Training Operator
@@ -707,6 +703,7 @@ class ManagedFeaturesManager {
   async _installTrainingOperator(eksClusterName, region, configDir) {
     // 检查 cert-manager 是否 ACTIVE；缺失则自动补装（对齐 Inference Operator 行为，也对齐 SageMaker Console Quick Install）
     const certStatus = await this._getCertManagerStatusFast(eksClusterName, region);
+    requireKnownStatus(certStatus.status, 'cert-manager');
     if (!certStatus.installed) {
       console.log('[TrainingOperator] cert-manager not installed, auto-installing as dependency...');
       await this._installCertManager(eksClusterName, region);
@@ -749,6 +746,7 @@ class ManagedFeaturesManager {
     if (!eksClusterName) throw new Error('EKS cluster not found');
 
     const currentStatus = await this._getCertManagerStatusFast(eksClusterName, region);
+    requireKnownStatus(currentStatus.status, 'cert-manager');
 
     if (certManager.enabled && !currentStatus.installed) {
       return await this._installCertManager(eksClusterName, region);
@@ -810,15 +808,8 @@ class ManagedFeaturesManager {
    * 获取 FSx CSI Driver 状态（快速版）
    */
   async _getFsxCsiDriverStatusFast(eksClusterName, region) {
-    try {
-      if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
-      const cmd = `aws eks describe-addon --cluster-name ${eksClusterName} --addon-name aws-fsx-csi-driver --region ${region} --query "addon.status" --output text 2>/dev/null || echo "NOT_FOUND"`;
-      const { stdout } = await execAsync(cmd);
-      const status = stdout.trim();
-      return { installed: status === 'ACTIVE', status };
-    } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
-    }
+    if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
+    return toFeatureStatus(await getAddonStatus(eksClusterName, region, 'aws-fsx-csi-driver'));
   }
 
   /**
@@ -832,9 +823,9 @@ class ManagedFeaturesManager {
         path.join(this.clusterManager.getClusterDir(activeClusterName), 'metadata', 'cluster_info.json'), 'utf8'
       ));
       const eksClusterName = clusterInfo.eksCluster?.name;
-      return this._getFsxCsiDriverStatusFast(eksClusterName, region);
+      return await this._getFsxCsiDriverStatusFast(eksClusterName, region);
     } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
+      return toFeatureStatus('UNKNOWN');
     }
   }
 
@@ -851,6 +842,7 @@ class ManagedFeaturesManager {
     if (!eksClusterName) throw new Error('EKS cluster not found');
 
     const currentStatus = await this._getFsxCsiDriverStatus();
+    requireKnownStatus(currentStatus.status, 'FSx CSI Driver');
 
     if (fsxCsiDriver.enabled && !currentStatus.installed) {
       return await this._installFsxCsiDriver(eksClusterName, region, configDir);
@@ -921,9 +913,7 @@ class ManagedFeaturesManager {
     try {
       if (!eksClusterName) return { installed: false, status: 'NOT_FOUND' };
       // 1. 优先查 helm release
-      const { stdout: helmJson } = await execAsync(
-        `helm list -n kuberay-operator --output json 2>/dev/null || echo "[]"`
-      );
+      const { stdout: helmJson } = await execAsync('helm list -n kuberay-operator --output json');
       const releases = JSON.parse(helmJson.trim() || '[]');
       const release = releases.find(r => r.name === 'kuberay-operator');
       if (release) {
@@ -933,15 +923,14 @@ class ManagedFeaturesManager {
         };
       }
       // 2. Fallback: kubectl 检测（覆盖非 helm 的历史安装）
-      const { stdout: dep } = await execAsync(
-        `kubectl get deployment -n kuberay-operator kuberay-operator --no-headers 2>/dev/null || echo ""`
-      );
-      if (dep.trim() && dep.includes('kuberay-operator')) {
+      const dep = await runKubectl(['get', 'deployment', '-n', 'kuberay-operator', 'kuberay-operator', '--no-headers', '--ignore-not-found']);
+      if (dep.includes('kuberay-operator')) {
         return { installed: true, status: 'ACTIVE (non-helm)' };
       }
       return { installed: false, status: 'NOT_FOUND' };
     } catch (error) {
-      return { installed: false, status: 'NOT_FOUND' };
+      console.error('Cannot read the KubeRay Operator status:', error.message);
+      return toFeatureStatus('UNKNOWN');
     }
   }
 
@@ -958,6 +947,7 @@ class ManagedFeaturesManager {
     if (!eksClusterName) throw new Error('EKS cluster not found');
 
     const currentStatus = await this._getKuberayOperatorStatusFast(eksClusterName, region);
+    requireKnownStatus(currentStatus.status, 'KubeRay Operator');
 
     if (kuberay.enabled && !currentStatus.installed) {
       return await this._installKuberayOperator(eksClusterName, region);

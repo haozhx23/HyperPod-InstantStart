@@ -15,8 +15,9 @@ const express = require('express');
 const router = express.Router();
 const fs = require('fs-extra');
 const path = require('path');
-const { execSync, execAsync } = require('./utils/exec');
-const { execFileSync } = require('child_process');
+const { runKubectl } = require('./utils/kubectl');
+const { runAws } = require('./utils/awsCli');
+const { describeHyperPodCluster } = require('./utils/awsHelpers');
 const { collectInvalid, collectPresent, rejectInvalid } = require('./utils/validateInput');
 
 // 依赖模块
@@ -38,6 +39,8 @@ const {
 
 // 常量
 const MANAGED_CLUSTERS_DIR = path.join(__dirname, '../managed_clusters_info');
+// 创建失败后留下的 stack 只能删掉重建，这些状态下没有别的操作可做
+const FAILED_STACK_STATUSES = ['CREATE_FAILED', 'ROLLBACK_COMPLETE', 'ROLLBACK_FAILED', 'DELETE_FAILED'];
 // 节点 reboot / replace / delete 是一次 AWS API 调用，正常几秒返回。超时后 CLI 被杀，
 // 但请求可能已经被 SageMaker 受理，所以报错时不能说"失败"。
 const NODE_OP_TIMEOUT_MS = 60000;
@@ -151,17 +154,38 @@ function markHyperPodCreationFailed(clusterTag, error) {
   });
 }
 
-/** 删除创建时写入的 hyperpod-config.json（见 clusterManager.saveHyperPodConfig），避免残留影响下次创建 */
-function removeHyperPodConfig(clusterTag) {
+/** HyperPod 集群已经不存在：清掉元数据里的记录，否则再次创建会一直报“已存在” */
+function clearHyperPodMetadata(clusterTag) {
+  const metadataDir = clusterManager.getClusterMetadataDir(clusterTag);
+  const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
+  const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
+  delete clusterInfo.hyperPodCluster;
+  clusterInfo.lastModified = new Date().toISOString();
+  fs.writeFileSync(clusterInfoPath, JSON.stringify(clusterInfo, null, 2));
+  fs.removeSync(path.join(metadataDir, 'hyperpod-config.json'));
+
+  require('./utils/envInjector').updateClusterEnvFile(clusterTag);
+  console.log(`Removed HyperPod metadata of ${clusterTag}`);
+}
+
+/** @throws 查询失败（凭证过期等），这时不能当成不存在 */
+async function hyperPodClusterExists(clusterName, region) {
   try {
-    fs.removeSync(path.join(clusterManager.getClusterMetadataDir(clusterTag), 'hyperpod-config.json'));
+    await runAws(['sagemaker', 'describe-cluster', '--cluster-name', clusterName, '--region', region], { timeout: 30000 });
+    return true;
   } catch (error) {
-    console.warn(`Failed to cleanup hyperpod-config.json: ${error.message}`);
+    if (error.message.includes('ResourceNotFound')) return false;
+    throw error;
   }
 }
 
+/** 集群登记之后的依赖配置，可以重复执行 */
+function configureHyperPodDependencies(clusterTag) {
+  return HyperPodDependencyManager.configureHyperPodDependencies(clusterTag, clusterManager);
+}
+
 /**
- * 注册已完成的 HyperPod 集群
+ * 把建好的 HyperPod 集群写入元数据。任何一步失败都抛错，调用方保留创建记录，下次再试。
  * @param {string} clusterTag
  * @param {string} stackName 创建记录里的 HyperPod stack 名
  */
@@ -209,9 +233,7 @@ async function registerCompletedHyperPod(clusterTag, stackName) {
     }
 
     // 获取 HyperPod 集群详细信息
-    const hpCmd = `aws sagemaker describe-cluster --cluster-name ${hyperPodClusterName} --region ${region} --output json`;
-    const hpResult = await execAsync(hpCmd);
-    const hpData = JSON.parse(hpResult.stdout);
+    const hpData = await describeHyperPodCluster(hyperPodClusterName, region);
     hpData.source = 'ui-created';
 
     clusterInfo.hyperPodCluster = hpData;
@@ -224,10 +246,6 @@ async function registerCompletedHyperPod(clusterTag, stackName) {
     const EnvInjector = require('./utils/envInjector');
     EnvInjector.updateClusterEnvFile(clusterTag);
     console.log(`Updated cluster_envs with HyperPod variables for ${clusterTag}`);
-
-    // 配置 HyperPod 依赖（此时 cluster_envs 已包含所需变量）
-    await HyperPodDependencyManager.configureHyperPodDependencies(clusterTag, clusterManager);
-
   } catch (error) {
     console.error('Error registering completed HyperPod:', error);
     throw error;
@@ -287,11 +305,14 @@ router.post('/create-hyperpod', async (req, res) => {
     if (existingClusterInfo?.hyperPodCluster) {
       const hpStatus = existingClusterInfo.hyperPodCluster.ClusterStatus;
       const hpName = existingClusterInfo.hyperPodCluster.ClusterName;
-      console.warn(`HyperPod cluster already exists: ${hpName} (${hpStatus})`);
-      return res.status(400).json({
-        success: false,
-        error: `HyperPod cluster '${hpName}' already exists (status: ${hpStatus}). Delete it first before creating a new one.`
-      });
+      if (await hyperPodClusterExists(hpName, existingClusterInfo.region)) {
+        console.warn(`HyperPod cluster already exists: ${hpName} (${hpStatus})`);
+        return res.status(400).json({
+          success: false,
+          error: `HyperPod cluster '${hpName}' already exists (status: ${hpStatus}). Delete it first before creating a new one.`
+        });
+      }
+      clearHyperPodMetadata(activeCluster);
     }
 
     // ⭐ 创建 HyperPod 前，先更新 cluster_envs（读取用户可能设置的 S3/Role）
@@ -306,7 +327,7 @@ router.post('/create-hyperpod', async (req, res) => {
     // 检查 kubectl 连通性
     try {
       console.log('Testing kubectl connectivity...');
-      const kubectlResult = execSync('kubectl cluster-info', { encoding: 'utf8', timeout: 15000 });
+      const kubectlResult = await runKubectl(['cluster-info'], { timeout: 15000 });
       console.log('kubectl cluster-info result:', kubectlResult);
     } catch (error) {
       console.error('kubectl connectivity test failed:', error.message);
@@ -349,9 +370,7 @@ router.post('/create-hyperpod', async (req, res) => {
     }
 
     // 获取可用区 ID
-    const azCommand = `aws ec2 describe-availability-zones --region ${region} --query "AvailabilityZones[?ZoneName=='${userConfig.availabilityZone}'].ZoneId" --output text`;
-    const azResult = execSync(azCommand, { encoding: 'utf8' });
-    const availabilityZoneId = azResult.trim();
+    const availabilityZoneId = await NetworkManager.getAzId(userConfig.availabilityZone, region);
 
     // 确保目标 AZ 有 Public Subnet
     // 注释掉自动创建，避免 CIDR 冲突问题
@@ -376,12 +395,48 @@ router.post('/create-hyperpod', async (req, res) => {
     //   });
     // }
 
-    // 验证必需的基础设施信息
+    // 验证必需的基础设施信息（写入创建记录之前完成所有校验）
     if (!eksInfrastructureInfo.VPC_ID || !eksInfrastructureInfo.SECURITY_GROUP_ID) {
       return res.status(400).json({
         success: false,
         error: 'Missing required EKS infrastructure information (VPC or Security Group)'
       });
+    }
+
+    // 记录创建状态。先清掉上一次失败的记录，避免它的 error 等字段留下来
+    updateCreatingHyperPodStatus(activeCluster, 'COMPLETED');
+    updateCreatingHyperPodStatus(activeCluster, {
+      type: 'hyperpod',
+      status: 'IN_PROGRESS',
+      phase: 'CREATING_STACK',
+      stackName: hyperPodStackName,
+      region: region,
+      createdAt: new Date().toISOString()
+    });
+
+    // 之前的创建可能留下同名 stack
+    const { stackStatus: existingStatus } = await CloudFormationManager.getStackStatus(hyperPodStackName, region);
+    if (existingStatus === 'CREATE_COMPLETE') {
+      if (!(await hyperPodClusterExists(hyperPodClusterName, region))) {
+        // 不自动删：stack 里还有 S3 桶和 IAM role，可能仍在使用
+        throw new Error(
+          `The HyperPod cluster of CloudFormation stack ${hyperPodStackName} no longer exists, but the stack is still there. ` +
+          'Back up its S3 bucket if you need the data, delete the stack in the CloudFormation console, then try again.'
+        );
+      }
+      // 集群已经建好，只是没有登记成功。交给定时检查登记，不再创建
+      updateCreatingHyperPodStatus(activeCluster, { phase: 'WAITING_FOR_STACK' });
+      return res.json({
+        success: true,
+        stackName: hyperPodStackName,
+        message: 'The CloudFormation stack is already complete; the existing HyperPod cluster is being registered'
+      });
+    }
+    if (FAILED_STACK_STATUSES.includes(existingStatus)) {
+      console.log(`Deleting failed stack ${hyperPodStackName} (${existingStatus}) before creating it again`);
+      await CloudFormationManager.deleteStackAndWait(hyperPodStackName, region);
+    } else if (existingStatus !== 'NOT_FOUND') {
+      throw new Error(`CloudFormation stack ${hyperPodStackName} already exists (${existingStatus}). Wait until it finishes, then try again.`);
     }
 
     // 确保 compute subnet 存在（统一链路：与 addInstanceGroup 共用 ensureComputeSubnet）
@@ -397,17 +452,6 @@ router.post('/create-hyperpod', async (req, res) => {
       computeSubnetId = subnetResult.subnetId;
       console.log(`Using compute subnet: ${computeSubnetId} (created: ${subnetResult.created})`);
     }
-
-    // 记录创建状态。先清掉上一次失败的记录，避免它的 error 等字段留下来
-    updateCreatingHyperPodStatus(activeCluster, 'COMPLETED');
-    updateCreatingHyperPodStatus(activeCluster, {
-      type: 'hyperpod',
-      status: 'IN_PROGRESS',
-      phase: 'CREATING_STACK',
-      stackName: hyperPodStackName,
-      region: region,
-      createdAt: new Date().toISOString()
-    });
 
     // 用 API 创建 HyperPod 前，EKS 上必须已有 HyperPod Helm chart。基础组件也在这里补齐：
     // 导入的裸 EKS 从没装过；面板新建的集群如果创建完成时的后台安装失败，这里重试。
@@ -506,7 +550,11 @@ router.delete('/:clusterTag/hyperpod', async (req, res) => {
     const stackName = hyperPodConfig.hyperPodCluster.stackName;
     const region = hyperPodConfig.hyperPodCluster.region;
 
-    // 记录删除状态
+    // 使用 AWS CLI 删除 CloudFormation Stack
+    await runAws(['cloudformation', 'delete-stack', '--stack-name', stackName, '--region', region], { timeout: 30000 });
+
+    // 记录删除状态。删除请求被 AWS 接受后才写：提前写的话，请求失败会让集群一直显示“删除中”
+    updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
     updateCreatingHyperPodStatus(clusterTag, {
       type: 'hyperpod',
       status: 'DELETING',
@@ -515,11 +563,6 @@ router.delete('/:clusterTag/hyperpod', async (req, res) => {
       region: region,
       deletedAt: new Date().toISOString()
     });
-
-    // 使用 AWS CLI 删除 CloudFormation Stack
-    execFileSync('aws', [
-      'cloudformation', 'delete-stack', '--stack-name', stackName, '--region', region,
-    ], { encoding: 'utf8', timeout: 30000 });
 
     // WebSocket 广播删除开始
     broadcast({
@@ -573,9 +616,7 @@ router.put('/hyperpod/instances/:name/scale', async (req, res) => {
     const hpClusterName = clusterInfo.hyperPodCluster.ClusterName;
 
     // 动态获取当前实例组的完整配置
-    const getCmd = `aws sagemaker describe-cluster --cluster-name ${hpClusterName} --region ${region}`;
-    const getResult = await execAsync(getCmd);
-    const clusterData = JSON.parse(getResult.stdout);
+    const clusterData = await describeHyperPodCluster(hpClusterName, region);
 
     // 找到要更新的实例组
     const instanceGroup = clusterData.InstanceGroups.find(ig => ig.InstanceGroupName === name);
@@ -587,12 +628,12 @@ router.put('/hyperpod/instances/:name/scale', async (req, res) => {
     const updateInstanceGroup = cleanInstanceGroupForUpdate(instanceGroup);
     updateInstanceGroup.InstanceCount = targetCount;
 
-    const cmd = `aws sagemaker update-cluster --cluster-name ${hpClusterName} --instance-groups '${JSON.stringify(updateInstanceGroup)}' --region ${region}`;
-
-    console.log('Executing HyperPod scaling command:', cmd);
     console.log('Update instance group object:', JSON.stringify(updateInstanceGroup, null, 2));
 
-    await execAsync(cmd);
+    await runAws([
+      'sagemaker', 'update-cluster', '--cluster-name', hpClusterName,
+      '--instance-groups', JSON.stringify(updateInstanceGroup), '--region', region,
+    ]);
 
     // WebSocket 通知
     broadcast({
@@ -633,10 +674,7 @@ router.get('/hyperpod/instance-group-status', async (req, res) => {
     if (!clusterName || !info.region) {
       return res.status(400).json({ success: false, error: 'HyperPod cluster metadata not found' });
     }
-    const { stdout } = await execAsync(
-      `aws sagemaker describe-cluster --cluster-name ${clusterName} --region ${info.region} --output json`
-    );
-    const data = JSON.parse(stdout);
+    const data = await describeHyperPodCluster(clusterName, info.region);
     const groups = (data.InstanceGroups || []).filter(group => !name || group.InstanceGroupName === name);
     if (name && !groups.length) {
       return res.status(404).json({ success: false, error: `Instance group ${name} not found` });
@@ -707,9 +745,7 @@ router.post('/hyperpod/add-instance-group', async (req, res) => {
     const hyperPodCluster = clusterInfo.hyperPodCluster;
 
     // 获取现有集群的详细信息
-    const describeCmd = `aws sagemaker describe-cluster --cluster-name ${hyperPodCluster.ClusterName} --region ${region} --output json`;
-    const describeResult = await execAsync(describeCmd);
-    const clusterData = JSON.parse(describeResult.stdout);
+    const clusterData = await describeHyperPodCluster(hyperPodCluster.ClusterName, region);
 
     // 构建新的实例组配置
     const newInstanceGroup = {
@@ -742,10 +778,10 @@ router.post('/hyperpod/add-instance-group', async (req, res) => {
     // Compute Subnet 选择优先级：用户指定 > 自动检测已存在 > 自动创建
     {
       const vpcId = clusterData.VpcConfig?.Subnets?.[0] ?
-        (() => {
-          const subnetCmd = `aws ec2 describe-subnets --region ${region} --subnet-ids ${clusterData.VpcConfig.Subnets[0]} --query "Subnets[0].VpcId" --output text`;
-          return execSync(subnetCmd, { encoding: 'utf8' }).trim();
-        })() : clusterInfo.cloudFormation?.outputs?.OutputVpcId;
+        (await runAws([
+          'ec2', 'describe-subnets', '--region', region, '--subnet-ids', clusterData.VpcConfig.Subnets[0],
+          '--query', 'Subnets[0].VpcId', '--output', 'text',
+        ])).trim() : clusterInfo.cloudFormation?.outputs?.OutputVpcId;
 
       const securityGroupId = clusterData.VpcConfig?.SecurityGroupIds?.[0] ||
                              clusterInfo.eksCluster?.securityGroupId;
@@ -797,10 +833,9 @@ router.post('/hyperpod/add-instance-group', async (req, res) => {
     fs.writeFileSync(tempConfigPath, JSON.stringify(instanceGroupConfig, null, 2));
 
     // 调用 AWS CLI 添加实例组
-    const addCmd = `aws sagemaker update-cluster --cli-input-json file://${tempConfigPath} --region ${region}`;
-    const addResult = await execAsync(addCmd);
+    const addResult = await runAws(['sagemaker', 'update-cluster', '--cli-input-json', `file://${tempConfigPath}`, '--region', region]);
 
-    console.log('Instance group addition result:', addResult.stdout);
+    console.log('Instance group addition result:', addResult);
 
     res.json({
       success: true,
@@ -830,7 +865,7 @@ router.post('/hyperpod/delete-instance-group', async (req, res) => {
   try {
     const { instanceGroupName } = req.body;
 
-    // 进 `aws sagemaker update-cluster --instance-groups-to-delete ${instanceGroupName}`（无引号）
+    // 进 `aws sagemaker update-cluster --instance-groups-to-delete <instanceGroupName>`，不能是选项
     const problems = collectInvalid([['instanceGroupName', instanceGroupName, 'token', { maxLength: 63 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /hyperpod/delete-instance-group');
 
@@ -864,10 +899,12 @@ router.post('/hyperpod/delete-instance-group', async (req, res) => {
     // 启用了 new subnet 的用户需自行维护这些 subnet。
 
     // 调用 AWS CLI 删除实例组
-    const deleteCmd = `aws sagemaker update-cluster --cluster-name ${hyperPodCluster.ClusterName} --instance-groups-to-delete ${instanceGroupName} --region ${region}`;
-    const deleteResult = await execAsync(deleteCmd);
+    const deleteResult = await runAws([
+      'sagemaker', 'update-cluster', '--cluster-name', hyperPodCluster.ClusterName,
+      '--instance-groups-to-delete', instanceGroupName, '--region', region,
+    ]);
 
-    console.log('Instance group deletion result:', deleteResult.stdout);
+    console.log('Instance group deletion result:', deleteResult);
 
     res.json({
       success: true,
@@ -909,10 +946,9 @@ router.post('/hyperpod/update-software', async (req, res) => {
     const region = clusterInfo.region;
 
     // 使用 AWS CLI 更新软件
-    const updateCmd = `aws sagemaker update-cluster-software --cluster-name "${clusterArn}" --region ${region}`;
-    const result = await execAsync(updateCmd);
+    const result = await runAws(['sagemaker', 'update-cluster-software', '--cluster-name', clusterArn, '--region', region]);
 
-    console.log('Update software result:', result.stdout);
+    console.log('Update software result:', result);
 
     broadcast({
       type: 'hyperpod_software_update',
@@ -970,48 +1006,12 @@ router.get('/hyperpod-creation-status/:clusterTag', async (req, res) => {
     const problems = collectInvalid([['clusterTag', clusterTag, 'token', { maxLength: 100 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
-    const creatingClusters = getCreatingHyperPodClusters();
-    const status = creatingClusters[clusterTag];
-
-    if (!status) {
-      return res.json({ success: true, status: null });
-    }
-
-    // 正在创建 CF Stack 时跳过查询（create-stack API 可能尚未完成）；失败记录原样返回，带着原因
-    if (status.phase === 'CREATING_STACK' || status.status === 'FAILED') {
-      return res.json({ success: true, status });
-    }
-
-    // 检查 CloudFormation 状态
-    if (status.stackName && status.region) {
+    // 只读：记录由定时检查（hyperPodCreationMonitor.js）维护，这里只补上当前的 stack 状态
+    const status = getCreatingHyperPodClusters()[clusterTag] || null;
+    if (status && ['WAITING_FOR_STACK', 'DELETING_STACK'].includes(status.phase)) {
       try {
-        const checkCmd = `aws cloudformation describe-stacks --stack-name ${status.stackName} --region ${status.region} --query 'Stacks[0].StackStatus' --output text`;
-        const stackStatus = execSync(checkCmd, { encoding: 'utf8', timeout: 10000 }).trim();
-
-        if (stackStatus === 'CREATE_COMPLETE') {
-          status.cfStatus = 'CREATE_COMPLETE';
-          return res.json({ success: true, status: { ...status, cfStatus: 'CREATE_COMPLETE' } });
-        } else if (stackStatus.includes('FAILED') || stackStatus.includes('ROLLBACK') || stackStatus.includes('DELETE')) {
-          console.log(`Auto-cleaning failed HyperPod creation: ${clusterTag}, status: ${stackStatus}`);
-          updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-
-          broadcast({
-            type: 'hyperpod_creation_failed',
-            status: 'error',
-            message: `HyperPod creation failed and cleaned up: ${stackStatus}`,
-            clusterTag: clusterTag
-          });
-
-          return res.json({ success: true, status: null });
-        }
-
-        status.cfStatus = stackStatus;
+        status.cfStatus = (await CloudFormationManager.getStackStatus(status.stackName, status.region)).stackStatus;
       } catch (error) {
-        if (error.message.includes('does not exist')) {
-          console.log(`Auto-cleaning non-existent HyperPod stack: ${clusterTag}`);
-          updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-          return res.json({ success: true, status: null });
-        }
         console.error(`Error checking CloudFormation status: ${error.message}`);
       }
     }
@@ -1083,7 +1083,7 @@ router.post('/hyperpod/node/reboot', async (req, res) => {
   try {
     const { nodeId } = req.body;
 
-    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids ${instanceId}`（无引号）
+    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids <instanceId>`，不能是选项
     const problems = collectInvalid([['nodeId', nodeId, 'token', { maxLength: 128 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
@@ -1118,9 +1118,9 @@ router.post('/hyperpod/node/reboot', async (req, res) => {
     const region = clusterInfo.region;
 
     // 使用 SageMaker API 触发 reboot
-    const cmd = `aws sagemaker batch-reboot-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
-
-    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
+    const result = await runAws([
+      'sagemaker', 'batch-reboot-cluster-nodes', '--cluster-name', hpClusterName, '--node-ids', instanceId, '--region', region,
+    ], { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Reboot API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1166,7 +1166,7 @@ router.post('/hyperpod/node/replace', async (req, res) => {
   try {
     const { nodeId } = req.body;
 
-    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids ${instanceId}`（无引号）
+    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids <instanceId>`，不能是选项
     const problems = collectInvalid([['nodeId', nodeId, 'token', { maxLength: 128 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
@@ -1201,9 +1201,9 @@ router.post('/hyperpod/node/replace', async (req, res) => {
     const region = clusterInfo.region;
 
     // 使用 SageMaker API 触发 replace
-    const cmd = `aws sagemaker batch-replace-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
-
-    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
+    const result = await runAws([
+      'sagemaker', 'batch-replace-cluster-nodes', '--cluster-name', hpClusterName, '--node-ids', instanceId, '--region', region,
+    ], { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Replace API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1249,7 +1249,7 @@ router.post('/hyperpod/node/delete', async (req, res) => {
   try {
     const { nodeId } = req.body;
 
-    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids ${instanceId}`（无引号）
+    // nodeId 去掉 `hyperpod-` 前缀后进 `aws sagemaker batch-*-cluster-nodes --node-ids <instanceId>`，不能是选项
     const problems = collectInvalid([['nodeId', nodeId, 'token', { maxLength: 128 }]]);
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
@@ -1284,9 +1284,9 @@ router.post('/hyperpod/node/delete', async (req, res) => {
     const region = clusterInfo.region;
 
     // 使用 SageMaker API 删除节点
-    const cmd = `aws sagemaker batch-delete-cluster-nodes --cluster-name ${hpClusterName} --node-ids ${instanceId} --region ${region}`;
-
-    const { stdout: result } = await execAsync(cmd, { timeout: NODE_OP_TIMEOUT_MS });
+    const result = await runAws([
+      'sagemaker', 'batch-delete-cluster-nodes', '--cluster-name', hpClusterName, '--node-ids', instanceId, '--region', region,
+    ], { timeout: NODE_OP_TIMEOUT_MS });
     console.log('Delete API result:', result);
 
     const apiResult = JSON.parse(result);
@@ -1336,8 +1336,9 @@ module.exports = {
   getCreatingHyperPodClusters,
   updateCreatingHyperPodStatus,
   markHyperPodCreationFailed,
-  removeHyperPodConfig,
+  clearHyperPodMetadata,
   registerCompletedHyperPod,
+  configureHyperPodDependencies,
 
   // 导出扩展点函数
   shouldUseThreadsPerCore2

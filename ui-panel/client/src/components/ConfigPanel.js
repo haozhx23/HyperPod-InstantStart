@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import { selectDeploymentStatus } from '../store/selectors';
 import { clearDeploymentStatus } from '../store/slices/webSocketSlice';
 import resourceEventBus from '../utils/resourceEventBus';
+import { fetchAvailableInstanceTypes } from '../utils/hyperPodInstanceTypes';
 import {
   Form,
   Input,
@@ -33,6 +34,7 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 
 const { TextArea } = Input;
 const { Option, OptGroup } = Select;
@@ -53,6 +55,7 @@ const ConfigPanel = () => {
     karpenterHyperPod: []  // 新增：Karpenter HyperPod 实例类型
   });
   const [instanceTypesLoading, setInstanceTypesLoading] = useState(false);
+  const [instanceTypesError, setInstanceTypesError] = useState(null);
 
   // Docker镜像预设选项 - 使用useMemo避免重新创建导致焦点丢失
   // 固定版本号而不用 latest：latest 会随上游发布漂移（SGLang 1.0 曾让 latest 去掉了旧 router）
@@ -105,17 +108,11 @@ const ConfigPanel = () => {
   const fetchInstanceTypes = useCallback(async () => {
     setInstanceTypesLoading(true);
     try {
-      const response = await fetch('/api/cluster/cluster-available-instance');
-      const data = await response.json();
-
-      if (data.success) {
-        setInstanceTypes(data.data);
-        console.log('Instance types loaded:', data.data);
-      } else {
-        console.error('Failed to fetch instance types:', data.error);
-      }
+      setInstanceTypes(await fetchAvailableInstanceTypes());
+      setInstanceTypesError(null);
     } catch (error) {
       console.error('Error fetching instance types:', error);
+      setInstanceTypesError(error.message);
     } finally {
       setInstanceTypesLoading(false);
     }
@@ -445,6 +442,7 @@ const ConfigPanel = () => {
         </Col>
       </Row>
 
+      <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError} />
       <Row gutter={16}>
         <Col span={24}>
           <Form.Item

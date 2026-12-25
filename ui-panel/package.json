@@ -16,6 +16,9 @@
     "roots": [
       "<rootDir>/server"
     ],
+    "setupFiles": [
+      "<rootDir>/server/__tests__/setup/noRealClis.js"
+    ],
     "testMatch": [
       "**/__tests__/**/*.test.js"
     ]

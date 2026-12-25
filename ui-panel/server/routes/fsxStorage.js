@@ -28,7 +28,7 @@ function initialize(deps) {
 // FSx存储管理API
 router.get('/fsx-storages', async (req, res) => {
   const result = await fsxStorageManager.getStorages();
-  res.json(result);
+  res.status(result.success ? 200 : 500).json(result);
 });
 
 router.post('/fsx-storages', async (req, res) => {

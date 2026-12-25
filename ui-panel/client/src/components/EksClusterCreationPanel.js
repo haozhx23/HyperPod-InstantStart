@@ -15,7 +15,8 @@ import {
   Row,
   Col,
   Collapse,
-  Spin
+  Spin,
+  Modal
 } from 'antd';
 import {
   CloudServerOutlined,
@@ -54,8 +55,8 @@ const EksClusterCreationPanel = () => {
         console.log('🔍 Found EKS clusters:', creatingEksClusters);
         
         if (creatingEksClusters.length > 0) {
-          // 取第一个创建中的集群（通常只有一个）
-          const [clusterTag, clusterInfo] = creatingEksClusters[0];
+          // 通常只有一个；失败的记录会保留到用户清理，所以优先取正在创建的
+          const [clusterTag, clusterInfo] = creatingEksClusters.find(([, info]) => info.status !== 'FAILED') || creatingEksClusters[0];
           
           console.log('✅ Restoring cluster:', clusterTag, clusterInfo);
           
@@ -66,6 +67,8 @@ const EksClusterCreationPanel = () => {
             stackId: clusterInfo.stackId,
             region: clusterInfo.region,
             currentStackStatus: clusterInfo.currentStackStatus,
+            error: clusterInfo.error,
+            registrationError: clusterInfo.registrationError,
             logs: t('cluster.create.logRestored')
           };
           
@@ -121,6 +124,9 @@ const EksClusterCreationPanel = () => {
         // 更新UI状态显示当前阶段
         setCreationStatus(prev => ({
           ...prev,
+          status: clusterInfo.status,
+          error: clusterInfo.error,
+          registrationError: clusterInfo.registrationError,
           phase: clusterInfo.phase || clusterInfo.currentStackStatus,
           currentStackStatus: clusterInfo.currentStackStatus,
           lastChecked: new Date().toISOString()
@@ -128,11 +134,16 @@ const EksClusterCreationPanel = () => {
 
         console.log('🔄 Still creating, current phase:', clusterInfo.phase);
 
-      } else {
-        // 不在creating-clusters中 = 真正完成
-        console.log('✅ Cluster not in creating-clusters, fully completed');
-        setCreationStatus(prev => ({ ...prev, status: 'COMPLETED' }));
-        message.success(t('cluster.create.createdSuccess', { name: clusterTag }));
+      } else if (creatingResult.success) {
+        // 记录不在了：登记成功，或者在别的页面里取消了。以集群列表为准
+        const { clusters = [] } = await (await fetch('/api/multi-cluster/list')).json();
+        if (clusters.some(c => c.clusterTag === clusterTag)) {
+          setCreationStatus(prev => ({ ...prev, status: 'COMPLETED' }));
+          message.success(t('cluster.create.createdSuccess', { name: clusterTag }));
+        } else {
+          setCreationStatus(null);
+          message.warning(t('cluster.create.notTracked', { name: clusterTag }));
+        }
       }
 
     } catch (error) {
@@ -158,9 +169,20 @@ const EksClusterCreationPanel = () => {
   };
 
   // 取消创建
+  const confirmCancelCreation = () => {
+    Modal.confirm({
+      title: creationStatus.status === 'FAILED'
+        ? t('cluster.create.deleteFailedTitle', { name: creationStatus.clusterTag })
+        : t('cluster.create.cancelTitle', { name: creationStatus.clusterTag }),
+      content: t('cluster.create.cancelContent'),
+      okText: creationStatus.status === 'FAILED' ? t('cluster.create.deleteFailed') : t('cluster.create.cancelCreation'),
+      okType: 'danger',
+      cancelText: creationStatus.status === 'FAILED' ? t('common.action.cancel') : t('cluster.create.keepCreating'),
+      onOk: cancelCreation,
+    });
+  };
+
   const cancelCreation = async () => {
-    if (!creationStatus?.clusterTag) return;
-    
     try {
       const response = await fetch(`/api/cluster/cancel-creation/${creationStatus.clusterTag}`, {
         method: 'POST'
@@ -350,7 +372,7 @@ const EksClusterCreationPanel = () => {
   // 获取当前步骤（简化版）
   const getCurrentStep = () => {
     if (!creationStatus) return 0;
-    if (creationStatus.status === 'IN_PROGRESS') return 1;
+    if (creationStatus.status === 'IN_PROGRESS' || creationStatus.status === 'FAILED') return 1;
     if (creationStatus.status === 'COMPLETED') return 2;
     return 0;
   };
@@ -509,9 +531,9 @@ const EksClusterCreationPanel = () => {
               <Button
                 size="small"
                 danger
-                onClick={cancelCreation}
+                onClick={confirmCancelCreation}
               >
-                {t('cluster.create.cancelCreation')}
+                {creationStatus.status === 'FAILED' ? t('cluster.create.deleteFailed') : t('cluster.create.cancelCreation')}
               </Button>
             )}
           </Space>
@@ -519,6 +541,29 @@ const EksClusterCreationPanel = () => {
             {creationStatus ? (
               // 有创建状态时显示进度
               <>
+                {creationStatus.status === 'FAILED' && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    style={{ marginBottom: 16 }}
+                    message={t('cluster.create.failedTitle', { name: creationStatus.clusterTag })}
+                    description={
+                      <>
+                        <div style={{ overflowWrap: 'anywhere' }}>{creationStatus.error}</div>
+                        <div>{t('cluster.create.failedHint')}</div>
+                      </>
+                    }
+                  />
+                )}
+                {creationStatus.registrationError && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    style={{ marginBottom: 16 }}
+                    message={t('cluster.create.registrationError')}
+                    description={creationStatus.registrationError}
+                  />
+                )}
                 <Steps
                   direction="vertical"
                   size="small"
@@ -531,7 +576,7 @@ const EksClusterCreationPanel = () => {
                     },
                     {
                       title: t('cluster.create.stepStack'),
-                      status: creationStatus.status === 'IN_PROGRESS' ? 'process' : 
+                      status: { IN_PROGRESS: 'process', FAILED: 'error' }[creationStatus.status] ||
                              (getCurrentStep() > 1 ? 'finish' : 'wait'),
                       description: t('cluster.create.stepStackDesc', { name: creationStatus.stackName })
                     },

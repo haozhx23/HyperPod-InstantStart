@@ -5,7 +5,9 @@
 """
 
 import os
+from pathlib import Path
 import torch
+import torch.distributed as dist
 import argparse
 from datasets import load_dataset
 from transformers import (
@@ -64,6 +66,26 @@ def preprocess_function(examples, tokenizer, max_context_width):
         max_length=max_context_width,
         return_tensors="pt"
     )
+
+def find_resume_checkpoint(output_dir):
+    """故障重启后续训用的 checkpoint：所有 rank 都能读到的最近一个。没有时返回 None，从头训练。
+
+    只在输出目录属于本作业时续训（路径里有 HPTO 注入的 JOB_NAME）。目录由多个作业共用时，
+    找到的可能是上一个作业的结果，接着训练会几乎不训练就结束。
+    输出目录在节点本地盘上时，换过节点的 Pod 看不到以前的 checkpoint；只有一部分 rank 续训的话，
+    各 rank 的步数和权重对不上，训练会挂住或得到错误的结果，所以取各 rank 的交集。
+    """
+    job_name = os.environ.get("JOB_NAME")
+    if not job_name or job_name not in output_dir:
+        logger.info(f"输出目录 {output_dir} 的路径里没有 JOB_NAME，可能由多个作业共用，不续训")
+        return None
+    # trainer_state.json 最后写入，有它的 checkpoint 才是完整的
+    steps = {int(p.parent.name.split("-")[1]) for p in Path(output_dir).glob("checkpoint-*/trainer_state.json")}
+    if dist.is_initialized():
+        per_rank = [None] * dist.get_world_size()
+        dist.all_gather_object(per_rank, steps)
+        steps = set.intersection(*per_rank)
+    return os.path.join(output_dir, f"checkpoint-{max(steps)}") if steps else None
 
 def main():
     # 解析参数
@@ -129,6 +151,8 @@ def main():
         save_steps=args.save_steps,
         save_strategy=args.save_strategy,
         save_total_limit=args.save_total_limit,
+        # /nvme 和 /local 是节点本地盘，每个节点都要有一份 checkpoint 才能续训；共享存储上只存一份
+        save_on_each_node=args.output_dir.startswith(("/nvme/", "/local/")),
         dataloader_num_workers=args.dataloader_num_workers,
         report_to=args.report_to if local_rank <= 0 else "none",
         run_name=args.run_name,
@@ -166,8 +190,9 @@ def main():
 
     try:
         # 开始训练
-        logger.info("开始训练...")
-        train_result = trainer.train()
+        checkpoint = find_resume_checkpoint(args.output_dir)
+        logger.info(f"从 {checkpoint} 继续训练..." if checkpoint else "开始训练...")
+        train_result = trainer.train(resume_from_checkpoint=checkpoint)
 
         # 保存最终模型（Trainer 循环之外的保存，同样记为一次 checkpoint）
         with checkpoint_events(events, trainer.state.global_step):

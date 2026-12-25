@@ -1,16 +1,17 @@
-const { execSync } = require('./exec');
+const { runKubectl } = require('./kubectl');
 
 class InferenceOperatorMetricsManager {
   /**
    * 获取 Inference Operator deployment 的可用指标
    * @param {string} deploymentName - Deployment 名称
+   * @param {string} namespace - Deployment 所在的命名空间
    * @returns {Promise<Object>} 指标列表
    */
-  static async getDeploymentMetrics(deploymentName) {
+  static async getDeploymentMetrics(deploymentName, namespace) {
+    const kubectl = (args) => runKubectl(['-n', namespace, ...args], { timeout: 10000 });
     try {
       // 获取 pod 名称
-      const getPodCmd = `kubectl get pods -l app=${deploymentName} -o jsonpath='{.items[0].metadata.name}'`;
-      const podName = execSync(getPodCmd, { encoding: 'utf8', timeout: 10000 }).trim();
+      const podName = (await kubectl(['get', 'pods', '-l', `app=${deploymentName}`, '-o', 'jsonpath={.items[0].metadata.name}'])).trim();
 
       if (!podName) {
         throw new Error(`No pods found for deployment: ${deploymentName}`);
@@ -19,8 +20,7 @@ class InferenceOperatorMetricsManager {
       // 获取业务指标（sidecar 容器）
       let businessMetrics = [];
       try {
-        const businessMetricsCmd = `kubectl exec ${podName} -c sidecar-reverse-proxy -- curl -s localhost:9113/metrics`;
-        const businessMetricsOutput = execSync(businessMetricsCmd, { encoding: 'utf8', timeout: 10000 });
+        const businessMetricsOutput = await kubectl(['exec', podName, '-c', 'sidecar-reverse-proxy', '--', 'curl', '-s', 'localhost:9113/metrics']);
         businessMetrics = this.parseMetricNames(businessMetricsOutput);
       } catch (error) {
         console.warn('Failed to fetch business metrics:', error.message);
@@ -29,8 +29,7 @@ class InferenceOperatorMetricsManager {
       // 获取 vLLM 指标（主容器）
       let vllmMetrics = [];
       try {
-        const vllmMetricsCmd = `kubectl exec ${podName} -- curl -s localhost:8000/metrics`;
-        const vllmMetricsOutput = execSync(vllmMetricsCmd, { encoding: 'utf8', timeout: 10000 });
+        const vllmMetricsOutput = await kubectl(['exec', podName, '--', 'curl', '-s', 'localhost:8000/metrics']);
         vllmMetrics = this.parseMetricNames(vllmMetricsOutput);
       } catch (error) {
         console.warn('Failed to fetch vLLM metrics:', error.message);

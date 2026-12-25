@@ -61,13 +61,17 @@ router.get('/inference-operator/deployments', async (req, res) => {
 router.get('/inference-operator/deployment/:name/metrics', async (req, res) => {
   try {
     const { name } = req.params;
+    const { namespace = 'default' } = req.query;
 
-    // name 进 inferenceOperatorMetricsManager 的 kubectl 命令
-    const problems = collectInvalid([['name', name, 'token', { maxLength: 253 }]]);
+    // 两个值都进 inferenceOperatorMetricsManager 的 kubectl 命令
+    const problems = collectInvalid([
+      ['name', name, 'token', { maxLength: 253 }],
+      ['namespace', namespace, 'token', { maxLength: 63 }],
+    ]);
     if (problems.length > 0) return rejectInvalid(res, problems, req.path);
 
     const InferenceOperatorMetricsManager = require('../utils/inferenceOperatorMetricsManager');
-    const result = await InferenceOperatorMetricsManager.getDeploymentMetrics(name);
+    const result = await InferenceOperatorMetricsManager.getDeploymentMetrics(name, namespace);
     res.json(result);
   } catch (error) {
     console.error('Error fetching deployment metrics:', error);

@@ -3,11 +3,14 @@ const path = require('path');
 const yaml = require('yaml');
 const { exec, execAsync } = require('./utils/exec');
 const { runAws } = require('./utils/awsCli');
-const { listPvcsByCsiDriver } = require('./utils/csiVolumes');
-const { assertSafeToken } = require('./utils/validateInput');
+const { listPvcsByCsiDriver, deletePvcAndPv } = require('./utils/csiVolumes');
 const { getEffectiveRegion } = require('./utils/regionResolver');
 const { getWorkspaceBucketInfo, getCurrentRegion } = require('./utils/awsHelpers');
 const { renderTemplate, patches: P } = require('./utils/renderTemplate');
+
+// Hugging Face 仓库 ID：`name` 或 `namespace/name`。它会成为目录名并写进下载 Job 的 bash 脚本，
+// 所以只放行 Hub 允许的字符
+const HF_REPO_ID = /^[a-zA-Z0-9_][\w.-]*(\/[a-zA-Z0-9_][\w.-]*)?$/;
 
 class S3StorageManager {
   constructor() {
@@ -73,9 +76,7 @@ class S3StorageManager {
 
       // 获取存储配置
       const storageResult = await this.getStorages();
-      if (!storageResult.success) {
-        return { success: false, error: 'Failed to get storage configurations' };
-      }
+      if (!storageResult.success) return storageResult;
 
       // 找到对应的存储配置
       const selectedStorage = storageResult.storages.find(s => s.pvcName === storageName) ||
@@ -257,22 +258,17 @@ class S3StorageManager {
 
   // 检测现有的S3存储
   async detectExistingS3Storages() {
-    try {
-      const volumes = await listPvcsByCsiDriver('s3.csi.aws.com');
-      console.log(`Detected ${volumes.length} S3 storages`);
-      return volumes.map(({ pvc, pv }) => ({
-        name: pvc.metadata.name,
-        bucketName: pv.spec.csi.volumeAttributes?.bucketName || 'Unknown',
-        region: this.extractRegionFromPV(pv),
-        pvcName: pvc.metadata.name,
-        pvName: pv.metadata.name,
-        createdAt: pvc.metadata.creationTimestamp,
-        source: 'detected'
-      }));
-    } catch (error) {
-      console.log('kubectl connection failed, returning empty storage list:', error.message);
-      return [];
-    }
+    const volumes = await listPvcsByCsiDriver('s3.csi.aws.com');
+    console.log(`Detected ${volumes.length} S3 storages`);
+    return volumes.map(({ pvc, pv }) => ({
+      name: pvc.metadata.name,
+      bucketName: pv.spec.csi.volumeAttributes?.bucketName || 'Unknown',
+      region: this.extractRegionFromPV(pv),
+      pvcName: pvc.metadata.name,
+      pvName: pv.metadata.name,
+      createdAt: pvc.metadata.creationTimestamp,
+      source: 'detected'
+    }));
   }
 
   // 从PV中提取region信息
@@ -439,8 +435,7 @@ class S3StorageManager {
       }
 
       // 删除PVC和PV
-      await this.deleteKubernetesResource('pvc', storage.pvcName);
-      await this.deleteKubernetesResource('pv', storage.pvName);
+      await deletePvcAndPv(storage.pvcName, storage.pvName);
 
       // 从配置中移除（如果存在）
       config.storages = config.storages.filter(s => s.name !== name);
@@ -470,23 +465,6 @@ class S3StorageManager {
     });
   }
 
-  // 删除Kubernetes资源
-  async deleteKubernetesResource(type, name) {
-    // 兜底校验：type/name 直接拼进 shell。路由边界已校验过 name，这里再挡一次以覆盖
-    // 内部调用方；拒绝时抛错而不是跳过——静默跳过会让调用方以为资源已删掉。
-    assertSafeToken(type, 'type', { maxLength: 63 });
-    assertSafeToken(name, 'name', { maxLength: 63 });
-
-    return new Promise((resolve, reject) => {
-      exec(`kubectl delete ${type} ${name} --ignore-not-found=true`, (error, stdout, stderr) => {
-        if (error) {
-          console.warn(`Warning deleting ${type} ${name}:`, stderr);
-        }
-        resolve(stdout);
-      });
-    });
-  }
-
   // 生成增强的模型/数据集下载Job
   async generateEnhancedDownloadJob(config) {
     try {
@@ -500,6 +478,12 @@ class S3StorageManager {
         storageType = 's3',
         maxWorkers = 8
       } = config;
+
+      if (!HF_REPO_ID.test(modelId)) {
+        throw new Error(
+          `Invalid Hugging Face ID ${JSON.stringify(modelId)}: expected "name" or "namespace/name" with letters, digits, ".", "_" and "-"`
+        );
+      }
 
       // 生成短的模型标签，限制长度
       let modelTag = modelId.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase();
@@ -553,7 +537,8 @@ class S3StorageManager {
         values: {
           JOB_NAME: finalJobName,
           MODEL_ID: modelId,
-          MODEL_DIR_NAME: S3StorageManager.generateModelTag(modelId),
+          // 配方、默认启动命令和 skill 都按 `/s3/Qwen-Qwen3-0.6B` 这种名字引用，大小写和点号必须保留
+          MODEL_DIR_NAME: modelId.replace('/', '-'),
           REPO_TYPE: repoType,
           MAX_WORKERS: maxWorkers,
           PVC_NAME: s3Storage,
@@ -567,21 +552,6 @@ class S3StorageManager {
       console.error('Error generating enhanced download job:', error);
       return { success: false, error: error.message };
     }
-  }
-
-  /**
-   * 生成模型标签（用于 Kubernetes 资源命名）
-   * 将模型 ID 转换为符合 Kubernetes 命名规范的标签
-   * @param {string} modelId - 模型 ID（如 "meta-llama/Llama-3.1-8B"）
-   * @returns {string} 符合 K8s 命名规范的标签
-   */
-  static generateModelTag(modelId) {
-    if (!modelId) return 'model';
-    return modelId
-      .toLowerCase()
-      .replace(/[^a-z0-9-]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '') || 'model';
   }
 
   static removeHfTokenFromJob(yamlContent) {

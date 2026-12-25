@@ -51,7 +51,6 @@ export default bilingual({
   contents: {
     loaded: 'Loaded {{n}} items from S3',
     // {{error}} is the backend's message, shown untranslated.
-    fetchFailedWithError: 'Failed to fetch S3 data: {{error}}',
     fetchTimeout: 'S3 data fetch timeout, but keeping existing data. Try refresh again.',
     fetchFailed: 'Failed to fetch S3 storage information',
     bucket: 'Bucket:',
@@ -116,7 +115,6 @@ export default bilingual({
   },
   contents: {
     loaded: '已从 S3 加载 {{n}} 项',
-    fetchFailedWithError: '获取 S3 数据失败：{{error}}',
     fetchTimeout: '获取 S3 数据超时，已保留现有数据。请重新刷新。',
     fetchFailed: '获取 S3 存储信息失败',
     bucket: '存储桶：',

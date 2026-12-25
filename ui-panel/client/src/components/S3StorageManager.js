@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert } from 'antd';
 import { CloudOutlined, DeleteOutlined, CheckCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 import operationRefreshManager from '../hooks/useOperationRefresh';
 
 const { Text } = Typography;
@@ -10,6 +11,7 @@ const S3StorageManager = ({ onStorageChange }) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [storages, setStorages] = useState([]);
+  const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [defaultsLoaded, setDefaultsLoaded] = useState(false);
@@ -41,8 +43,10 @@ const S3StorageManager = ({ onStorageChange }) => {
       if (result.success) {
         setStorages(result.storages || []);
       }
+      setLoadError(result.success ? null : result.error);
     } catch (error) {
       console.error('Error fetching S3 storages:', error);
+      setLoadError(error.message);
     } finally {
       setLoading(false);
     }
@@ -268,6 +272,7 @@ const S3StorageManager = ({ onStorageChange }) => {
             </Button>
           }
         >
+          <LoadErrorAlert error={loadError} />
           <Table
             columns={columns}
             dataSource={storages}

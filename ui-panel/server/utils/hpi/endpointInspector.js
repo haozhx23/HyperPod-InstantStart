@@ -19,6 +19,12 @@
  *   Service <name>-routing-service (443 → sidecar 8081, plain HTTP), Ingress
  *   alb-<name>, PVC inference-s3-pvc-<name>-inf, ConfigMap
  *   parallel-copy-configmap-<name>-inf.
+ * - With intelligent routing or DPD the operator puts a router in front of the
+ *   pods. Its objects are in hyperpod-inference-system, without owner or labels
+ *   that point to the IEC: Deployment <name>-<ns>-router, Service
+ *   <name>-<ns>-routing-service (443 → router 8081, plain HTTP), Ingress
+ *   alb-<name>-<ns> (live 2026-12-25 for intelligent routing; AWS doc for DPD,
+ *   whose Deployments are prefill-<name> and decode-<name>).
  * - Inference Gateway controller (owner IGC, label
  *   inference.sagemaker.aws.amazon.com/scheduler=<name>): EPP Deployment /
  *   Service / ConfigMaps / NetworkPolicy and the InferencePool <name>.
@@ -30,6 +36,7 @@ const YAML = require('yaml');
 const { runKubectl } = require('../kubectl');
 const kubectlContext = require('../kubectlContext');
 const { withServicePortForward } = require('./inClusterHttp');
+const { POD_METRICS_NEED_A_POD } = require('./servingRules');
 const { nodeAccelerator, neuronFamilyFor, NEURON_DEVICE_KEYS, NEURON_CORE_KEY } = require('../accelerators');
 
 const IEC = 'inferenceendpointconfigs.inference.sagemaker.aws.amazon.com';
@@ -66,6 +73,9 @@ const MANAGERS = {
   aws: 'AWS',
   hyperpod: 'HyperPod',
 };
+
+const OPERATOR_NAMESPACE = 'hyperpod-inference-system';
+const ROUTER_KINDS = 'deployments,replicasets,services,ingresses,pods';
 
 const GATEWAY_LABEL_SCHEDULER = 'inference.sagemaker.aws.amazon.com/scheduler';
 const GATEWAY_LABEL_CONFIG = 'inference.sagemaker.aws.amazon.com/config-name';
@@ -347,14 +357,27 @@ function matchesSelector(labels, selector) {
   });
 }
 
+/** `<name>-<ns>` when a router fronts the endpoint, else null: the prefix of the router's object names. */
+function routerPrefix(root) {
+  const spec = root.spec || {};
+  const mode = detectMode(root);
+  const routed = mode === 'dpd' || (mode === 'standard' && spec.intelligentRoutingSpec && spec.intelligentRoutingSpec.enabled);
+  return routed ? `${root.metadata.name}-${root.metadata.namespace}` : null;
+}
+
 /** IEC-specific objects that the operator creates without an ownerReference. */
-function isNamedIecChild(o, name) {
+function isNamedIecChild(o, root) {
+  const { name, namespace } = root.metadata;
   const n = o.metadata.name;
   const lbl = labelsOf(o);
+  if (o.metadata.namespace !== namespace) {
+    const router = routerPrefix(root);
+    return !!router && [`${router}-router`, `${router}-routing-service`, `alb-${router}`].includes(n);
+  }
   switch (o.kind) {
     case 'Deployment':
-      return lbl['deploying-service'] === 'hyperpod-inference'
-        && (n === name || n === `${name}-prefill` || n === `${name}-decode` || lbl.app === name);
+      return (lbl['deploying-service'] === 'hyperpod-inference' && (n === name || lbl.app === name))
+        || (detectMode(root) === 'dpd' && (n === `prefill-${name}` || n === `decode-${name}`));
     case 'Service':
       return n === `${name}-routing-service`;
     case 'Ingress':
@@ -378,9 +401,9 @@ function isGatewayChild(o, scheduler, gatewayName) {
 }
 
 /**
- * Pick the objects in the namespace that belong to an endpoint.
+ * Pick the objects that belong to an endpoint.
  * @param {object} root   IEC or raw DGD
- * @param {object[]} objects  everything fetched from the namespace
+ * @param {object[]} objects  everything fetched from its namespace, plus the operator's namespace when it has a router
  * @returns {{related: object[], dgd: object|null}} related excludes root itself
  */
 function collectRelated(root, objects) {
@@ -402,7 +425,7 @@ function collectRelated(root, objects) {
 
   for (const o of objects) {
     if (o.metadata.uid && o.metadata.uid === root.metadata.uid) continue;
-    if (!isDgd && (isNamedIecChild(o, name) || (gatewayName && isGatewayChild(o, name, gatewayName)))) add(o);
+    if (!isDgd && (isNamedIecChild(o, root) || (gatewayName && isGatewayChild(o, name, gatewayName)))) add(o);
     else if (!isDgd && o.kind === 'Pod' && matchesSelector(labelsOf(o), selector)) add(o);
     else if (!isDgd && o.kind === 'DynamoGraphDeployment' && o.metadata.name === name) add(o);
   }
@@ -607,6 +630,9 @@ function groupResources(root, related, { nodes = [] } = {}) {
 // ---------------------------------------------------------------------------
 // pods, roles, topology
 
+// Pods in front of the model servers: listed, but not counted as replicas of the deployment.
+const ENTRY_ROLES = ['epp', 'router'];
+
 function podRole(pod, root) {
   const lbl = labelsOf(pod);
   const sub = lbl['nvidia.com/dynamo-sub-component-type'];
@@ -620,6 +646,7 @@ function podRole(pod, root) {
   if (values.includes('decode') || /decode/.test(name)) return 'decode';
   if (values.includes('frontend') || /-frontend-/.test(name)) return 'frontend';
   if (root && root.metadata && labelsOf(pod)[GATEWAY_LABEL_SCHEDULER]) return 'epp';
+  if (root && root.metadata && routerPrefix(root) && lbl.app === `${routerPrefix(root)}-router`) return 'router';
   return 'worker';
 }
 
@@ -701,7 +728,7 @@ function deriveRoles(root, mode, pods) {
   const seen = {};
   for (const p of pods || []) {
     const r = podRole(p, root);
-    if (r === 'epp') continue;
+    if (ENTRY_ROLES.includes(r)) continue;
     seen[r] = true;
     const rc = cond(p, 'Ready');
     if (rc && rc.status === 'True') ready[r] = (ready[r] || 0) + 1;
@@ -798,7 +825,7 @@ function derivePhases(root, { mode, pods = [] }) {
   const spec = root.spec || {};
   const isDgd = mode === 'dgd';
   const health = deriveHealth(root);
-  const workPods = pods.filter((p) => podRole(p, root) !== 'epp');
+  const workPods = pods.filter((p) => !ENTRY_ROLES.includes(podRole(p, root)));
   const phases = [];
 
   phases.push({ key: 'submitted', label: 'Submitted', state: 'done', at: root.metadata.creationTimestamp || null, detail: '' });
@@ -971,6 +998,18 @@ function asSummary(as) {
   return { min: intOr(as.minReplicaCount, null), max: intOr(as.maxReplicaCount, null), triggers: triggerNames(as) };
 }
 
+/** Engine metrics (vllm:*, sglang:*) are the only source of the replica count: gone when no pod runs. */
+function scalesOnPodMetrics(as) {
+  const triggers = [as.prometheusTrigger, ...(as.prometheusTriggerList || [])].filter((t) => t && t.query);
+  const cloudWatch = [as.cloudWatchTrigger, ...(as.cloudWatchTriggerList || [])].some((t) => t && t.metricName);
+  return !cloudWatch && triggers.length > 0 && triggers.every((t) => /\b(vllm|sglang):/.test(t.query));
+}
+
+function roleAutoscaling(root, mode, role) {
+  if (mode === 'dpd') return (root.spec.pdSpec.autoScalingSpec || {})[role === 'prefill' ? 'prefillAutoScaling' : 'decodingAutoScaling'];
+  return ((root.spec.dynamoSpec.disaggregation || {})[role] || {}).autoScalingSpec;
+}
+
 function scalingSummary(root, roles) {
   const mode = detectMode(root);
   const spec = root.spec || {};
@@ -1024,9 +1063,14 @@ function buildScalingPatch(root, body) {
   if (replicas === undefined && !roles && !autoscaling) throw httpError(400, 'Body must contain replicas, roles or autoscaling.');
   const minReplicas = mode.startsWith('dynamo') ? 1 : 0;
   const spec = {};
-  const checkMinMax = (a, where) => {
-    if (a.min !== undefined && a.max !== undefined && Number(a.min) > Number(a.max)) throw httpError(400, `${where}: min must be <= max`);
+  // The body may hold only one of min and max; the endpoint keeps the other one.
+  const checkMinMax = (a, where, current) => {
+    const cur = current || {};
+    const min = a.min !== undefined ? a.min : cur.minReplicaCount;
+    const max = a.max !== undefined ? a.max : cur.maxReplicaCount;
+    if (min !== undefined && max !== undefined && Number(min) > Number(max)) throw httpError(400, `${where}: min must be <= max (min ${min}, max ${max})`);
     if (a.min !== undefined && Number(a.min) < minReplicas) throw httpError(400, `${where}: min must be >= ${minReplicas} for ${mode}`);
+    if (a.min !== undefined && Number(a.min) === 0 && scalesOnPodMetrics(cur)) throw httpError(400, `${where}: ${POD_METRICS_NEED_A_POD}`);
   };
   const asPatch = (a) => ({
     ...(a.min !== undefined ? { minReplicaCount: Number(a.min) } : {}),
@@ -1040,7 +1084,7 @@ function buildScalingPatch(root, body) {
   }
   if (autoscaling) {
     if (mode === 'dpd' || mode === 'dynamo-disagg') throw httpError(400, `${mode} autoscales per role; send roles.<role>.min / max.`);
-    checkMinMax(autoscaling, 'autoscaling');
+    checkMinMax(autoscaling, 'autoscaling', root.spec.autoScalingSpec);
     spec.autoScalingSpec = asPatch(autoscaling);
   }
   if (roles) {
@@ -1050,7 +1094,7 @@ function buildScalingPatch(root, body) {
     }
     for (const [role, v] of Object.entries(roles)) {
       if (!v) continue;
-      checkMinMax(v, `roles.${role}`);
+      checkMinMax(v, `roles.${role}`, roleAutoscaling(root, mode, role));
       if (v.replicas !== undefined && Number(v.replicas) < minReplicas) throw httpError(400, `roles.${role}.replicas must be >= ${minReplicas}`);
       const hasAs = v.min !== undefined || v.max !== undefined;
       if (mode === 'dpd') {
@@ -1117,22 +1161,18 @@ function servedModelName(root, dgd) {
  * OpenAI-compatible API.
  * - Dynamo (IEC dynamoSpec or raw DGD): `<dgd>-frontend` on 8000 (AWS doc Step 5).
  * - Other IECs: `<name>-routing-service` (443 → sidecar reverse proxy 8081,
- *   plain HTTP; the ALB terminates TLS).
+ *   plain HTTP; the ALB terminates TLS), or the router's
+ *   `<name>-<ns>-routing-service` in the operator's namespace.
  */
 function pickAccess(root, services, dgd) {
-  const ns = root.metadata.namespace;
+  const router = routerPrefix(root);
+  const ns = router ? OPERATOR_NAMESPACE : root.metadata.namespace;
   const name = root.metadata.name;
   const mode = detectMode(root);
-  const byName = new Map(services.map((s) => [s.metadata.name, s]));
-  let svc;
-  let wanted;
-  if (mode === 'dgd' || mode.startsWith('dynamo')) {
-    wanted = `${(dgd && dgd.metadata.name) || name}-frontend`;
-    svc = byName.get(wanted);
-  } else {
-    wanted = `${name}-routing-service`;
-    svc = byName.get(wanted);
-  }
+  const wanted = mode === 'dgd' || mode.startsWith('dynamo')
+    ? `${(dgd && dgd.metadata.name) || name}-frontend`
+    : `${router || name}-routing-service`;
+  const svc = services.find((s) => s.metadata.name === wanted && s.metadata.namespace === ns);
   if (!svc) throw httpError(409, `Service ${ns}/${wanted} not found yet; the endpoint may still be deploying.`);
   const ports = (svc.spec && svc.spec.ports) || [];
   const port = (mode === 'dgd' || mode.startsWith('dynamo'))
@@ -1264,7 +1304,11 @@ async function collectEndpoint(ns, name, context = kubectlContext.resolveActiveC
     const owner = root.metadata.ownerReferences.find((r) => r.kind === 'InferenceEndpointConfig');
     throw httpError(409, `DynamoGraphDeployment ${ns}/${name} is generated by InferenceEndpointConfig ${owner.name}; open that endpoint instead.`);
   }
-  const objects = await getNamespaceObjects(ns, context);
+  const [own, router] = await Promise.all([
+    getNamespaceObjects(ns, context),
+    routerPrefix(root) ? kget(['get', ROUTER_KINDS, '-n', OPERATOR_NAMESPACE], context).then(itemsOf) : [],
+  ]);
+  const objects = own.concat(router);
   const { related, dgd } = collectRelated(root, objects);
   const pods = related.filter((o) => o.kind === 'Pod');
   const nodeNames = [...new Set(pods.map((p) => p.spec && p.spec.nodeName).filter(Boolean))].sort();
@@ -1305,9 +1349,11 @@ function userManifest(root) {
 function invocationInfo(root, related, access) {
   const out = { model: access ? access.model : null, panelRoute: null, alb: null, albNote: null, inCluster: null, inClusterNote: null, gateway: null, sagemakerEndpoint: null, note: null };
   if (access) {
-    out.panelRoute = `kubectl port-forward svc/${access.service} → ${access.path}`;
+    out.panelRoute = `kubectl port-forward -n ${access.namespace} svc/${access.service} → ${access.path}`;
     out.inCluster = `http://${access.service}.${access.namespace}.svc.cluster.local:${access.port}${access.path}`;
-    if (access.via === 'routing-service') out.inClusterNote = 'Port 443 of the routing service is plain HTTP to the sidecar proxy (8081); TLS terminates at the load balancer.';
+    if (access.via === 'routing-service') {
+      out.inClusterNote = `Port 443 of the routing service is plain HTTP to the ${routerPrefix(root) ? 'router' : 'sidecar proxy'} (8081); TLS terminates at the load balancer.`;
+    }
   }
   if (root.kind === 'DynamoGraphDeployment') {
     out.note = 'The inference operator does not create a load balancer, TLS certificate or SageMaker endpoint for a raw DGD; expose the frontend yourself.';
@@ -1370,11 +1416,12 @@ async function inspectEndpoint(ns, name) {
 /** GET /hpi/endpoints/:ns/:name/events */
 async function getEndpointEvents(ns, name) {
   const context = kubectlContext.resolveActiveContext();
-  const [c, list] = await Promise.all([collectEndpoint(ns, name, context), kget(['get', 'events', '-n', ns], context)]);
-  const names = new Set([c.root.metadata.name, ...c.related.map((o) => o.metadata.name)]);
-  const events = itemsOf(list);
+  const c = await collectEndpoint(ns, name, context);
+  const keys = new Set([c.root, ...c.related].map((o) => `${o.metadata.namespace}/${o.metadata.name}`));
+  const namespaces = routerPrefix(c.root) ? [ns, OPERATOR_NAMESPACE] : [ns];
+  const events = (await Promise.all(namespaces.map((n) => kget(['get', 'events', '-n', n], context).then(itemsOf)))).flat();
   return events
-    .filter((e) => e.involvedObject && names.has(e.involvedObject.name))
+    .filter((e) => e.involvedObject && keys.has(`${e.metadata.namespace}/${e.involvedObject.name}`))
     .map((e) => ({
       type: e.type || 'Normal',
       reason: e.reason || '',
@@ -1403,7 +1450,7 @@ async function resolveEndpointAccess(ns, name) {
   } else if (mode === 'dgd') {
     dgd = root;
   }
-  const services = itemsOf(await kget(['get', 'services', '-n', ns], context));
+  const services = itemsOf(await kget(['get', 'services', '-n', routerPrefix(root) ? OPERATOR_NAMESPACE : ns], context));
   const access = pickAccess(root, services, dgd);
   access.root = root;
   // 随后的 port-forward 打到同一个集群

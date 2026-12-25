@@ -1,4 +1,4 @@
-const { execSync } = require('./exec');
+const { runAws } = require('./awsCli');
 const fs = require('fs-extra');
 const path = require('path');
 const { getCurrentAccountId } = require('./awsHelpers');
@@ -41,7 +41,7 @@ class HyperPodKarpenterInstaller {
       
       // 获取 AWS 信息(运维路径:优先该集群 region,主机兜底)
       const region = getEffectiveRegion(clusterTag);
-      const accountId = getCurrentAccountId();
+      const accountId = await getCurrentAccountId();
       
       await fs.appendFile(logFile, `Region: ${region}\n`);
       await fs.appendFile(logFile, `Account ID: ${accountId}\n\n`);
@@ -59,10 +59,11 @@ class HyperPodKarpenterInstaller {
         }]
       };
       
-      const createRoleCmd = `aws iam create-role --role-name "${roleName}" --assume-role-policy-document '${JSON.stringify(trustPolicy)}' --region ${region}`;
-      
       try {
-        const roleOutput = execSync(createRoleCmd, { encoding: 'utf8' });
+        const roleOutput = await runAws([
+          'iam', 'create-role', '--role-name', roleName,
+          '--assume-role-policy-document', JSON.stringify(trustPolicy), '--region', region,
+        ]);
         await fs.appendFile(logFile, `Role created successfully\n${roleOutput}\n\n`);
       } catch (error) {
         if (error.message.includes('EntityAlreadyExists')) {
@@ -124,8 +125,9 @@ class HyperPodKarpenterInstaller {
       
       let policyArn = `arn:aws:iam::${accountId}:policy/${policyName}`;
       try {
-        const createPolicyCmd = `aws iam create-policy --policy-name "${policyName}" --policy-document '${JSON.stringify(policyDocument)}'`;
-        const policyOutput = execSync(createPolicyCmd, { encoding: 'utf8' });
+        const policyOutput = await runAws([
+          'iam', 'create-policy', '--policy-name', policyName, '--policy-document', JSON.stringify(policyDocument),
+        ]);
         policyArn = JSON.parse(policyOutput).Policy.Arn;
         await fs.appendFile(logFile, `Policy created: ${policyArn}\n`);
       } catch (error) {
@@ -136,13 +138,9 @@ class HyperPodKarpenterInstaller {
         }
       }
       
-      try {
-        const attachPolicyCmd = `aws iam attach-role-policy --role-name "${roleName}" --policy-arn "${policyArn}"`;
-        execSync(attachPolicyCmd, { encoding: 'utf8' });
-        await fs.appendFile(logFile, `Policy attached to role successfully\n\n`);
-      } catch (error) {
-        await fs.appendFile(logFile, `Policy attach: ${error.message} (may already be attached)\n\n`);
-      }
+      // 重复附加同一个策略也会成功，所以这里的失败都是真实失败
+      await runAws(['iam', 'attach-role-policy', '--role-name', roleName, '--policy-arn', policyArn]);
+      await fs.appendFile(logFile, `Policy attached to role successfully\n\n`);
       
       // 等待 IAM 资源传播（最终一致性）
       await fs.appendFile(logFile, `Waiting 20 seconds for IAM resources to propagate...\n`);
@@ -154,17 +152,16 @@ class HyperPodKarpenterInstaller {
       await fs.appendFile(logFile, `Step 3: Updating HyperPod cluster with Karpenter\n`);
       await fs.appendFile(logFile, `Role ARN: ${roleArn}\n`);
       
-      const updateClusterCmd = `aws sagemaker update-cluster --cluster-name "${hyperPodClusterName}" --auto-scaling Mode=Enable,AutoScalerType=Karpenter --cluster-role "${roleArn}" --node-recovery Automatic --region ${region}`;
-      
       try {
-        const updateOutput = execSync(updateClusterCmd, { encoding: 'utf8' });
+        const updateOutput = await runAws([
+          'sagemaker', 'update-cluster', '--cluster-name', hyperPodClusterName,
+          '--auto-scaling', 'Mode=Enable,AutoScalerType=Karpenter', '--cluster-role', roleArn,
+          '--node-recovery', 'Automatic', '--region', region,
+        ]);
         await fs.appendFile(logFile, `Cluster updated successfully\n${updateOutput}\n\n`);
       } catch (error) {
-        // 记录完整的错误信息
-        await fs.appendFile(logFile, `Update cluster error: ${error.message}\n`);
-        await fs.appendFile(logFile, `Error stderr: ${error.stderr || 'N/A'}\n`);
-        await fs.appendFile(logFile, `Error stdout: ${error.stdout || 'N/A'}\n\n`);
-        
+        await fs.appendFile(logFile, `Update cluster error: ${error.message}\n\n`);
+
         // 只有明确的"no changes"才跳过，其他错误都抛出
         if (error.message.includes('no changes')) {
           await fs.appendFile(logFile, `No changes needed, cluster already configured\n\n`);
@@ -229,7 +226,8 @@ class HyperPodKarpenterInstaller {
       const metadata = await fs.readJson(metadataFile);
       return metadata.hyperpodKarpenter || { installed: false };
     } catch (error) {
-      return { installed: false };
+      if (error.code === 'ENOENT') return { installed: false };
+      throw error;
     }
   }
 }

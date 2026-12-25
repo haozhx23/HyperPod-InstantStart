@@ -95,6 +95,8 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: ['./src/setupTests.js'],
       include: ['src/**/*.test.{js,jsx}'],
+      // Mounting a whole form takes 2 to 4 s when the machine is busy; the default is 5 s.
+      testTimeout: 20000,
       css: false,
     },
   };

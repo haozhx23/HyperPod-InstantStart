@@ -126,8 +126,10 @@ export function handleWsMessage(data, ctx) {
     case 'hyperpod_creation_completed':
       if (data.status === 'success') {
         message.success(data.message);
-        operationRefresh.triggerOperationRefresh('hyperpod-create', data);
+      } else {
+        message.warning(data.message, 10); // 集群已创建，但依赖配置失败
       }
+      operationRefresh.triggerOperationRefresh('hyperpod-create', data);
       break;
 
     case 'hyperpod_creation_failed':
@@ -157,7 +159,7 @@ export function handleWsMessage(data, ctx) {
       break;
 
     case 'karpenter_installation_failed':
-      message.error(i18n.t('shell.ws.karpenterInstallFailed'));
+      message.error(i18n.t('shell.ws.karpenterInstallFailed', { error: data.error }), 10);
       resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
@@ -167,7 +169,7 @@ export function handleWsMessage(data, ctx) {
       break;
 
     case 'karpenter_uninstallation_failed':
-      message.error(i18n.t('shell.ws.karpenterUninstallFailed'));
+      message.error(i18n.t('shell.ws.karpenterUninstallFailed', { error: data.error }), 10);
       resourceEventBus.emitTo(['karpenter-operation'], data.type, data);
       break;
 
@@ -253,6 +255,10 @@ export function handleWsMessage(data, ctx) {
       } else {
         message.error(data.message);
       }
+      break;
+
+    case 'cluster_creation_failed':
+      message.error(data.message, 10);
       break;
 
     case 'cluster_creation_cancelled':

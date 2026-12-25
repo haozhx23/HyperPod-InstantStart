@@ -85,9 +85,13 @@ export default bilingual({
   error: {
     unknown: 'Unknown error',
     network: 'Network error: {{error}}',
+    listFailed: 'Failed to load the list',
+    instanceTypesFailed: 'Failed to load the instance types of this cluster',
   },
   // Placeholder showing an example value; {{value}} is the example, kept as written.
   example: 'e.g., {{value}}',
+  // utils/confirmByName.jsx; the name to type follows on the same line.
+  confirmByName: 'Type the name to confirm:',
   // components/common/ResourceListToolbar.js
   toolbar: {
     searchByName: 'Search by name',
@@ -191,8 +195,11 @@ export default bilingual({
   error: {
     unknown: '未知错误',
     network: '网络错误：{{error}}',
+    listFailed: '加载列表失败',
+    instanceTypesFailed: '加载集群的实例类型失败',
   },
   example: '例如 {{value}}',
+  confirmByName: '输入名称以确认：',
   toolbar: {
     searchByName: '按名称搜索',
     allNamespaces: '全部命名空间',

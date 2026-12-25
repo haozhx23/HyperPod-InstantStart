@@ -93,13 +93,19 @@ const ManagedInferenceScalingPanel = () => {
     fetchInferenceDeployments();
   }, [fetchAmpWorkspace, fetchInferenceDeployments]);
 
+  // 选项的值是 "<namespace>/<name>"：不同命名空间里可以有同名的部署
+  const toRequest = ({ deploymentName, ...rest }) => {
+    const [namespace, name] = deploymentName.split('/');
+    return { ...rest, namespace, deploymentName: name };
+  };
+
   const handlePreview = async () => {
     try {
       const values = await form.validateFields();
       const response = await fetch('/api/keda/preview-scaledobject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values)
+        body: JSON.stringify(toRequest(values))
       });
       const data = await response.json();
       if (data.success) {
@@ -117,7 +123,7 @@ const ManagedInferenceScalingPanel = () => {
       const response = await fetch('/api/keda/deploy-scaledobject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(values)
+        body: JSON.stringify(toRequest(values))
       });
       const data = await response.json();
       if (data.success) {
@@ -153,7 +159,8 @@ const ManagedInferenceScalingPanel = () => {
     setMetricsLoading(true);
 
     try {
-      const response = await fetch(`/api/inference-operator/deployment/${selectedDeployment}/metrics`);
+      const [namespace, name] = selectedDeployment.split('/');
+      const response = await fetch(`/api/inference-operator/deployment/${name}/metrics?namespace=${namespace}`);
       const data = await response.json();
       
       if (data.success) {
@@ -260,8 +267,8 @@ const ManagedInferenceScalingPanel = () => {
                   (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
                 }
                 options={inferenceDeployments.map(dep => ({
-                  label: dep.name,
-                  value: dep.name
+                  label: dep.namespace === 'default' ? dep.name : `${dep.namespace}/${dep.name}`,
+                  value: `${dep.namespace}/${dep.name}`
                 }))}
                 onChange={(value) => setSelectedDeployment(value)}
               />

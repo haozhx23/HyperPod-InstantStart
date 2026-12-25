@@ -213,7 +213,7 @@ export default function ErgoRecipePanel({ onLaunch }) {
           rules={[{ required: true }, { warningOnly: true, validator: (_, value) => value && !/^\/(fsx|s3)\//.test(value)
             ? Promise.reject(new Error(t('training.ergo.modelWarning')))
             : Promise.resolve() }]}>
-          <Input placeholder="/s3/amazon-fmr-ergo-bf16" />
+          <Input placeholder="/s3/Amazon-FMR-Ergo-bf16" />
         </Form.Item>
         <Form.Item name="trainFile" label={fieldLabel(<FileTextOutlined />, t('training.ergo.trainFile'))} extra={<>
           <div>{t('training.ergo.trainFileExtra')}</div>

@@ -36,7 +36,7 @@ function initialize(deps) {
 // S3存储管理API
 router.get('/s3-storages', async (req, res) => {
   const result = await s3StorageManager.getStorages();
-  res.json(result);
+  res.status(result.success ? 200 : 500).json(result);
 });
 
 // 获取S3存储默认值

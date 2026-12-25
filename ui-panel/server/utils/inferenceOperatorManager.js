@@ -1,4 +1,5 @@
 const { execAsync } = require('./exec');
+const { getAddonStatus, toFeatureStatus, requireKnownStatus } = require('./eksAddons');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -104,7 +105,7 @@ class InferenceOperatorManager {
       }
 
       const addonStatus = await this._describeAddon(eksClusterName, region);
-      const installed = addonStatus === 'ACTIVE';
+      const { installed } = toFeatureStatus(addonStatus);
 
       // 读 IAM role ARN（只读，不创建）
       const iamRoles = await this._readIamRoles(activeClusterName);
@@ -118,7 +119,7 @@ class InferenceOperatorManager {
       };
     } catch (error) {
       console.error('Error checking inference operator status:', error.message);
-      return { installed: false, iamRoles: {}, namespace: InferenceOperatorManager.NAMESPACE, helmRelease: null };
+      return { installed: null, addonStatus: 'UNKNOWN', iamRoles: {}, namespace: InferenceOperatorManager.NAMESPACE, helmRelease: null };
     }
   }
 
@@ -139,6 +140,7 @@ class InferenceOperatorManager {
 
     // Step 0: 幂等检查 - 如果 addon 已 ACTIVE，跳过
     const currentStatus = await this._describeAddon(eksClusterName, region);
+    requireKnownStatus(currentStatus, 'HyperPod Inference Operator');
     if (currentStatus === 'ACTIVE') {
       console.log('[InferenceOperator] Addon already ACTIVE, skipping install');
       return {
@@ -306,7 +308,7 @@ class InferenceOperatorManager {
     if (!region) throw new Error('AWS region not found in metadata');
     if (!eksClusterName) throw new Error('EKS cluster name not found in metadata');
 
-    const accountId = getCurrentAccountId();
+    const accountId = await getCurrentAccountId();
 
     // OIDC ID
     const { stdout: oidcIssuer } = await execAsync(
@@ -361,15 +363,7 @@ class InferenceOperatorManager {
   // ================================================================
 
   async _describeAddon(eksClusterName, region) {
-    try {
-      const { stdout } = await execAsync(
-        `aws eks describe-addon --cluster-name ${eksClusterName} --addon-name ${InferenceOperatorManager.ADDON_NAME} --region ${region} --query "addon.status" --output text 2>/dev/null`
-      );
-      const s = stdout.trim();
-      return s || 'NOT_FOUND';
-    } catch {
-      return 'NOT_FOUND';
-    }
+    return getAddonStatus(eksClusterName, region, InferenceOperatorManager.ADDON_NAME);
   }
 
   async _createAddon(eksClusterName, region, config) {

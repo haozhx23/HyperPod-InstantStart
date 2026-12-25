@@ -3,7 +3,7 @@
  * 基于原bash脚本逻辑，提供VPC和子网CIDR的自动生成功能
  */
 
-const { execFileSync } = require('child_process');
+const { runAws } = require('./awsCli');
 
 class CidrGenerator {
   /**
@@ -13,33 +13,28 @@ class CidrGenerator {
    * @returns {Promise<string>} 可用的VPC CIDR
    */
   static async generateUniqueCidr(region, excludeCidr = null) {
-    try {
-      // 获取现有VPC的CIDR
-      const existingCidrs = await this.getExistingVpcCidrs(region);
-      
-      // 候选CIDR列表 (基于原脚本逻辑)
-      const candidates = [
-        ...this.range(90, 99),   // 10.90-99.0.0/16
-        ...this.range(100, 110), // 10.100-110.0.0/16
-        ...this.range(120, 130), // 10.120-130.0.0/16
-        ...this.range(150, 160), // 10.150-160.0.0/16
-        ...this.range(180, 190)  // 10.180-190.0.0/16
-      ];
-      
-      // 查找无冲突的CIDR
-      for (const i of candidates) {
-        const candidate = `10.${i}.0.0/16`;
-        if (!existingCidrs.includes(candidate) && candidate !== excludeCidr) {
-          return candidate;
-        }
+    // 获取现有VPC的CIDR
+    const existingCidrs = await this.getExistingVpcCidrs(region);
+
+    // 候选CIDR列表 (基于原脚本逻辑)
+    const candidates = [
+      ...this.range(90, 99),   // 10.90-99.0.0/16
+      ...this.range(100, 110), // 10.100-110.0.0/16
+      ...this.range(120, 130), // 10.120-130.0.0/16
+      ...this.range(150, 160), // 10.150-160.0.0/16
+      ...this.range(180, 190)  // 10.180-190.0.0/16
+    ];
+
+    // 查找无冲突的CIDR
+    for (const i of candidates) {
+      const candidate = `10.${i}.0.0/16`;
+      if (!existingCidrs.includes(candidate) && candidate !== excludeCidr) {
+        return candidate;
       }
-      
-      // 默认fallback
-      return "10.200.0.0/16";
-    } catch (error) {
-      console.error('Error generating unique CIDR:', error);
-      return "10.200.0.0/16";
     }
+
+    // 默认fallback
+    return "10.200.0.0/16";
   }
 
   /**
@@ -97,30 +92,18 @@ class CidrGenerator {
    * @returns {Promise<boolean>} 是否冲突
    */
   static async checkCidrConflict(cidr, region) {
-    try {
-      const existingCidrs = await this.getExistingVpcCidrs(region);
-      return existingCidrs.includes(cidr);
-    } catch (error) {
-      console.error('Error checking CIDR conflict:', error);
-      return true; // 出错时假设冲突，保证安全
-    }
+    const existingCidrs = await this.getExistingVpcCidrs(region);
+    return existingCidrs.includes(cidr);
   }
 
   /**
-   * 获取指定区域现有VPC的CIDR列表
+   * 获取指定区域现有VPC的CIDR列表。查询失败会抛出，不能当成“没有已占用的网段”。
    * @param {string} region - AWS区域
    * @returns {Promise<string[]>} CIDR列表
    */
   static async getExistingVpcCidrs(region) {
-    try {
-      const command = ['ec2', 'describe-vpcs', '--region', region, '--query', 'Vpcs[].CidrBlock', '--output', 'text'];
-      const result = execFileSync('aws', command, { encoding: 'utf8' });
-      
-      return result.trim().split(/\s+/).filter(cidr => cidr && cidr !== 'None');
-    } catch (error) {
-      console.error('Error getting existing VPC CIDRs:', error);
-      return [];
-    }
+    const result = await runAws(['ec2', 'describe-vpcs', '--region', region, '--query', 'Vpcs[].CidrBlock', '--output', 'text']);
+    return result.trim().split(/\s+/).filter(cidr => cidr && cidr !== 'None');
   }
 
   /**

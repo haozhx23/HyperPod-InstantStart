@@ -244,14 +244,14 @@ class MetadataUtils {
    * 通过AWS CLI获取导入集群的资源信息（包含HyperPod子网）
    */
   static async fetchImportedClusterResources(eksClusterName, awsRegion, hyperPodClusters = null) {
-    const { execFileSync } = require('child_process');
+    const { runAws } = require('./awsCli');
     
     try {
       console.log(`Fetching resources for imported cluster: ${eksClusterName}`);
       
       // 获取EKS集群基本信息
       const clusterCmd = ['eks', 'describe-cluster', '--name', eksClusterName, '--region', awsRegion, '--output', 'json'];
-      const clusterResult = JSON.parse(execFileSync('aws', clusterCmd, { encoding: 'utf8' }));
+      const clusterResult = JSON.parse(await runAws(clusterCmd));
       const cluster = clusterResult.cluster;
       
       // 获取HyperPod计算节点信息（容错处理）
@@ -263,7 +263,7 @@ class MetadataUtils {
           const hpClusterName = hyperPodNames[0];
           
           const hpCmd = ['sagemaker', 'describe-cluster', '--cluster-name', hpClusterName, '--region', awsRegion, '--output', 'json'];
-          const hpResult = execFileSync('aws', hpCmd, { encoding: 'utf8' });
+          const hpResult = await runAws(hpCmd);
           hyperPodClusterData = JSON.parse(hpResult);
           
           // 添加来源标识
@@ -303,7 +303,7 @@ class MetadataUtils {
           '--query', 'Vpcs[0].CidrBlock',
           '--output', 'text',
         ];
-        vpcCidr = execFileSync('aws', vpcCmd, { encoding: 'utf8' }).trim();
+        vpcCidr = (await runAws(vpcCmd)).trim();
         console.log(`Fetched VPC CIDR: ${vpcCidr}`);
       } catch (error) {
         console.warn('Failed to fetch VPC CIDR:', error.message);

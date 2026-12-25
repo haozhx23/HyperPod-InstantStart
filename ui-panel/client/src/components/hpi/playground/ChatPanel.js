@@ -146,9 +146,9 @@ export default function ChatPanel({ path, model, routingThreshold, warning, disa
             <InfoCircleOutlined style={{ marginLeft: 4, color: 'var(--theme-text-muted)', cursor: 'help' }} />
           </Tooltip>
         </span>
-        <span>{t('managedInference.hpi.playground.chat.maxTokens')} <InputNumber size="small" min={1} max={8192} value={maxTokens} onChange={(v) => setMaxTokens(v || 1)} /></span>
+        <span>{t('managedInference.hpi.playground.chat.maxTokens')} <InputNumber size="small" min={1} max={8192} value={maxTokens} onChange={(v) => v !== null && setMaxTokens(v)} /></span>
         <Space.Compact size="small">
-          <InputNumber size="small" min={100} max={MAX_DOC_TOKENS} step={500} value={docTokens} onChange={(v) => setDocTokens(Math.min(v || 100, MAX_DOC_TOKENS))} addonAfter={t('managedInference.hpi.playground.chat.tokens')} style={{ width: 150 }} />
+          <InputNumber size="small" min={100} max={MAX_DOC_TOKENS} step={500} value={docTokens} onChange={(v) => v !== null && setDocTokens(v)} addonAfter={t('managedInference.hpi.playground.chat.tokens')} style={{ width: 150 }} />
           <Tooltip title={routingThreshold ? t('managedInference.hpi.playground.chat.longDocTipThreshold') : t('managedInference.hpi.playground.chat.longDocTip')}>
             <Button size="small" icon={<FileTextOutlined />} onClick={() => setInput((v) => `${makeLongDocument(docTokens)}${v ? `\n\n${v}` : ''}`)}>{t('managedInference.hpi.playground.chat.insertLongDoc')}</Button>
           </Tooltip>

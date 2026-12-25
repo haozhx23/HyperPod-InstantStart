@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# llama-factory-project/ 里有一份相同的副本，修改时两份一起改。启动脚本先把配方目录复制到工作目录，副本会覆盖镜像里的
+# 这个文件；hypd-training-op-torch210-pub:v1211 及更早的镜像还不能展开 output_dir 里的 $JOB_NAME，需要这份副本。
 import yaml
 import os
 import sys
@@ -25,6 +27,24 @@ def save_yaml(data, file_path):
     except Exception as e:
         print(f"错误: 保存文件失败 - {e}")
         sys.exit(1)
+
+def prepare_output_dir(data):
+    """展开 output_dir 里的 $JOB_NAME（HPTO 注入，故障重启时不变），让每个作业有自己的输出目录。
+
+    overwrite_output_dir 为 false 时，LlamaFactory 从 output_dir 里最近的 checkpoint 继续，由每个 rank 各自查找。
+    多节点而目录在节点本地盘上时，换过节点的 Pod 找不到 checkpoint，各 rank 的步数和权重对不上，训练会挂住
+    或得到错误的结果，所以这种情况改为从头训练。
+    """
+    output_dir = str(data.get('output_dir', ''))
+    if 'JOB_NAME' not in output_dir:
+        return
+
+    data['output_dir'] = os.path.expandvars(output_dir)
+    print(f"output_dir: {data['output_dir']}")
+
+    if os.environ.get('NNODES', '1') != '1' and data['output_dir'].startswith(('/nvme/', '/local/')):
+        data['overwrite_output_dir'] = True
+        print("多节点作业的 output_dir 在节点本地盘上，故障重启后从头训练。要续训，把 output_dir 改到共享存储")
 
 def main():
 
@@ -65,6 +85,8 @@ def main():
             data['report_to'] = 'none'
         elif isinstance(report_to, list) and 'mlflow' in report_to:
             data['report_to'] = [r for r in report_to if r != 'mlflow'] or 'none'
+
+    prepare_output_dir(data)
 
     # 处理dataset_dir配置
     dataset_dir = data.get('dataset_dir')

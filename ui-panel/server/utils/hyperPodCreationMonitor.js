@@ -6,8 +6,13 @@
  * 进程退出后没有人继续做。以前轮询一律跳过这两个阶段，重启后记录就永远停在那里，页面上的
  * “创建 HyperPod”和“添加实例组”也一直不可用。现在按阶段的开始时间判断：早于本进程启动的，
  * 执行它的进程已经不在了，改为按 CloudFormation 的实际状态接着处理。
+ *
+ * 记录只在两种情况下删除：集群已写入元数据，或 stack 已删除。失败的记录保留原因，页面据此显示。
  */
 const CloudFormationManager = require('./cloudFormationManager');
+
+// 集群建好后写入元数据要调用几次 AWS API，失败就下个周期再试；连续失败这么多次才放弃
+const MAX_REGISTER_ATTEMPTS = 10;
 
 const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1000;
 
@@ -52,8 +57,18 @@ async function checkRecord(clusterTag, record, { manager, broadcast, processStar
   if (record.phase === 'DELETING_STACK') {
     if (stackStatus === 'DELETE_COMPLETE' || stackStatus === 'NOT_FOUND') {
       console.log(`[Auto-Check] HyperPod stack ${record.stackName} deletion completed`);
-      broadcast({ type: 'hyperpod_deletion_completed', clusterTag, stackName: record.stackName });
+      manager.clearHyperPodMetadata(clusterTag);
       manager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
+      broadcast({ type: 'hyperpod_deletion_completed', clusterTag, stackName: record.stackName });
+    } else if (stackStatus === 'DELETE_FAILED') {
+      const reason = await CloudFormationManager.getFailureReason(record.stackName, record.region);
+      manager.updateCreatingHyperPodStatus(clusterTag, {
+        status: 'FAILED',
+        phase: 'DELETE_FAILED',
+        error: reason || `CloudFormation stack ${record.stackName} is in state DELETE_FAILED`,
+        failedAt: new Date().toISOString()
+      });
+      broadcast({ type: 'hyperpod_deletion_failed', clusterTag, stackName: record.stackName });
     } else {
       console.log(`[Auto-Check] ${clusterTag} is deleting (${stackStatus}), skipping...`);
     }
@@ -62,39 +77,21 @@ async function checkRecord(clusterTag, record, { manager, broadcast, processStar
 
   if (stackStatus === 'CREATE_COMPLETE') {
     await registerCreatedCluster(clusterTag, record, { manager, broadcast });
-  } else if (stackStatus === 'NOT_FOUND' && record.phase === 'CREATING_STACK') {
-    manager.markHyperPodCreationFailed(clusterTag,
-      'The panel restarted before the CloudFormation stack was submitted, so no cluster was created.');
   } else if (stackStatus === 'NOT_FOUND') {
-    // 可能被手动删除
-    console.log(`[Auto-Check] HyperPod stack ${record.stackName} does not exist, cleaning up record`);
-    broadcast({
-      type: 'hyperpod_creation_failed',
-      status: 'error',
-      message: `HyperPod stack no longer exists: ${record.stackName}`,
-      clusterTag,
-      stackName: record.stackName
-    });
-    manager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
+    manager.markHyperPodCreationFailed(clusterTag, record.phase === 'CREATING_STACK'
+      ? 'The panel restarted before the CloudFormation stack was submitted, so no cluster was created.'
+      : `CloudFormation stack ${record.stackName} no longer exists. It may have been deleted outside the panel.`);
   } else if (stackStatus.includes('FAILED') || stackStatus.includes('ROLLBACK')) {
-    console.log(`[Auto-Check] HyperPod cluster ${clusterTag} creation failed: ${stackStatus}`);
-    manager.removeHyperPodConfig(clusterTag);
-    broadcast({
-      type: 'hyperpod_creation_failed',
-      status: 'error',
-      message: `HyperPod creation failed: ${stackStatus}`,
-      clusterTag,
-      stackName: record.stackName
-    });
-    manager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
-  } else if (record.phase === 'CREATING_STACK') {
+    const reason = await CloudFormationManager.getFailureReason(record.stackName, record.region);
+    manager.markHyperPodCreationFailed(clusterTag, `${stackStatus}${reason ? `. ${reason}` : ''}`);
+  } else if (record.phase === 'CREATING_STACK' && stackStatus === 'CREATE_IN_PROGRESS') {
     // stack 已提交，但进程在更新记录之前退出了
     manager.updateCreatingHyperPodStatus(clusterTag, { phase: 'WAITING_FOR_STACK' });
   }
 }
 
 async function registerCreatedCluster(clusterTag, record, { manager, broadcast }) {
-  console.log(`[Auto-Check] HyperPod cluster ${clusterTag} creation completed, starting dependency configuration...`);
+  console.log(`[Auto-Check] HyperPod cluster ${clusterTag} creation completed, registering...`);
 
   // 立即更新状态，下一次轮询据此跳过
   manager.updateCreatingHyperPodStatus(clusterTag, {
@@ -104,24 +101,29 @@ async function registerCreatedCluster(clusterTag, record, { manager, broadcast }
 
   try {
     await manager.registerCompletedHyperPod(clusterTag, record.stackName);
-    broadcast({
-      type: 'hyperpod_creation_completed',
-      status: 'success',
-      message: `HyperPod cluster created successfully: ${record.stackName}`,
-      clusterTag
-    });
   } catch (error) {
-    console.error(`[Auto-Check] Failed to configure dependencies for ${clusterTag}:`, error);
-    broadcast({
-      type: 'hyperpod_creation_completed',
-      status: 'warning',
-      message: `HyperPod cluster created, but dependency config failed: ${error.message}`,
-      clusterTag
-    });
+    // 没有写入元数据就不能删记录，否则面板上看不到这个集群
+    const attempts = (record.registerAttempts || 0) + 1;
+    if (attempts >= MAX_REGISTER_ATTEMPTS) {
+      manager.markHyperPodCreationFailed(clusterTag,
+        `The HyperPod cluster was created, but the panel could not register it: ${error.message}. Create it again to retry; the existing cluster is used.`);
+    } else {
+      console.error(`[Auto-Check] Failed to register ${clusterTag} (attempt ${attempts}/${MAX_REGISTER_ATTEMPTS}):`, error.message);
+      manager.updateCreatingHyperPodStatus(clusterTag, { phase: 'WAITING_FOR_STACK', registerAttempts: attempts });
+    }
+    return;
   }
 
-  // 无论成功失败都删除记录（集群已创建成功）
+  let result = { status: 'success', message: `HyperPod cluster created successfully: ${record.stackName}` };
+  try {
+    await manager.configureHyperPodDependencies(clusterTag);
+  } catch (error) {
+    // 集群本身已经可用，依赖配置失败只提醒
+    console.error(`[Auto-Check] Failed to configure dependencies for ${clusterTag}:`, error);
+    result = { status: 'warning', message: `HyperPod cluster created, but dependency config failed: ${error.message}` };
+  }
   manager.updateCreatingHyperPodStatus(clusterTag, 'COMPLETED');
+  broadcast({ type: 'hyperpod_creation_completed', clusterTag, ...result });
 }
 
 module.exports = { checkCreatingHyperPodClusters };

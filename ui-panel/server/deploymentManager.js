@@ -25,6 +25,7 @@ const {
 } = require('./utils/inferenceUtils');
 const EKSServiceHelper = require('./utils/eksServiceHelper');
 const { collectInvalid, collectPresent, rejectInvalid } = require('./utils/validateInput');
+const { listResources } = require('./utils/kubeResources');
 const { renderTemplate, patches: P } = require('./utils/renderTemplate');
 
 // 依赖注入
@@ -131,110 +132,54 @@ router.post('/undeploy', async (req, res) => {
 
     console.log(`Undeploying deployment: ${modelTag}, type: ${deleteType}`);
 
-    let results = [];
-    let actuallyDeleted = 0;
+    // Service 名由部署名推出：vllm-<tag>-inference 对应 vllm-<tag>-nlb 或 vllm-<tag>-service。
+    // 不是面板创建的部署推不出来，只删 Deployment 本身
+    const [, engine, tag] = /^(vllm|sglang|hypd-custom)-(.+?)(?:-inference|-pool)?$/.exec(modelTag) || [];
+    if (deleteType === 'service' && !engine) {
+      return res.status(400).json({
+        success: false,
+        error: `Invalid modelTag format: ${modelTag}. Cannot determine service names for deletion.`
+      });
+    }
 
-    // 删除Deployment
-    if (deleteType === 'all' || deleteType === 'deployment') {
+    const targets = [];
+    if (deleteType === 'all' || deleteType === 'deployment') targets.push(['deployment', modelTag]);
+    if (engine && (deleteType === 'all' || deleteType === 'service')) {
+      targets.push(['service', `${engine}-${tag}-nlb`], ['service', `${engine}-${tag}-service`]);
+    }
+
+    const results = [];
+    for (const [resource, name] of targets) {
+      // 带负载均衡器的 Service 要等 NLB 删完才消失，不在请求里等
+      const options = resource === 'service' ? ['--ignore-not-found=true', '--wait=false'] : [];
       try {
-        console.log('Executing: kubectl delete deployment %s', modelTag);
-        const output = await executeKubectl(['delete', 'deployment', modelTag]);
-        console.log('Delete deployment output: %s', output);
-
-        results.push({
-          resource: 'deployment',
-          name: modelTag,
-          success: true,
-          output: output.trim()
-        });
-        actuallyDeleted++;
+        const output = (await executeKubectl(['delete', resource, name, ...options])).trim();
+        // 没有这个 Service 时输出为空，不算删除
+        if (output) results.push({ resource, name, success: true, output });
       } catch (error) {
-        console.error('Failed to delete deployment %s:', modelTag, error);
-        results.push({
-          resource: 'deployment',
-          name: modelTag,
-          success: false,
-          error: error.message
-        });
+        results.push({ resource, name, success: false, error: error.message });
       }
     }
 
-    // 删除对应的Service
-    if (deleteType === 'all' || deleteType === 'service') {
-      // 解析modelTag，提取servEngine和原始deploymentTag
-      // modelTag格式: "sglang-sssr-2025-10-30-08-35-05-inference"
-      // 需要提取: servEngine="sglang", originalTag="sssr-2025-10-30-08-35-05"
-
-      const possibleServices = [];
-
-      // 尝试解析 servEngine (vllm, sglang, 等)
-      const knownEngines = ['vllm', 'sglang', 'hypd-custom'];
-      let servEngine = null;
-      let originalTag = null;
-
-      for (const engine of knownEngines) {
-        if (modelTag.startsWith(`${engine}-`)) {
-          servEngine = engine;
-          // 去掉前缀和后缀获得原始tag
-          let remaining = modelTag.substring(engine.length + 1); // 去掉 "sglang-"
-          if (remaining.endsWith('-inference')) {
-            originalTag = remaining.substring(0, remaining.length - 10); // 去掉 "-inference"
-          } else if (remaining.endsWith('-pool')) {
-            originalTag = remaining.substring(0, remaining.length - 5); // 去掉 "-pool"
-          } else {
-            originalTag = remaining;
-          }
-          break;
-        }
-      }
-
-      if (servEngine && originalTag) {
-        // 使用EKSServiceHelper的命名规律
-        possibleServices.push(
-          `${servEngine}-${originalTag}-nlb`,      // External LoadBalancer
-          `${servEngine}-${originalTag}-service`   // ClusterIP Service
-        );
-        console.log(`Parsed service names for deletion: servEngine=${servEngine}, originalTag=${originalTag}`);
-      } else {
-        console.error(`Failed to parse modelTag: ${modelTag}. Expected format: {engine}-{tag}-{suffix}`);
-        return res.status(400).json({
-          success: false,
-          error: `Invalid modelTag format: ${modelTag}. Cannot determine service names for deletion.`
-        });
-      }
-
-      for (const serviceName of possibleServices) {
-        try {
-          console.log(`Executing: kubectl delete service ${serviceName}`);
-          const output = await executeKubectl(`delete service ${serviceName} --ignore-not-found=true`);
-          console.log(`Delete service output: ${output}`);
-
-          if (!output.includes('not found')) {
-            results.push({
-              resource: 'service',
-              name: serviceName,
-              success: true,
-              output: output.trim()
-            });
-            actuallyDeleted++;
-          }
-        } catch (error) {
-          console.error(`Failed to delete service ${serviceName}:`, error);
-        }
-      }
-    }
+    const failed = results.filter(r => !r.success);
+    const actuallyDeleted = results.length - failed.length;
+    const success = failed.length === 0;
+    const message = success
+      ? `Successfully deleted ${actuallyDeleted} resource(s)`
+      : `Failed to delete ${failed.map(r => `${r.resource} ${r.name}: ${r.error}`).join('; ')}`;
 
     // 广播删除状态更新
     broadcast({
       type: 'undeployment',
-      status: 'success',
-      message: `Successfully deleted ${actuallyDeleted} resource(s) for ${modelTag}`,
+      status: success ? 'success' : 'error',
+      message: `${modelTag}: ${message}`,
       results: results
     });
 
-    res.json({
-      success: true,
-      message: `Successfully deleted ${actuallyDeleted} resource(s)`,
+    res.status(success ? 200 : 500).json({
+      success,
+      message,
+      error: success ? undefined : message,
       results: results,
       modelTag: modelTag,
       actuallyDeleted: actuallyDeleted
@@ -455,8 +400,8 @@ router.delete('/delete-service/:serviceName', async (req, res) => {
     }
 
     // 2. 删除Service
-    const deleteCmd = ['delete', 'service', serviceName];
-    await executeKubectl(deleteCmd);
+    // 带负载均衡器的 Service 要等 NLB 删完才消失，不在请求里等
+    await executeKubectl(['delete', 'service', serviceName, '--wait=false']);
 
     // 3. 如果有business标签，将所有相关Pod重置为unassigned
     if (businessTag && businessTag !== 'unassigned') {
@@ -531,44 +476,34 @@ router.get('/deployments', async (req, res) => {
 
     // 并行获取所有数据（5 次 kubectl 并行执行）
     const [
-      deploymentsOutput,
-      hyperpodDeploymentsOutput,
-      servicesOutput,
-      hyperpodServicesOutput,
-      scaledObjectsOutput
+      defaultDeployments,
+      operatorDeployments,
+      defaultServices,
+      operatorServices,
+      scaledObjects
     ] = await Promise.all([
-      executeKubectl('get deployments -o json'),
-      executeKubectl('get deployments -n hyperpod-inference-system -o json').catch(() => '{"items":[]}'),
-      executeKubectl('get services -o json'),
-      executeKubectl('get services -n hyperpod-inference-system -o json').catch(() => '{"items":[]}'),
-      executeKubectl('get scaledobjects.keda.sh --all-namespaces -o json').catch(() => '{"items":[]}')
+      listResources(['deployments']),
+      listResources(['deployments', '-n', 'hyperpod-inference-system']),
+      listResources(['services']),
+      listResources(['services', '-n', 'hyperpod-inference-system']),
+      listResources(['scaledobjects.keda.sh', '--all-namespaces'])
     ]);
 
-    // 解析 deployments
-    const defaultDeployments = JSON.parse(deploymentsOutput);
-    const hyperpodDeploymentsData = JSON.parse(hyperpodDeploymentsOutput);
-    const hyperpodDeployments = (hyperpodDeploymentsData.items || []).filter(dep =>
+    const hyperpodDeployments = operatorDeployments.filter(dep =>
       dep.metadata?.name?.endsWith('-default-router')
     );
     console.log(`Found ${hyperpodDeployments.length} hyperpod router deployments`);
 
     // 合并两个 namespace 的 deployments
-    const allDeploymentsItems = [...defaultDeployments.items, ...hyperpodDeployments];
+    const allDeploymentsItems = [...defaultDeployments, ...hyperpodDeployments];
 
-    // 解析 services
-    const defaultServices = JSON.parse(servicesOutput);
-    const hyperpodServicesData = JSON.parse(hyperpodServicesOutput);
-    const hyperpodServices = (hyperpodServicesData.items || []).filter(svc =>
+    const hyperpodServices = operatorServices.filter(svc =>
       svc.metadata?.name?.endsWith('-default-routing-service')
     );
     console.log(`Found ${hyperpodServices.length} hyperpod routing services`);
 
     // 合并两个 namespace 的 services
-    const allServices = [...defaultServices.items, ...hyperpodServices];
-
-    // 解析 scaledObjects
-    const scaledObjectsData = JSON.parse(scaledObjectsOutput);
-    const scaledObjects = scaledObjectsData.items || [];
+    const allServices = [...defaultServices, ...hyperpodServices];
     console.log(`Found ${scaledObjects.length} ScaledObjects`);
 
     console.log(`Parallel fetch completed in ${Date.now() - startTime}ms`);
@@ -791,38 +726,22 @@ router.get('/inference-endpoints', async (req, res) => {
   try {
     console.log('Fetching InferenceEndpointConfig resources...');
 
-    let inferenceEndpoints = [];
-    try {
-      const output = await executeKubectl('get inferenceendpointconfig -A -o json');
-      const result = JSON.parse(output);
-      inferenceEndpoints = result.items.map(endpoint => ({
-        name: endpoint.metadata.name,
-        namespace: endpoint.metadata.namespace || 'default',
-        creationTimestamp: endpoint.metadata.creationTimestamp,
-        modelName: endpoint.spec?.modelName || '-',
-        instanceType: endpoint.spec?.instanceType || '-',
-        replicas: endpoint.spec?.replicas || 0,
-        s3Bucket: endpoint.spec?.modelSourceConfig?.s3Storage?.bucketName || '-',
-        s3Region: endpoint.spec?.modelSourceConfig?.s3Storage?.region || '-',
-        modelLocation: endpoint.spec?.modelSourceConfig?.modelLocation || '-',
-        status: endpoint.status || {},
-        state: endpoint.status?.state || 'Unknown',
-        deploymentStatus: endpoint.status?.deploymentStatus?.deploymentObjectOverallState || 'Unknown',
-        availableReplicas: endpoint.status?.deploymentStatus?.status?.availableReplicas || 0,
-        totalReplicas: endpoint.status?.deploymentStatus?.status?.replicas || 0
-      }));
-    } catch (error) {
-      console.log('No InferenceEndpointConfig found or error:', error.message);
-
-      // 如果是资源类型不存在，返回友好提示
-      if (error.message.includes(`doesn't have a resource type "inferenceendpointconfig"`)) {
-        return res.json({
-          success: true,
-          endpoints: [],
-          message: 'No InferenceEndpointConfig found (Inference Operator may not be installed)'
-        });
-      }
-    }
+    const inferenceEndpoints = (await listResources(['inferenceendpointconfig', '-A'])).map(endpoint => ({
+      name: endpoint.metadata.name,
+      namespace: endpoint.metadata.namespace || 'default',
+      creationTimestamp: endpoint.metadata.creationTimestamp,
+      modelName: endpoint.spec?.modelName || '-',
+      instanceType: endpoint.spec?.instanceType || '-',
+      replicas: endpoint.spec?.replicas || 0,
+      s3Bucket: endpoint.spec?.modelSourceConfig?.s3Storage?.bucketName || '-',
+      s3Region: endpoint.spec?.modelSourceConfig?.s3Storage?.region || '-',
+      modelLocation: endpoint.spec?.modelSourceConfig?.modelLocation || '-',
+      status: endpoint.status || {},
+      state: endpoint.status?.state || 'Unknown',
+      deploymentStatus: endpoint.status?.deploymentStatus?.deploymentObjectOverallState || 'Unknown',
+      availableReplicas: endpoint.status?.deploymentStatus?.status?.availableReplicas || 0,
+      totalReplicas: endpoint.status?.deploymentStatus?.status?.replicas || 0
+    }));
 
     console.log(`Found ${inferenceEndpoints.length} inference endpoints:`,
                 inferenceEndpoints.map(e => e.name));
@@ -861,7 +780,8 @@ router.delete('/inference-endpoints/:name', async (req, res) => {
 
     console.log(`Deleting InferenceEndpointConfig: ${name} in namespace: ${ns}`);
 
-    const output = await executeKubectl(['delete', 'inferenceendpointconfig', name, '-n', ns]);
+    // operator 要清理完 Deployment、负载均衡器等才放行删除，可能超过命令超时，不在请求里等
+    const output = await executeKubectl(['delete', 'inferenceendpointconfig', name, '-n', ns, '--wait=false']);
     console.log('Delete output:', output);
 
     // 广播删除状态更新

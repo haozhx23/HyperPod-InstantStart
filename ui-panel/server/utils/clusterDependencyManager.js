@@ -1,4 +1,4 @@
-const { execSync, spawn } = require('./exec');
+const { execAsync, spawn } = require('./exec');
 const fs = require('fs');
 const path = require('path');
 const yaml = require('yaml');
@@ -144,9 +144,9 @@ fi`;
    * 集群里是否已经有 HyperPod Helm chart 的 release。
    * 只有 helm 明确报 "release: not found" 才算没有；集群连不上等其他错误直接抛出。
    */
-  static hasHyperPodHelmRelease(context) {
+  static async hasHyperPodHelmRelease(context) {
     try {
-      execSync(`helm status ${HYPERPOD_HELM_RELEASE} --namespace kube-system --kube-context ${context}`, { stdio: 'pipe' });
+      await execAsync(`helm status ${HYPERPOD_HELM_RELEASE} --namespace kube-system --kube-context ${context}`);
       return true;
     } catch (error) {
       const stderr = String(error.stderr || '');
@@ -205,7 +205,7 @@ echo "=== HyperPod Helm chart installation completed ==="`;
     const configDir = this.getConfigDir(clusterTag, clusterManager);
     const { context } = kubectlContext.resolveClusterTarget(clusterTag);
 
-    if (this.hasHyperPodHelmRelease(context)) {
+    if (await this.hasHyperPodHelmRelease(context)) {
       console.log(`HyperPod Helm chart release "${HYPERPOD_HELM_RELEASE}" already exists on ${clusterTag}, skipping`);
       return { installed: false };
     }
@@ -323,29 +323,6 @@ echo "=== HyperPod Helm chart installation completed ==="`;
   static async configureNewClusterDependencies(clusterTag, clusterManager) {
 
     await this.configureBaseDependencies(clusterTag, clusterManager);
-  }
-
-  /**
-   * 获取VPC中的NAT Gateway ID
-   * @param {string} vpcId - VPC ID
-   * @param {string} region - AWS区域
-   * @returns {Promise<string>} NAT Gateway ID
-   */
-  static async getNatGatewayId(vpcId, region) {
-    try {
-      const command = `aws ec2 describe-nat-gateways --region ${region} --filter "Name=vpc-id,Values=${vpcId}" "Name=state,Values=available" --query 'NatGateways[0].NatGatewayId' --output text`;
-      const result = execSync(command, { encoding: 'utf8' }).trim();
-
-      if (result === 'None' || !result) {
-        console.warn(`No available NAT Gateway found in VPC ${vpcId}`);
-        return 'nat-placeholder';
-      }
-
-      return result;
-    } catch (error) {
-      console.error('Error getting NAT Gateway:', error);
-      return 'nat-placeholder';
-    }
   }
 }
 

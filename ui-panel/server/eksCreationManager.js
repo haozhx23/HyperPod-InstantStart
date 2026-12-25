@@ -8,7 +8,7 @@ const { collectInvalid, rejectInvalid } = require('./utils/validateInput');
 const router = express.Router();
 const fs = require('fs-extra');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { runAws } = require('./utils/awsCli');
 const {
   getCreatingEksClusters,
   updateCreatingEksClusters,
@@ -32,6 +32,8 @@ function initialize(deps) {
   ClusterDependencyManager = deps.ClusterDependencyManager;
   NetworkManager = deps.NetworkManager;
 }
+
+const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1000;
 
 // 用户自带 CIDR 配置时必须给全的网段，每个都会成为 CloudFormation 参数
 const CIDR_FIELDS = [
@@ -57,6 +59,7 @@ function updateCreatingClustersStatus(clusterTag, status, additionalData = {}) {
       // 更新状态和附加数据；不存在的记录不创建（保持原行为）
       creatingClusters[clusterTag] = {
         ...creatingClusters[clusterTag],
+        registrationError: undefined,
         status: status,
         lastUpdated: new Date().toISOString(),
         ...additionalData
@@ -87,8 +90,17 @@ async function updateClusterStatus(clusterTag, status) {
   }
 }
 
+/** 把创建记录标成失败。记录保留到用户清理（cancel-creation），页面据此显示原因 */
+function markCreationFailed(clusterTag, error) {
+  updateCreatingClustersStatus(clusterTag, 'FAILED', { error, failedAt: new Date().toISOString() });
+  if (broadcast) {
+    broadcast({ type: 'cluster_creation_failed', status: 'error', clusterTag, message: `EKS cluster ${clusterTag} creation failed: ${error}` });
+  }
+}
+
 /**
- * 注册完成的集群到可选列表
+ * 注册完成的集群到可选列表。任何一步失败都抛错，调用方保留创建记录，下次查询再试；
+ * 不能写入缺少集群名或 ARN 的元数据，那样的集群后续什么都操作不了。
  */
 async function registerCompletedCluster(clusterTag, status = 'active') {
   try {
@@ -109,24 +121,15 @@ async function registerCompletedCluster(clusterTag, status = 'active') {
     const creationMetadata = JSON.parse(fs.readFileSync(creationMetadataPath, 'utf8'));
 
     // 获取 CloudFormation Stack 输出
-    let stackOutputs = {};
-    try {
-      const stackStatus = await CloudFormationManager.getStackStatus(
-        creationMetadata.cloudFormation.stackName,
-        creationMetadata.userConfig.awsRegion
-      );
-
-      if (stackStatus.outputs && stackStatus.outputs.length > 0) {
-        // 将输出数组转换为键值对对象
-        stackOutputs = stackStatus.outputs.reduce((acc, output) => {
-          acc[output.OutputKey] = output.OutputValue;
-          return acc;
-        }, {});
-        console.log(`Retrieved CloudFormation outputs for ${clusterTag}:`, Object.keys(stackOutputs));
-      }
-    } catch (error) {
-      console.error(`Failed to get CloudFormation outputs for ${clusterTag}:`, error);
+    const { outputs } = await CloudFormationManager.getStackStatus(
+      creationMetadata.cloudFormation.stackName,
+      creationMetadata.userConfig.awsRegion
+    );
+    const stackOutputs = Object.fromEntries((outputs || []).map(o => [o.OutputKey, o.OutputValue]));
+    if (!stackOutputs.OutputEKSClusterName || !stackOutputs.OutputEKSClusterArn) {
+      throw new Error('The CloudFormation stack has no EKS cluster name or ARN in its outputs');
     }
+    console.log(`Retrieved CloudFormation outputs for ${clusterTag}:`, Object.keys(stackOutputs));
 
     // 生成 cluster_info.json
     const clusterInfo = {
@@ -167,30 +170,18 @@ async function registerCompletedCluster(clusterTag, status = 'active') {
     }
 
     // 更新 creation_metadata.json，添加 CloudFormation 输出
-    if (Object.keys(stackOutputs).length > 0) {
-      creationMetadata.cloudFormation.outputs = stackOutputs;
-      creationMetadata.cloudFormation.outputsRetrievedAt = new Date().toISOString();
-      fs.writeFileSync(creationMetadataPath, JSON.stringify(creationMetadata, null, 2));
-      console.log(`Updated creation_metadata.json with CloudFormation outputs for ${clusterTag}`);
-    }
+    creationMetadata.cloudFormation.outputs = stackOutputs;
+    creationMetadata.cloudFormation.outputsRetrievedAt = new Date().toISOString();
+    fs.writeFileSync(creationMetadataPath, JSON.stringify(creationMetadata, null, 2));
 
     console.log(`Successfully registered cluster: ${clusterTag}`);
 
     // 不自动切换 active cluster，让用户在 Cluster Information 页面手动选择
     // 用户可以通过刷新集群列表后手动切换到新创建的集群
 
-    // 发送 WebSocket 通知
-    if (broadcast) {
-      broadcast({
-        type: 'cluster_creation_completed',
-        status: 'success',
-        message: `EKS cluster created and registered: ${clusterTag}. Please select it in Cluster Information to use.`,
-        clusterTag: clusterTag
-      });
-    }
-
   } catch (error) {
     console.error(`Failed to register completed cluster ${clusterTag}:`, error);
+    throw error;
   }
 }
 
@@ -289,6 +280,62 @@ function cleanupCreatingMetadata(clusterTag, { removeDir = true } = {}) {
   }
 }
 
+// clusterTag → 正在执行的检查。页面和 MCP 会同时查询，同一个集群只能登记一次、装一次基础组件
+const checksInFlight = new Map();
+
+function checkOnce(clusterTag, record) {
+  if (!checksInFlight.has(clusterTag)) {
+    checksInFlight.set(clusterTag, checkCreatingCluster(clusterTag, record)
+      .finally(() => checksInFlight.delete(clusterTag)));
+  }
+  return checksInFlight.get(clusterTag);
+}
+
+/**
+ * 按 stack 的实际状态处理一条创建记录：建好就登记，失败就记下原因。
+ * 只有登记成功才删除记录，前端把“记录不在了”当作创建完成。
+ * @returns {Promise<string>} stack 状态
+ */
+async function checkCreatingCluster(clusterTag, { stackName, stackId, region, createdAt }) {
+  const { stackStatus } = await CloudFormationManager.getStackStatus(stackName, region);
+  // 等待期间，另一个请求可能已经处理完这条记录
+  if (!getCreatingEksClusters()[clusterTag]) return stackStatus;
+
+  if (stackStatus === 'CREATE_COMPLETE') {
+    console.log(`EKS cluster ${clusterTag} creation completed, registering basic cluster...`);
+    try {
+      await registerCompletedCluster(clusterTag, 'active');
+    } catch (error) {
+      updateCreatingClustersStatus(clusterTag, 'IN_PROGRESS', { registrationError: error.message });
+      return stackStatus;
+    }
+
+    // 清理 creating 状态（之后的轮询不会再进这个分支，基础组件只触发一次）
+    updateCreatingClustersStatus(clusterTag, 'COMPLETED');
+    process.nextTick(() => configureNewClusterDependencies(clusterTag));
+
+    if (broadcast) {
+      broadcast({
+        type: 'cluster_creation_completed',
+        status: 'success',
+        message: `EKS cluster ${clusterTag} created successfully. Base add-ons are being installed in the background.`,
+        clusterTag: clusterTag
+      });
+    }
+  } else if (stackStatus === 'NOT_FOUND') {
+    // 没有 stackId 说明还没提交成功：本进程正在提交时不处理，面板重启前遗留的才算失败
+    if (stackId) {
+      markCreationFailed(clusterTag, `CloudFormation stack ${stackName} no longer exists. It may have been deleted outside the panel.`);
+    } else if (Date.parse(createdAt) < PROCESS_STARTED_AT) {
+      markCreationFailed(clusterTag, 'The panel restarted before the CloudFormation stack was submitted, so no cluster was created.');
+    }
+  } else if (stackStatus.includes('FAILED') || stackStatus.includes('ROLLBACK')) {
+    const reason = await CloudFormationManager.getFailureReason(stackName, region);
+    markCreationFailed(clusterTag, `${stackStatus}${reason ? `. ${reason}` : ''}`);
+  }
+  return stackStatus;
+}
+
 // ==================== API 路由 ====================
 
 /**
@@ -348,11 +395,13 @@ router.post('/create-eks', async (req, res) => {
     // AlreadyExists，随后的失败清理会把那个集群的目录整个删掉。从这里到写入跟踪记录之间没有
     // await，两个并发请求不会都通过检查。
     const clusterDir = clusterManager.getClusterDir(clusterTag);
-    if (getCreatingEksClusters()[clusterTag] ||
-        fs.existsSync(path.join(clusterManager.getClusterMetadataDir(clusterTag), 'cluster_info.json'))) {
+    const previous = getCreatingEksClusters()[clusterTag];
+    if (previous || fs.existsSync(path.join(clusterManager.getClusterMetadataDir(clusterTag), 'cluster_info.json'))) {
       return res.status(409).json({
         success: false,
-        error: `Cluster tag "${clusterTag}" is already in use. Choose a different tag.`
+        error: previous?.status === 'FAILED'
+          ? `An earlier creation of "${clusterTag}" failed. Delete the failed stack first, or choose a different tag.`
+          : `Cluster tag "${clusterTag}" is already in use. Choose a different tag.`
       });
     }
     const dirExisted = fs.existsSync(clusterDir);
@@ -496,48 +545,12 @@ router.get('/creating-clusters', async (req, res) => {
 
     // 检查状态并处理完成的集群
     for (const [clusterTag, clusterInfo] of Object.entries(creatingClusters)) {
-      if (clusterInfo.type === 'eks' && clusterInfo.stackName) {
+      if (clusterInfo.type === 'eks' && clusterInfo.stackName && clusterInfo.status !== 'FAILED') {
         try {
-          const stackStatus = await CloudFormationManager.getStackStatus(clusterInfo.stackName, clusterInfo.region);
-          clusterInfo.currentStackStatus = stackStatus.stackStatus;
-
-          // 如果 EKS 集群创建完成，注册集群并在后台安装基础组件
-          if (stackStatus.stackStatus === 'CREATE_COMPLETE' &&
-              clusterInfo.currentStackStatus !== 'COMPLETED') {
-            console.log(`EKS cluster ${clusterTag} creation completed, registering basic cluster...`);
-
-            await registerCompletedCluster(clusterTag, 'active');
-
-            // 清理 creating 状态（之后的轮询不会再进这个分支，基础组件只触发一次）
-            updateCreatingClustersStatus(clusterTag, 'COMPLETED');
-
-            process.nextTick(() => configureNewClusterDependencies(clusterTag));
-
-            // 广播集群创建完成
-            if (broadcast) {
-              broadcast({
-                type: 'cluster_creation_completed',
-                status: 'success',
-                message: `EKS cluster ${clusterTag} created successfully. Base add-ons are being installed in the background.`,
-                clusterTag: clusterTag
-              });
-            }
-
-          } else if (stackStatus.stackStatus.includes('FAILED') || stackStatus.stackStatus.includes('ROLLBACK')) {
-            // 创建失败，清理状态
-            console.log(`EKS cluster ${clusterTag} creation failed, cleaning up...`);
-            updateCreatingClustersStatus(clusterTag, 'COMPLETED');
-          }
-
+          clusterInfo.currentStackStatus = await checkOnce(clusterTag, clusterInfo);
         } catch (error) {
           console.error(`Error checking status for cluster ${clusterTag}:`, error);
           clusterInfo.currentStackStatus = 'UNKNOWN';
-
-          // 如果 stack 不存在，清理状态
-          if (error.message && error.message.includes('does not exist')) {
-            console.log(`Stack for ${clusterTag} does not exist, cleaning up...`);
-            updateCreatingClustersStatus(clusterTag, 'COMPLETED');
-          }
         }
       }
     }
@@ -582,33 +595,26 @@ router.post('/cancel-creation/:clusterTag', async (req, res) => {
 
     // 2. 删除 CloudFormation Stack（异步触发）
     if (clusterInfo.stackName && clusterInfo.region) {
-      process.nextTick(() => {
-        try {
-          execFileSync('aws', [
-            'cloudformation', 'delete-stack', '--stack-name', clusterInfo.stackName,
-            '--region', clusterInfo.region,
-          ], { stdio: 'inherit' });
-          console.log(`CloudFormation stack deletion triggered: ${clusterInfo.stackName}`);
-
-          // 广播删除开始
-          if (broadcast) {
-            broadcast({
-              type: 'cluster_creation_cancelled',
-              status: 'info',
-              message: `CloudFormation stack deletion started: ${clusterInfo.stackName}`,
-              clusterTag: clusterTag
-            });
-          }
-        } catch (error) {
-          console.error(`Failed to delete CloudFormation stack: ${error.message}`);
-          if (broadcast) {
-            broadcast({
-              type: 'cluster_creation_cancel_failed',
-              status: 'error',
-              message: `Failed to delete CloudFormation stack: ${error.message}`,
-              clusterTag: clusterTag
-            });
-          }
+      // 不等结果，响应先返回；成败用广播通知
+      runAws(['cloudformation', 'delete-stack', '--stack-name', clusterInfo.stackName, '--region', clusterInfo.region]).then(() => {
+        console.log(`CloudFormation stack deletion triggered: ${clusterInfo.stackName}`);
+        if (broadcast) {
+          broadcast({
+            type: 'cluster_creation_cancelled',
+            status: 'info',
+            message: `CloudFormation stack deletion started: ${clusterInfo.stackName}`,
+            clusterTag: clusterTag
+          });
+        }
+      }, (error) => {
+        console.error(`Failed to delete CloudFormation stack: ${error.message}`);
+        if (broadcast) {
+          broadcast({
+            type: 'cluster_creation_cancel_failed',
+            status: 'error',
+            message: `Failed to delete CloudFormation stack: ${error.message}`,
+            clusterTag: clusterTag
+          });
         }
       });
     }

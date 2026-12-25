@@ -13,15 +13,15 @@ const WORKSPACE_BUCKET_INFO_PATH = '/s3-workspace-metadata/CURRENT_BUCKET_INFO';
 let _cachedAccountId = null;
 let _cachedRegion = null;
 
-function getCurrentAccountId() {
+async function getCurrentAccountId() {
   if (_cachedAccountId) return _cachedAccountId;
-  
-  const command = 'aws sts get-caller-identity --query Account --output text';
-  _cachedAccountId = execSync(command, { encoding: 'utf8' }).trim();
+
+  _cachedAccountId = (await getCurrentIdentity()).Account;
   console.log(`Account ID cached: ${_cachedAccountId}`);
   return _cachedAccountId;
 }
 
+// 唯一保留的同步命令：getEffectiveRegion() 在同步代码里到处使用。结果有缓存，每个进程最多执行一次
 function getCurrentRegion() {
   if (_cachedRegion) return _cachedRegion;
 
@@ -65,9 +65,9 @@ function getCurrentRegion() {
 }
 
 async function describeHyperPodCluster(clusterName, region) {
-  const command = `aws sagemaker describe-cluster --cluster-name ${clusterName} --region ${region} --output json`;
-  const result = await exec(command);
-  return JSON.parse(result.stdout);
+  return JSON.parse(await runAws([
+    'sagemaker', 'describe-cluster', '--cluster-name', clusterName, '--region', region, '--output', 'json',
+  ]));
 }
 
 /**

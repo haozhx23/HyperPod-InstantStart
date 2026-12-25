@@ -23,11 +23,13 @@ preprocessing_num_workers: 16
 dataloader_num_workers: 4
 
 ### output
-output_dir: /nvme/ckpt-path/qwen3-06b/full/sft2
+# 每个作业一个目录（$JOB_NAME 由训练 Operator 注入）。故障重启后从目录里最近的 checkpoint 继续；多节点作业从头训练
+output_dir: /nvme/ckpt-path/qwen3-06b/$JOB_NAME
 logging_steps: 10
 save_steps: 500
+save_total_limit: 2
 plot_loss: true
-overwrite_output_dir: true
+overwrite_output_dir: false
 save_only_model: false
 report_to: mlflow  # choices: [none, wandb, tensorboard, swanlab, mlflow]
 run_name: qwen3-06b-bs

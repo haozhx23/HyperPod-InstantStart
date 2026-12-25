@@ -54,6 +54,8 @@ spec:
                   value: "${TOT_NUM_NODES}"
                 - name: INSTRT_PROC_PER_NODE
                   value: "${GPU_PER_NODE}"
+                - name: INSTRT_JOB_NAME
+                  value: "${JOB_NAME}"
               volumeMounts:
                 - name: shmem
                   mountPath: /dev/shm

@@ -7,7 +7,10 @@ export const fetchNodeGroups = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const response = await fetch('/api/cluster/nodegroups');
-      if (!response.ok) throw new Error('Failed to fetch node groups');
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to fetch node groups');
+      }
       return await response.json();
     } catch (error) {
       return rejectWithValue(error.message);
@@ -202,6 +205,7 @@ const nodeGroupsSlice = createSlice({
     hyperPodGroups: [],
     loading: false,
     error: null,
+    fetchError: null, // 列表最近一次拉取的错误；error 会被其他操作覆盖和清空
     hyperPodCreationStatus: null,
     hyperPodDeletionStatus: null,
     instanceGroupAdditionStatus: null,
@@ -238,10 +242,12 @@ const nodeGroupsSlice = createSlice({
         const { hyperPodInstanceGroups } = action.payload;
         state.hyperPodGroups = hyperPodInstanceGroups || [];
         state.loading = false;
+        state.fetchError = null;
       })
       .addCase(fetchNodeGroups.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
+        state.fetchError = action.payload;
         // 清空旧数据，避免显示已删除的节点组
         state.hyperPodGroups = [];
       })

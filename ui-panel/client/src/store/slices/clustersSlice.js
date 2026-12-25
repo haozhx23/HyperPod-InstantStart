@@ -1,13 +1,12 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { jsonOrThrow } from '../../utils/jsonOrThrow';
 
 // 异步操作：获取集群列表
 export const fetchClusters = createAsyncThunk(
   'clusters/fetchClusters',
   async (_, { rejectWithValue }) => {
     try {
-      const response = await fetch('/api/multi-cluster/list');
-      if (!response.ok) throw new Error('Failed to fetch clusters');
-      return await response.json();
+      return await jsonOrThrow(await fetch('/api/multi-cluster/list'));
     } catch (error) {
       return rejectWithValue(error.message);
     }

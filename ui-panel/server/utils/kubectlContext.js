@@ -284,6 +284,14 @@ function injectContextIntoArgs(args, context) {
   return ['--context', context, ...args];
 }
 
+/**
+ * 给命令里的 kubectl 和 helm 显式写上目标集群的 context；context 为空时原样返回。
+ * 多步、耗时的操作在开始时解析一次 context，每条命令都用它，中途切换集群不受影响。
+ */
+function pinCommand(command, context) {
+  return injectHelmContextIntoCommand(injectContextIntoCommand(command, context), context);
+}
+
 module.exports = {
   CONTEXT_NAME_RE,
   isValidContextName,
@@ -296,6 +304,7 @@ module.exports = {
   resolveActiveContext,
   injectContextIntoCommand,
   injectHelmContextIntoCommand,
+  pinCommand,
   injectContextIntoArgs,
   invalidateCache,
   BASE_DIR,

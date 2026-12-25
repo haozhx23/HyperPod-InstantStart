@@ -15,7 +15,7 @@ export default bilingual({
   },
   form: {
     title: 'Auto-Scaling Configuration',
-    note: '<b>Note:</b> This configuration will be applied to your next Managed Inference deployment. The DEPLOYMENT_NAME placeholder will be automatically replaced with your actual deployment name.',
+    note: '<b>Note:</b> This configuration is applied to the deployment you select below. The DEPLOYMENT_NAME placeholder is replaced with its name.',
     apply: 'Apply Scaler',
   },
   target: {
@@ -29,7 +29,7 @@ export default bilingual({
   replica: {
     section: 'Replica Configuration',
     min: 'Min Replicas',
-    minTooltip: 'Minimum number of replicas (can be 0 for scale-to-zero)',
+    minTooltip: 'Minimum number of replicas. Use 0 only with a query that does not depend on the pods: the default query reads their metrics, so a deployment at 0 replicas would not be scaled up again.',
     max: 'Max Replicas',
     maxTooltip: 'Maximum number of replicas',
   },
@@ -91,7 +91,7 @@ export default bilingual({
   },
   form: {
     title: '自动扩缩容配置',
-    note: '<b>注意：</b>此配置将应用于下一次托管推理部署。DEPLOYMENT_NAME 占位符会自动替换为实际的部署名称。',
+    note: '<b>注意：</b>此配置应用于下面选择的部署。DEPLOYMENT_NAME 占位符会替换为它的名称。',
     apply: '应用 Scaler',
   },
   target: {
@@ -105,7 +105,7 @@ export default bilingual({
   replica: {
     section: '副本配置',
     min: '最小副本数',
-    minTooltip: '最小副本数（设为 0 可缩容到零）',
+    minTooltip: '最小副本数。查询不依赖 Pod 时才能设为 0：默认查询读取 Pod 的指标，缩到 0 之后不会再扩容。',
     max: '最大副本数',
     maxTooltip: '最大副本数',
   },

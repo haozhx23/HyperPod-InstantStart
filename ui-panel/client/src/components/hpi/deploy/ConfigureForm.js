@@ -6,7 +6,7 @@ import {
 import { Trans, useTranslation } from 'react-i18next';
 import { Field, ChoiceSegmented, ChoiceCards, InstanceSelect, ToggleCard } from './controls';
 import { hpiApi } from '../common';
-import { ENGINES, ROUTING_STRATEGIES, DYNAMO_ROUTING, argsToText, textToArgs } from './deployForm';
+import { ENGINES, ROUTING_STRATEGIES, DYNAMO_ROUTING, DEFAULT_ENGINE_ARGS, argsToText, textToArgs } from './deployForm';
 import { acceleratorUnitKey } from '../../../utils/accelerator';
 
 const num = (v, d) => (v === null || v === undefined || v === '' ? d : v);
@@ -23,24 +23,32 @@ function Section({ title, children, extra }) {
   );
 }
 
+// 清空时（v 为 null）保留原值：写回最小值的话，接着输入的数字会拼在它后面。没有再输入就离开时，输入框恢复原值
 function IntField({ label, icon, value, onChange, min = 0, max = 64, step = 1, tooltip, error }) {
   return (
     <Field label={label} icon={icon} tooltip={tooltip} error={error}>
-      <InputNumber min={min} max={max} step={step} value={num(value, min)} onChange={(v) => onChange(v === null ? min : v)} style={{ width: '100%' }} />
+      <InputNumber min={min} max={max} step={step} value={num(value, min)} onChange={(v) => v !== null && onChange(v)} style={{ width: '100%' }} />
     </Field>
   );
 }
 
 function ArgsField({ label, value, onChange, placeholder }) {
   const { t } = useTranslation();
+  // 显示正在编辑的原文：拆成参数再拼回来会丢掉空行，刚按下的 Enter 就没了。
+  // 参数在别处改过（换引擎、换模式）时，原文与 value 对不上，这时显示 value
+  const [text, setText] = useState('');
+  const args = argsToText(value);
   return (
     <Field label={label ?? t('managedInference.hpi.deploy.form.engineArgs')} icon={<CodeOutlined />} tooltip={t('managedInference.hpi.deploy.form.argsTip')}>
       <Input.TextArea
         className="hpi-mono"
         autoSize={{ minRows: 2, maxRows: 8 }}
-        value={argsToText(value)}
-        placeholder={placeholder || '--max-model-len\n4096'}
-        onChange={(e) => onChange(textToArgs(e.target.value))}
+        value={argsToText(textToArgs(text)) === args ? text : args}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(textToArgs(e.target.value));
+        }}
       />
     </Field>
   );
@@ -307,7 +315,7 @@ function Advanced({ form, set, preview, err }) {
         <Field label={t('common.field.image')} icon={<DockerOutlined />} hint={form.image ? t('managedInference.hpi.deploy.form.customImage') : (preview && preview.image ? t('managedInference.hpi.deploy.form.autoImage', { image: preview.image }) : t('managedInference.hpi.deploy.form.autoImagePicked'))}>
           <Input className="hpi-mono" value={form.image} placeholder={(preview && preview.image) || ''} onChange={(e) => set('image', e.target.value)} allowClear />
         </Field>
-        <ArgsField value={form.engineArgs} onChange={(v) => set('engineArgs', v)} />
+        <ArgsField value={form.engineArgs} onChange={(v) => set('engineArgs', v)} placeholder={argsToText(DEFAULT_ENGINE_ARGS[form.engine])} />
         <Field label={t('managedInference.hpi.deploy.form.env')}><EnvList env={adv.env} onChange={(v) => set('advanced.env', v)} /></Field>
         <Field label={t('managedInference.hpi.deploy.form.cpuMemory')}>
           <Space.Compact>
@@ -374,7 +382,7 @@ function DpdBlock({ form, set, err }) {
         <Field label={t('managedInference.hpi.deploy.form.routingThreshold')} error={err('dpd.routingThreshold')} hint={t('managedInference.hpi.deploy.form.routingThresholdHint', { n: thr })}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             <Slider style={{ flex: 1 }} min={0} max={16384} step={256} value={thr} onChange={(v) => set('dpd.routingThreshold', v)} aria-label={t('managedInference.hpi.deploy.form.routingThreshold')} />
-            <InputNumber min={0} max={131072} value={thr} onChange={(v) => set('dpd.routingThreshold', v === null ? 0 : v)} style={{ width: 96 }} />
+            <InputNumber min={0} max={131072} value={thr} onChange={(v) => v !== null && set('dpd.routingThreshold', v)} style={{ width: 96 }} />
           </div>
         </Field>
       </div>
@@ -453,6 +461,11 @@ export default function ConfigureForm({ form, onChange, caps, available, options
     const step = (instanceOf(type) && instanceOf(type).perDevice) || 1;
     if (num(form.gpusPerReplica, 1) % step !== 0) set('gpusPerReplica', step);
   };
+  // 引擎参数还是原引擎的默认值时一起换掉，用户改过的不动
+  const pickEngine = (engine) => {
+    set('engine', engine);
+    if (argsToText(form.engineArgs) === argsToText(DEFAULT_ENGINE_ARGS[form.engine])) set('engineArgs', DEFAULT_ENGINE_ARGS[engine]);
+  };
   return (
     <Form layout="vertical" component="div">
       <div className="hpi-dp-section">
@@ -487,7 +500,7 @@ export default function ConfigureForm({ form, onChange, caps, available, options
 
       <Section title={t('managedInference.hpi.deploy.form.engineInstance')} extra={mode === 'dpd' ? <Tag color="purple">{t('managedInference.hpi.deploy.form.dpdTag')}</Tag> : null}>
         <Field label={t('managedInference.hpi.deploy.form.engine')} error={err('engine')}>
-          <ChoiceSegmented ariaLabel={t('managedInference.hpi.deploy.form.engine')} value={form.engine} onChange={(v) => set('engine', v)} choices={ENGINES} reasons={options && options.engine} />
+          <ChoiceSegmented ariaLabel={t('managedInference.hpi.deploy.form.engine')} value={form.engine} onChange={pickEngine} choices={ENGINES} reasons={options && options.engine} />
         </Field>
         <Field label={t('common.field.instanceType')} icon={<CloudServerOutlined />} required error={err('instanceType')}>
           <InstanceSelect

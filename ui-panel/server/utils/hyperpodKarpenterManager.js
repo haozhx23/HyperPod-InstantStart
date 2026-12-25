@@ -1,10 +1,15 @@
-const { execSync } = require('./exec');
+const { runKubectl } = require('./kubectl');
+const { listResources } = require('./kubeResources');
+const kubectlContext = require('./kubectlContext');
 const { isSafeToken } = require('./validateInput');
 const YAML = require('yaml');
 
 /**
  * HyperPod Karpenter 资源管理器
  * 管理 HyperpodNodeClass 和关联的 NodePool
+ *
+ * 删除都带 `--wait=false`：NodePool、NodeClass、NodeClaim 有 finalizer，要等节点排空才真正消失，
+ * 可能是几分钟，也可能因为 PDB 一直等下去。请求只负责提交删除，进度看资源列表里的 deleting。
  */
 class HyperPodKarpenterManager {
   
@@ -12,87 +17,62 @@ class HyperPodKarpenterManager {
    * 获取所有 HyperPod Karpenter 资源
    */
   static async getHyperPodKarpenterResources() {
-    try {
-      // 获取所有 HyperpodNodeClass
-      const nodeClassesCmd = 'kubectl get hyperpodnodeclass -o json';
-      const nodeClassesOutput = execSync(nodeClassesCmd, { encoding: 'utf8' });
-      const nodeClassesData = JSON.parse(nodeClassesOutput);
+    const [allNodeClasses, allNodePools] = await Promise.all([
+      listResources(['hyperpodnodeclass']),
+      listResources(['nodepool'])
+    ]);
 
-      // 获取所有 NodePool
-      const nodePoolsCmd = 'kubectl get nodepool -o json';
-      const nodePoolsOutput = execSync(nodePoolsCmd, { encoding: 'utf8' });
-      const nodePoolsData = JSON.parse(nodePoolsOutput);
+    // 过滤出使用 HyperpodNodeClass 的 NodePool
+    const hyperpodNodePools = allNodePools.filter(np => 
+      np.spec?.template?.spec?.nodeClassRef?.kind === 'HyperpodNodeClass'
+    );
 
-      // 过滤出使用 HyperpodNodeClass 的 NodePool
-      const hyperpodNodePools = nodePoolsData.items.filter(np => 
-        np.spec?.template?.spec?.nodeClassRef?.kind === 'HyperpodNodeClass'
-      );
+    // 解析 NodePool 数据
+    const nodePools = hyperpodNodePools.map(np => {
+      const nodeClassRef = np.spec.template.spec.nodeClassRef?.name;
+      
+      return {
+        name: np.metadata.name,
+        nodeClassRef: nodeClassRef,
+        weight: np.spec.weight,
+        status: np.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady',
+        creationTimestamp: np.metadata.creationTimestamp,
+        deleting: !!np.metadata.deletionTimestamp
+      };
+    });
 
-      // 解析 NodePool 数据
-      const nodePools = hyperpodNodePools.map(np => {
-        const nodeClassRef = np.spec.template.spec.nodeClassRef?.name;
-        
-        return {
-          name: np.metadata.name,
-          nodeClassRef: nodeClassRef,
-          weight: np.spec.weight,
-          status: np.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady',
-          creationTimestamp: np.metadata.creationTimestamp
-        };
-      });
-
-      // 解析 HyperpodNodeClass 数据
-      const nodeClasses = nodeClassesData.items.map(nc => {
-        const instanceGroups = nc.spec?.instanceGroups || [];
-        const statusInstanceGroups = nc.status?.instanceGroups || [];
-        
-        // 获取第一个 instance group 的详细信息
-        const firstIG = statusInstanceGroups[0] || {};
-        const instanceTypes = firstIG.instanceTypes || [];
-        const capacity = firstIG.capacity || {};
-        const capacityType = capacity.spot ? 'spot' : 'on-demand';
-        const subnets = firstIG.subnets || [];
-
-        return {
-          name: nc.metadata.name,
-          instanceGroups: instanceGroups,
-          instanceTypes: instanceTypes,
-          capacityType: capacityType,
-          subnets: subnets.map(s => s.id),
-          status: nc.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady'
-        };
-      });
-
-      // 收集所有被 Karpenter 管理的 Instance Groups
-      const managedInstanceGroups = [...new Set(
-        nodeClasses.flatMap(nc => nc.instanceGroups)
-      )];
+    // 解析 HyperpodNodeClass 数据
+    const nodeClasses = allNodeClasses.map(nc => {
+      const instanceGroups = nc.spec?.instanceGroups || [];
+      const statusInstanceGroups = nc.status?.instanceGroups || [];
+      
+      // 获取第一个 instance group 的详细信息
+      const firstIG = statusInstanceGroups[0] || {};
+      const instanceTypes = firstIG.instanceTypes || [];
+      const capacity = firstIG.capacity || {};
+      const capacityType = capacity.spot ? 'spot' : 'on-demand';
+      const subnets = firstIG.subnets || [];
 
       return {
-        nodePools: nodePools,
-        nodeClasses: nodeClasses,
-        managedInstanceGroups: managedInstanceGroups
+        name: nc.metadata.name,
+        instanceGroups: instanceGroups,
+        instanceTypes: instanceTypes,
+        capacityType: capacityType,
+        subnets: subnets.map(s => s.id),
+        status: nc.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True' ? 'Ready' : 'NotReady'
       };
+    });
 
-    } catch (error) {
-      // 如果是 CRD 不存在（Karpenter 未安装），静默返回空数据
-      if (error.message.includes('the server doesn\'t have a resource type') ||
-          error.message.includes('NotFound')) {
-        return {
-          nodePools: [],
-          nodeClasses: [],
-          managedInstanceGroups: []
-        };
-      }
+    // 收集所有被 Karpenter 管理的 Instance Groups
+    const managedInstanceGroups = [...new Set(
+      nodeClasses.flatMap(nc => nc.instanceGroups)
+    )];
 
-      // 其他错误记录详细信息
-      console.error('Failed to get HyperPod Karpenter resources:', error.message);
-      return {
-        nodePools: [],
-        nodeClasses: [],
-        managedInstanceGroups: []
-      };
-    }
+    return {
+      nodePools: nodePools,
+      nodeClasses: nodeClasses,
+      managedInstanceGroups: managedInstanceGroups
+    };
   }
 
   /**
@@ -101,9 +81,8 @@ class HyperPodKarpenterManager {
   static async deleteNodePool(nodePoolName) {
     try {
       // 1. 获取 NodePool 信息，找到关联的 HyperpodNodeClass
-      const getNodePoolCmd = `kubectl get nodepool ${nodePoolName} -o json`;
-      const nodePoolOutput = execSync(getNodePoolCmd, { encoding: 'utf8' });
-      const nodePoolData = JSON.parse(nodePoolOutput);
+      const context = kubectlContext.resolveActiveContext();
+      const nodePoolData = JSON.parse(await runKubectl(['get', 'nodepool', nodePoolName, '-o', 'json'], { context }));
       
       let nodeClassRef = nodePoolData.spec?.template?.spec?.nodeClassRef?.name;
       // 引用字段的内容不受 Kubernetes 校验，可能带 shell 字符，或者是 `--all` 这样的选项
@@ -113,30 +92,28 @@ class HyperPodKarpenterManager {
       }
       
       // 2. 删除 NodePool
-      const deleteNodePoolCmd = `kubectl delete nodepool ${nodePoolName}`;
-      execSync(deleteNodePoolCmd, { encoding: 'utf8' });
-      console.log(`NodePool ${nodePoolName} deleted successfully`);
+      await runKubectl(['delete', 'nodepool', nodePoolName, '--wait=false'], { context });
+      console.log(`NodePool ${nodePoolName} deletion requested`);
       
       // 3. 如果有关联的 HyperpodNodeClass，也删除它
       if (nodeClassRef) {
         try {
-          const deleteNodeClassCmd = `kubectl delete hyperpodnodeclass ${nodeClassRef}`;
-          execSync(deleteNodeClassCmd, { encoding: 'utf8' });
-          console.log(`Associated HyperpodNodeClass ${nodeClassRef} deleted successfully`);
+          await runKubectl(['delete', 'hyperpodnodeclass', nodeClassRef, '--wait=false'], { context });
+          console.log(`Associated HyperpodNodeClass ${nodeClassRef} deletion requested`);
           return { 
             success: true, 
-            message: `NodePool ${nodePoolName} and HyperpodNodeClass ${nodeClassRef} deleted successfully` 
+            message: `NodePool ${nodePoolName} and HyperpodNodeClass ${nodeClassRef} are being deleted; their nodes are drained first` 
           };
         } catch (ncError) {
           console.warn(`Failed to delete HyperpodNodeClass ${nodeClassRef}:`, ncError.message);
           return { 
             success: true, 
-            message: `NodePool ${nodePoolName} deleted, but failed to delete HyperpodNodeClass ${nodeClassRef}` 
+            message: `NodePool ${nodePoolName} is being deleted, but deleting HyperpodNodeClass ${nodeClassRef} failed: ${ncError.message}` 
           };
         }
       }
       
-      return { success: true, message: `NodePool ${nodePoolName} deleted successfully` };
+      return { success: true, message: `NodePool ${nodePoolName} is being deleted; its nodes are drained first` };
     } catch (error) {
       console.error('Failed to delete NodePool:', error.message);
       throw new Error(`Failed to delete NodePool: ${error.message}`);
@@ -148,9 +125,8 @@ class HyperPodKarpenterManager {
    */
   static async deleteNodeClass(nodeClassName) {
     try {
-      const deleteCmd = `kubectl delete hyperpodnodeclass ${nodeClassName}`;
-      execSync(deleteCmd, { encoding: 'utf8' });
-      return { success: true, message: `HyperpodNodeClass ${nodeClassName} deleted successfully` };
+      await runKubectl(['delete', 'hyperpodnodeclass', nodeClassName, '--wait=false']);
+      return { success: true, message: `HyperpodNodeClass ${nodeClassName} is being deleted` };
     } catch (error) {
       console.error('Failed to delete HyperpodNodeClass:', error.message);
       throw new Error(`Failed to delete HyperpodNodeClass: ${error.message}`);
@@ -166,6 +142,8 @@ class HyperPodKarpenterManager {
       const baseName = instanceGroups[0];
       const nodeClassName = `${baseName}-nodeclass`;
       const nodePoolName = `${baseName}-nodepool`;
+      // 两次 apply 之间有等待，切换集群不能让它们落到不同的集群上
+      const context = kubectlContext.resolveActiveContext();
 
       // 1. 创建 HyperpodNodeClass
       //
@@ -181,7 +159,7 @@ class HyperPodKarpenterManager {
         spec: { instanceGroups },
       });
 
-      execSync('kubectl apply -f -', { encoding: 'utf8', input: nodeClassYaml });
+      await runKubectl(['apply', '-f', '-'], { input: nodeClassYaml, context });
       console.log(`HyperpodNodeClass ${nodeClassName} created`);
 
       // 2. 等待 NodeClass 就绪
@@ -211,7 +189,7 @@ class HyperPodKarpenterManager {
         },
       });
 
-      execSync('kubectl apply -f -', { encoding: 'utf8', input: nodePoolYaml });
+      await runKubectl(['apply', '-f', '-'], { input: nodePoolYaml, context });
       console.log(`NodePool ${nodePoolName} created`);
 
       return {
@@ -231,32 +209,24 @@ class HyperPodKarpenterManager {
    * 获取指定 instance group 的 NodeClaim 列表
    */
   static async getNodeClaimsByInstanceGroup(instanceGroupName) {
-    try {
-      // 先找到包含该 instance group 的 NodeClass
-      const resources = await this.getHyperPodKarpenterResources();
-      const nodeClass = resources.nodeClasses.find(nc => nc.instanceGroups.includes(instanceGroupName));
-      if (!nodeClass) return [];
+    // 先找到包含该 instance group 的 NodeClass
+    const resources = await this.getHyperPodKarpenterResources();
+    const nodeClass = resources.nodeClasses.find(nc => nc.instanceGroups.includes(instanceGroupName));
+    if (!nodeClass) return [];
 
-      const output = execSync('kubectl get nodeclaim -o json', { encoding: 'utf8' });
-      const data = JSON.parse(output);
-
-      return data.items
-        .filter(nc => nc.metadata?.labels?.['karpenter.sagemaker.amazonaws.com/hyperpodnodeclass'] === nodeClass.name)
-        .map(nc => ({
-          name: nc.metadata.name,
-          nodeName: nc.status?.nodeName || '-',
-          instanceType: nc.metadata?.labels?.['node.kubernetes.io/instance-type'] || '-',
-          zone: nc.metadata?.labels?.['topology.kubernetes.io/zone'] || '-',
-          ready: nc.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True',
-          drifted: nc.status?.conditions?.find(c => c.type === 'Drifted')?.status === 'True',
-          age: nc.metadata.creationTimestamp,
-          nodePool: nc.metadata?.labels?.['karpenter.sh/nodepool'] || '-'
-        }));
-    } catch (error) {
-      if (error.message.includes("doesn't have a resource type")) return [];
-      console.error('Failed to get NodeClaims:', error.message);
-      return [];
-    }
+    return (await listResources(['nodeclaim']))
+      .filter(nc => nc.metadata?.labels?.['karpenter.sagemaker.amazonaws.com/hyperpodnodeclass'] === nodeClass.name)
+      .map(nc => ({
+        name: nc.metadata.name,
+        nodeName: nc.status?.nodeName || '-',
+        instanceType: nc.metadata?.labels?.['node.kubernetes.io/instance-type'] || '-',
+        zone: nc.metadata?.labels?.['topology.kubernetes.io/zone'] || '-',
+        ready: nc.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True',
+        drifted: nc.status?.conditions?.find(c => c.type === 'Drifted')?.status === 'True',
+        age: nc.metadata.creationTimestamp,
+        deleting: !!nc.metadata.deletionTimestamp,
+        nodePool: nc.metadata?.labels?.['karpenter.sh/nodepool'] || '-'
+      }));
   }
 
   /**
@@ -264,8 +234,8 @@ class HyperPodKarpenterManager {
    */
   static async deleteNodeClaim(nodeClaimName) {
     try {
-      execSync(`kubectl delete nodeclaim ${nodeClaimName}`, { encoding: 'utf8' });
-      return { success: true, message: `NodeClaim ${nodeClaimName} deleted. Node will be drained and removed.` };
+      await runKubectl(['delete', 'nodeclaim', nodeClaimName, '--wait=false']);
+      return { success: true, message: `NodeClaim ${nodeClaimName} is being deleted. The node is drained and removed in the background.` };
     } catch (error) {
       throw new Error(`Failed to delete NodeClaim: ${error.message}`);
     }

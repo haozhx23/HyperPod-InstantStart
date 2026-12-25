@@ -28,6 +28,7 @@ import {
   ReloadOutlined
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 
 const { Option } = Select;
 const { Text, Title } = Typography;
@@ -44,6 +45,7 @@ const ScalingPanel = ({ onDeploy }) => {
   // Router Services 相关状态
   const [routerServices, setRouterServices] = useState([]);
   const [routerServicesLoading, setRouterServicesLoading] = useState(false);
+  const [routerServicesError, setRouterServicesError] = useState(null);
   const [selectedService, setSelectedService] = useState(null);
 
   useEffect(() => {
@@ -68,11 +70,12 @@ const ScalingPanel = ({ onDeploy }) => {
       setRouterServicesLoading(true);
       const response = await fetch('/api/router-services');
       const data = await response.json();
-      if (data.success) {
-        setRouterServices(data.services || []);
-      }
+      if (!data.success) throw new Error(data.error);
+      setRouterServices(data.services || []);
+      setRouterServicesError(null);
     } catch (error) {
       console.error('Error fetching router services:', error);
+      setRouterServicesError(error.message);
     } finally {
       setRouterServicesLoading(false);
     }
@@ -271,6 +274,7 @@ const ScalingPanel = ({ onDeploy }) => {
           }
           style={{ marginBottom: 16 }}
         >
+          <LoadErrorAlert error={routerServicesError} />
           <Form.Item
             label={
               <Space>

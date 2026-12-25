@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSelector } from 'react-redux';
-import { selectAppServices } from '../store/selectors';
+import { selectAppServices, selectServicesError } from '../store/selectors';
 import {
   Form,
   Input,
@@ -27,6 +27,7 @@ import {
   CloudOutlined
 } from '@ant-design/icons';
 import { CONFIG } from '../config/constants';
+import LoadErrorAlert from './LoadErrorAlert';
 import { useTranslation } from 'react-i18next';
 
 const { TextArea } = Input;
@@ -36,6 +37,7 @@ const { Text, Paragraph } = Typography;
 const TestPanel = ({ onRefresh }) => {
   const { t } = useTranslation();
   const services = useSelector(selectAppServices);
+  const servicesError = useSelector(selectServicesError);
   const [form] = Form.useForm();
   const [curlCommand, setCurlCommand] = useState('');
   const [response, setResponse] = useState('');
@@ -244,6 +246,9 @@ const TestPanel = ({ onRefresh }) => {
     // 如果没有 model-type 标签，返回 other
     return 'other';
   };
+
+  // 打开页面时拉取服务列表，不等下一次自动刷新
+  useEffect(() => { onRefresh?.(); }, [onRefresh]);
 
   useEffect(() => {
     // 检查当前选中的服务是否还存在
@@ -615,7 +620,8 @@ curl -X POST "${fullUrl}" \\
             </Button>
           </div>
           
-          {modelServices.length === 0 ? (
+          <LoadErrorAlert error={servicesError} />
+          {modelServices.length === 0 ? !servicesError && (
             <Alert
               message={t('inference.test.noServices')}
               description={

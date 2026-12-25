@@ -1,4 +1,5 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
+import { jsonOrThrow } from '../../utils/jsonOrThrow';
 
 // 异步操作：获取集群状态
 export const fetchClusterStatus = createAsyncThunk(
@@ -6,13 +7,7 @@ export const fetchClusterStatus = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       console.log('Fetching cluster status via Redux...');
-      const response = await fetch('/api/cluster-status');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(await fetch('/api/cluster-status'));
       console.log('Cluster status response:', data);
 
       return {
@@ -32,13 +27,7 @@ export const fetchPendingGPUs = createAsyncThunk(
   'clusterStatus/fetchPendingGPUs',
   async (_, { rejectWithValue }) => {
     try {
-      const response = await fetch('/api/pending-gpus');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(await fetch('/api/pending-gpus'));
       return {
         pendingGPUs: data.pendingGPUs || 0,
         timestamp: new Date().toISOString()

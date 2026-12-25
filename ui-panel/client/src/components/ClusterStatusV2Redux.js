@@ -31,6 +31,7 @@ import {
   QuestionCircleOutlined,
 } from '@ant-design/icons';
 import { Trans, useTranslation } from 'react-i18next';
+import confirmByName from '../utils/confirmByName';
 
 
 // Redux imports
@@ -190,9 +191,15 @@ const ClusterStatusV2Redux = () => {
     }
   };
 
-  const handleNodeDelete = async () => {
-    if (!selectedNode) return;
-    
+  const handleNodeDelete = () => confirmByName({
+    title: t('clusterStatus.nodeOps.deleteTitle'),
+    content: t('clusterStatus.nodeOps.deleteWarning'),
+    name: selectedNode.nodeName,
+    okText: t('common.action.delete'),
+    onOk: deleteSelectedNode,
+  });
+
+  const deleteSelectedNode = async () => {
     try {
       setNodeActionLoading(true);
       
@@ -537,7 +544,7 @@ const ClusterStatusV2Redux = () => {
       key: 'status',
       width: '10%',
       render: (_, record) => {
-        const { totalGPU = 0, availableGPU = 0, error, nodeReady } = record;
+        const { totalGPU = 0, availableGPU = 0, error, nodeReady, unschedulable } = record;
 
         if (error) {
           return (
@@ -553,6 +560,14 @@ const ClusterStatusV2Redux = () => {
           return (
             <Tag color="orange" icon={<WarningOutlined />}>
               {t('clusterStatus.state.notReady')}
+            </Tag>
+          );
+        }
+
+        if (unschedulable) {
+          return (
+            <Tag color="orange" icon={<WarningOutlined />}>
+              {t('clusterStatus.state.cordoned')}
             </Tag>
           );
         }

@@ -3,8 +3,7 @@ const path = require('path');
 const yaml = require('yaml');
 const AWSHelpers = require('./utils/awsHelpers');
 const { execAsync } = require('./utils/exec');
-const { listPvcsByCsiDriver } = require('./utils/csiVolumes');
-const { assertSafeToken } = require('./utils/validateInput');
+const { listPvcsByCsiDriver, deletePvcAndPv } = require('./utils/csiVolumes');
 
 class FSxStorageManager {
   constructor() {
@@ -66,27 +65,22 @@ class FSxStorageManager {
    * 检测集群中现有的 FSx PVC
    */
   async detectExistingFSxStorages() {
-    try {
-      const volumes = await listPvcsByCsiDriver('fsx.csi.aws.com');
-      console.log(`Detected ${volumes.length} FSx storages`);
-      return volumes.map(({ pvc, pv }) => {
-        const volumeAttributes = pv.spec.csi.volumeAttributes || {};
-        return {
-          type: 'fsx-lustre',
-          name: pvc.metadata.name,
-          fileSystemId: pv.spec.csi.volumeHandle || 'Unknown',
-          dnsName: volumeAttributes.dnsname || 'Unknown',
-          mountName: volumeAttributes.mountname || 'fsx',
-          pvcName: pvc.metadata.name,
-          pvName: pv.metadata.name,
-          createdAt: pvc.metadata.creationTimestamp,
-          source: 'detected'
-        };
-      });
-    } catch (error) {
-      console.error('Error detecting FSx storages:', error);
-      return [];
-    }
+    const volumes = await listPvcsByCsiDriver('fsx.csi.aws.com');
+    console.log(`Detected ${volumes.length} FSx storages`);
+    return volumes.map(({ pvc, pv }) => {
+      const volumeAttributes = pv.spec.csi.volumeAttributes || {};
+      return {
+        type: 'fsx-lustre',
+        name: pvc.metadata.name,
+        fileSystemId: pv.spec.csi.volumeHandle || 'Unknown',
+        dnsName: volumeAttributes.dnsname || 'Unknown',
+        mountName: volumeAttributes.mountname || 'fsx',
+        pvcName: pvc.metadata.name,
+        pvName: pv.metadata.name,
+        createdAt: pvc.metadata.creationTimestamp,
+        source: 'detected'
+      };
+    });
   }
 
   // ==================== 获取所有 FSx 存储 ====================
@@ -269,8 +263,7 @@ class FSxStorageManager {
       }
 
       // 删除 Kubernetes 资源
-      await this.deleteKubernetesResource('pvc', storage.pvcName);
-      await this.deleteKubernetesResource('pv', storage.pvName);
+      await deletePvcAndPv(storage.pvcName, storage.pvName);
 
       // 从配置文件中移除
       if (configPath && fs.existsSync(configPath)) {
@@ -338,19 +331,6 @@ class FSxStorageManager {
     } catch (error) {
       fs.removeSync(tempFile);
       throw error;
-    }
-  }
-
-  async deleteKubernetesResource(type, name) {
-    // 兜底校验：type/name 直接拼进 shell。注意下面的 catch 只打 warn，
-    // 所以这里必须抛出去而不是被同一个 catch 吞掉——故意放在 try 之外。
-    assertSafeToken(type, 'type', { maxLength: 63 });
-    assertSafeToken(name, 'name', { maxLength: 63 });
-
-    try {
-      await execAsync(`kubectl delete ${type} ${name} --ignore-not-found=true`);
-    } catch (error) {
-      console.warn(`Failed to delete ${type} ${name}:`, error.message);
     }
   }
 }

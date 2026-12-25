@@ -29,6 +29,12 @@ export const DYNAMO_ROUTING = [
   { value: 'random', label: 'random' },
 ];
 
+/** 引擎参数的默认值：上下文长度限制在 4096。SGLang 不认识 --max-model-len，启动时会报错退出。 */
+export const DEFAULT_ENGINE_ARGS = {
+  vllm: ['--max-model-len', '4096'],
+  sglang: ['--context-length', '4096'],
+};
+
 const base = (mode) => ({
   mode,
   name: '',
@@ -42,7 +48,7 @@ const base = (mode) => ({
   port: 8000,
   replicas: 1,
   gpusPerReplica: 1,
-  engineArgs: ['--max-model-len', '4096'],
+  engineArgs: DEFAULT_ENGINE_ARGS.vllm,
   entry: { type: 'direct', routingStrategy: 'prefixaware', gatewayName: '' },
   kvCache: { l1: false, l2: false, l2Backend: 'tieredstorage', l2RedisUrl: '' },
   modelCache: { weights: false, image: false },

@@ -6,7 +6,12 @@
 // Interface text: tests run in English (the source language), whatever jsdom's
 // navigator.language or a previous test's localStorage says.
 import i18n from './i18n';
+import { message } from 'antd';
 i18n.changeLanguage('en');
+
+// antd closes a message after 3 s. On a loaded machine that timer fires while Vitest is removing
+// jsdom, and the run fails with "window is not defined" although every test passed.
+message.config({ duration: 0 });
 
 if (!global.fetch) {
   global.fetch = () =>

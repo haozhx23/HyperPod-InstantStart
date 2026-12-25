@@ -1,6 +1,17 @@
-const { execSync } = require('./exec');
+const { execAsync } = require('./exec');
+const kubectlContext = require('./kubectlContext');
 const path = require('path');
 const fs = require('fs');
+
+/**
+ * 在 context 指定的集群上执行命令，返回 stdout。
+ * 安装和停用有好几步、最长要几分钟，期间用户可能切换集群，所以每个公开方法开始时解析一次
+ * context，后面的命令都用它。
+ */
+async function run(command, context, options = {}) {
+  const { stdout } = await execAsync(kubectlContext.pinCommand(command, context), { maxBuffer: 16 * 1024 * 1024, ...options });
+  return stdout;
+}
 
 class HAMiManager {
   /**
@@ -20,10 +31,10 @@ class HAMiManager {
   /**
    * 获取 Kubernetes 版本
    */
-  static getKubeVersion() {
+  static async getKubeVersion(context) {
     try {
       const cmd = `kubectl version -o json | jq -r '.serverVersion.gitVersion' | cut -d'-' -f1`;
-      return execSync(cmd, { encoding: 'utf8' }).trim();
+      return (await run(cmd, context)).trim();
     } catch (error) {
       this.writeLog(`Failed to get kube version: ${error.message}`);
       throw error;
@@ -33,11 +44,11 @@ class HAMiManager {
   /**
    * 重启 S3 CSI controller（确保与 HAMi 兼容）
    */
-  static restartS3CsiController() {
+  static async restartS3CsiController(context) {
     try {
       this.writeLog('Restarting S3 CSI controller for HAMi compatibility...');
       const cmd = `kubectl delete pod -n kube-system -l app=s3-csi-controller`;
-      execSync(cmd, { encoding: 'utf8' });
+      await run(cmd, context);
       this.writeLog('S3 CSI controller restarted successfully');
       return { success: true };
     } catch (error) {
@@ -51,19 +62,20 @@ class HAMiManager {
    */
   static async installHAMi(config) {
     const { splitCount, nodePolicy, gpuPolicy } = config;
+    const context = kubectlContext.resolveActiveContext();
     
     this.writeLog('='.repeat(80));
     this.writeLog('Starting HAMi installation/configuration');
     this.writeLog(`Config: ${JSON.stringify(config, null, 2)}`);
     
-    const kubeVersion = this.getKubeVersion();
+    const kubeVersion = await this.getKubeVersion(context);
     this.writeLog(`Kubernetes version: ${kubeVersion}`);
 
     // 步骤1: 添加 Helm repo（幂等）
     this.writeLog('Step 1: Adding Helm repository...');
     try {
-      execSync('helm repo add hami-charts https://project-hami.github.io/HAMi/', { encoding: 'utf8' });
-      execSync('helm repo update', { encoding: 'utf8' });
+      await run('helm repo add hami-charts https://project-hami.github.io/HAMi/', context);
+      await run('helm repo update', context);
       this.writeLog('Helm repo added/updated successfully');
     } catch (error) {
       this.writeLog(`Helm repo operation: ${error.message}`);
@@ -74,13 +86,13 @@ class HAMiManager {
     const helmCmd = `helm upgrade --install hami hami-charts/hami --set scheduler.kubeScheduler.imageTag=${kubeVersion} --set devicePlugin.deviceSplitCount=${splitCount} --set scheduler.defaultSchedulerPolicy.nodeSchedulerPolicy=${nodePolicy} --set scheduler.defaultSchedulerPolicy.gpuSchedulerPolicy=${gpuPolicy} --set scheduler.kubeScheduler.image.registry=registry.k8s.io --set scheduler.kubeScheduler.image.repository=kube-scheduler --set devicePlugin.image.registry=docker.io --set devicePlugin.image.repository=projecthami/hami -n kube-system --create-namespace --wait`;
 
     this.writeLog('Executing HAMi installation...');
-    const result = execSync(helmCmd, { encoding: 'utf8', timeout: 300000 });
+    const result = await run(helmCmd, context, { timeout: 300000 });
     this.writeLog(`Helm output: ${result}`);
     this.writeLog('HAMi installation completed successfully');
     
     // 步骤3: 重启 S3 CSI controller
     this.writeLog('Step 3: Restarting S3 CSI controller...');
-    this.restartS3CsiController();
+    await this.restartS3CsiController(context);
     
     this.writeLog('='.repeat(80));
 
@@ -101,7 +113,7 @@ class HAMiManager {
     try {
       const cmd = `helm uninstall hami -n kube-system`;
       this.writeLog(`Executing: ${cmd}`);
-      const result = execSync(cmd, { encoding: 'utf8', timeout: 120000 });
+      const result = await run(cmd, kubectlContext.resolveActiveContext(), { timeout: 120000 });
       this.writeLog(`Helm output: ${result}`);
       this.writeLog('HAMi uninstalled successfully');
       this.writeLog('='.repeat(80));
@@ -128,7 +140,7 @@ class HAMiManager {
     try {
       const labelCmd = `kubectl label nodes ${nodeName} gpu=on --overwrite`;
       this.writeLog(`Executing: ${labelCmd}`);
-      const result = execSync(labelCmd, { encoding: 'utf8' });
+      const result = await run(labelCmd, kubectlContext.resolveActiveContext());
       this.writeLog(`Label command output: ${result}`);
       this.writeLog(`Successfully enabled node: ${nodeName}`);
       this.writeLog('='.repeat(80));
@@ -149,6 +161,7 @@ class HAMiManager {
    * 禁用节点（删除标签 + 清理 pods）
    */
   static async disableNode(nodeName) {
+    const context = kubectlContext.resolveActiveContext();
     this.writeLog('='.repeat(80));
     this.writeLog(`Disabling HAMi for node: ${nodeName}`);
     
@@ -156,7 +169,7 @@ class HAMiManager {
       // 步骤1: 删除 gpu=on 标签
       this.writeLog('Step 1: Removing gpu=on label...');
       try {
-        const result = execSync(`kubectl label nodes ${nodeName} gpu- 2>&1`, { encoding: 'utf8' });
+        const result = await run(`kubectl label nodes ${nodeName} gpu- 2>&1`, context);
         this.writeLog(`Label removal output: ${result}`);
         this.writeLog('Label removed successfully');
       } catch (error) {
@@ -167,7 +180,7 @@ class HAMiManager {
       this.writeLog('Step 2: Deleting device plugin pods...');
       
       const getPodsCmd = `kubectl get pods -n kube-system -o json --field-selector spec.nodeName=${nodeName}`;
-      const podsResult = execSync(getPodsCmd, { encoding: 'utf8' });
+      const podsResult = await run(getPodsCmd, context);
       const pods = JSON.parse(podsResult);
       
       const podsToDelete = [];
@@ -183,7 +196,7 @@ class HAMiManager {
         this.writeLog(`Found ${podsToDelete.length} device plugin pods to delete`);
         for (const podName of podsToDelete) {
           try {
-            execSync(`kubectl delete pod ${podName} -n kube-system`, { encoding: 'utf8' });
+            await run(`kubectl delete pod ${podName} -n kube-system`, context);
             this.writeLog(`Deleted pod: ${podName}`);
           } catch (error) {
             this.writeLog(`Failed to delete pod ${podName}: ${error.message}`);
@@ -197,7 +210,7 @@ class HAMiManager {
       
       // 重启 S3 CSI controller
       this.writeLog('Restarting S3 CSI controller after disable...');
-      this.restartS3CsiController();
+      await this.restartS3CsiController(context);
       
       this.writeLog('='.repeat(80));
 
@@ -214,13 +227,14 @@ class HAMiManager {
   }
 
   /**
-   * 检查 HAMi 状态（包含配置信息）
+   * 检查 HAMi 状态（包含配置信息）。读不到时 installed 是 null，不是 false
    */
   static async checkStatus(clusterTag, clusterManager) {
+    const context = kubectlContext.resolveActiveContext();
     try {
       // 检查 Helm 安装状态
       const cmd = `helm list -n kube-system -o json`;
-      const result = execSync(cmd, { encoding: 'utf8' });
+      const result = await run(cmd, context, { timeout: 30000 });
       const releases = JSON.parse(result);
       const hamiRelease = releases.find(r => r.name === 'hami');
       
@@ -229,7 +243,7 @@ class HAMiManager {
       }
 
       // 实时获取配置信息
-      const config = this.getRealTimeConfig();
+      const config = await this.getRealTimeConfig(context);
 
       return {
         installed: true,
@@ -238,14 +252,14 @@ class HAMiManager {
         config: config
       };
     } catch (error) {
-      return { installed: false, error: error.message };
+      return { installed: null, error: error.message };
     }
   }
 
   /**
    * 实时获取 HAMi 配置信息
    */
-  static getRealTimeConfig() {
+  static async getRealTimeConfig(context) {
     const config = {
       splitCount: null,
       nodePolicy: null,
@@ -256,7 +270,7 @@ class HAMiManager {
       // 从 Helm values 获取配置
       const helmValuesCmd = `helm get values hami -n kube-system -o json`;
       try {
-        const valuesResult = execSync(helmValuesCmd, { encoding: 'utf8' });
+        const valuesResult = await run(helmValuesCmd, context);
         const values = JSON.parse(valuesResult);
         
         // 获取 splitCount
@@ -273,7 +287,7 @@ class HAMiManager {
         // 备用方案：从 ConfigMap 获取 splitCount
         const splitCountCmd = `kubectl get configmap hami-scheduler-device -n kube-system -o jsonpath='{.data.device-config\\.yaml}' | grep -oP 'deviceSplitCount:\\s*\\K\\d+'`;
         try {
-          const splitCount = execSync(splitCountCmd, { encoding: 'utf8' }).trim();
+          const splitCount = await run(splitCountCmd, context);
           config.splitCount = parseInt(splitCount) || 10;
         } catch (e) {
           config.splitCount = 10;

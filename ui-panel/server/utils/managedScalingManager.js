@@ -1,5 +1,4 @@
-const { execSync } = require('./exec');
-const { execAsync: exec } = require('./exec');
+const { runKubectl } = require('./kubectl');
 const fs = require('fs-extra');
 const path = require('path');
 const YAML = require('yaml');
@@ -16,6 +15,7 @@ class ManagedScalingManager {
   static generateScaledObjectYAML(config) {
     const {
       deploymentName,
+      namespace = 'default',
       minReplicaCount = 1,
       maxReplicaCount = 5,
       pollingInterval = 30,
@@ -35,7 +35,7 @@ class ManagedScalingManager {
       kind: 'ScaledObject',
       metadata: {
         name: scaledObjectName,
-        namespace: 'default'
+        namespace
       },
       spec: {
         scaleTargetRef: {
@@ -64,7 +64,7 @@ class ManagedScalingManager {
             type: 'prometheus',
             metadata: {
               serverAddress: promServerAddress,
-              query: promQuery,
+              query: promQuery.replaceAll('DEPLOYMENT_NAME', deploymentName),
               threshold: promTargetValue.toString(),
               activationThreshold: promActivationTargetValue.toString(),
               identityOwner: 'operator'
@@ -104,7 +104,7 @@ class ManagedScalingManager {
       const yamlPath = path.join(tmpDir, `scaledobject-${timestamp}.yaml`);
       fs.writeFileSync(yamlPath, yaml);
       
-      const { stdout, stderr } = await exec(`kubectl apply -f ${yamlPath}`);
+      const stdout = await runKubectl(['apply', '-f', yamlPath]);
       
       // 保存到 deployments/inference/ 目录
       const deploymentsDir = path.join(__dirname, '../../deployments/inference');
@@ -131,8 +131,7 @@ class ManagedScalingManager {
    */
   static async deleteScaledObject(name, namespace = 'default') {
     try {
-      const deleteCommand = `kubectl delete scaledobject ${name} -n ${namespace}`;
-      const result = execSync(deleteCommand, { encoding: 'utf8' });
+      const result = await runKubectl(['delete', 'scaledobject', name, '-n', namespace]);
 
       return {
         success: true,

@@ -125,6 +125,7 @@ const RULES = Object.freeze([
 // 小工具
 // ---------------------------------------------------------------------------
 const MODES = ['standard', 'dpd', 'dynamo'];
+const POD_METRICS_NEED_A_POD = 'min replicas must be at least 1 with the Prometheus trigger. Its query reads metrics of the pods, so a deployment at 0 replicas is never scaled up again';
 const ENGINES = ['vllm', 'sglang'];
 const ENTRIES = ['direct', 'intelligentRouting', 'gateway'];
 const ROUTING_STRATEGIES = ['prefixaware', 'kvaware', 'session', 'roundrobin'];
@@ -633,6 +634,8 @@ function evaluate(form, facts) {
       const max = int(r.max, 2);
       if (min < 0 || max < 1 || min > max) err('autoscaling', `${role}: autoscaling needs 0 <= min <= max and max >= 1`, 'autoscaling');
       if (mode === 'dynamo' && min < 1) err('autoscaling', `${role}: Dynamo endpoints need minReplicaCount >= 1 (no scale-to-zero)`, 'autoscaling');
+      // 自己写的查询可以用不依赖 Pod 的指标，只检查默认查询
+      else if (trigger === 'prometheus' && min === 0 && !as.prometheusQuery) err('autoscaling', `${role}: ${POD_METRICS_NEED_A_POD}`, 'autoscaling');
     }
     if (trigger === 'prometheus' && !/^https:\/\/aps-workspaces\.[a-z0-9-]+\.amazonaws\.com\/workspaces\/ws-[a-z0-9-]+\/?$/.test(String(as.prometheusServerAddress || ''))) {
       err('autoscaling', 'Prometheus trigger needs the AMP workspace URL (https://aps-workspaces.<region>.amazonaws.com/workspaces/ws-...)', 'autoscaling.prometheusServerAddress');
@@ -681,6 +684,7 @@ function placeOnNodes(demandList, nodes, capacity) {
 }
 
 module.exports = {
+  POD_METRICS_NEED_A_POD,
   INSTANCE_TABLE,
   DPD_INSTANCE_TYPES,
   IMAGES,

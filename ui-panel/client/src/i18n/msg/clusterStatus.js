@@ -56,6 +56,7 @@ export default bilingual({
     notReadyTooltip: 'Node not ready',
     error: 'Error',
     notReady: 'Not Ready',
+    cordoned: 'Cordoned',
     full: 'Full',
     available: 'Available',
   },
@@ -98,6 +99,8 @@ export default bilingual({
     replaceFailed: 'Failed to replace node',
     deleteStarted: 'Node {{name}} deletion initiated',
     deleteFailed: 'Failed to delete node',
+    deleteTitle: 'Permanently delete this node?',
+    deleteWarning: 'The instance is terminated and is not replaced. Pods on it stop, and data on its volumes is lost. This cannot be undone.',
   },
 }, {
   refresh: {
@@ -151,6 +154,7 @@ export default bilingual({
     notReadyTooltip: '节点未就绪',
     error: '错误',
     notReady: '未就绪',
+    cordoned: '已封锁',
     full: '已占满',
     available: '可用',
   },
@@ -193,5 +197,7 @@ export default bilingual({
     replaceFailed: '替换节点失败',
     deleteStarted: '已开始删除节点 {{name}}',
     deleteFailed: '删除节点失败',
+    deleteTitle: '永久删除此节点？',
+    deleteWarning: '实例会被终止，不会补充新节点。上面的 Pod 会停止，卷上的数据会丢失。此操作不可撤销。',
   },
 });

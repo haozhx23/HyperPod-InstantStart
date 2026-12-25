@@ -88,7 +88,7 @@ router.get('/cluster/hami/status', async (req, res) => {
   } catch (error) {
     console.error('HAMi status check error:', error);
     res.status(500).json({
-      installed: false,
+      installed: null,
       error: error.message
     });
   }

@@ -43,6 +43,7 @@ import {
   MONITORING_TABLE_SCROLL_X
 } from './statusMonitorHelpers';
 import { getPodStatus } from './podStatusHelpers';
+import LoadErrorAlert from './LoadErrorAlert';
 import {
   buildPodColumns,
   buildServiceColumns,
@@ -64,9 +65,13 @@ import {
   selectAppInferenceEndpoints,
   selectAppK8sJobs,
   selectAppStatusLoading,
+  selectAppLastUpdate,
   selectAppStatusError,
   selectRayJobsError,
   selectTrainingJobsError,
+  selectDeploymentsError,
+  selectK8sJobsError,
+  selectInferenceEndpointsError,
   selectAppStats
 } from '../store/selectors';
 import { CONFIG } from '../config/constants';
@@ -96,10 +101,14 @@ const StatusMonitorRedux = ({ activeTab }) => {
   const inferenceEndpoints = useSelector(selectAppInferenceEndpoints);
   const k8sJobs = useSelector(selectAppK8sJobs);
   const loading = useSelector(selectAppStatusLoading);
+  const lastUpdate = useSelector(selectAppLastUpdate);
   const error = useSelector(selectAppStatusError);
-  // 这两个列表各自的拉取错误（如集群不可达）；不显示的话失败会被看成"没有作业"
+  // 各个列表自己的拉取错误（如集群不可达）；不显示的话失败会被看成"没有作业"
   const rayJobsError = useSelector(selectRayJobsError);
   const trainingJobsError = useSelector(selectTrainingJobsError);
+  const deploymentsError = useSelector(selectDeploymentsError);
+  const k8sJobsError = useSelector(selectK8sJobsError);
+  const inferenceEndpointsError = useSelector(selectInferenceEndpointsError);
   const appStats = useSelector(selectAppStats);
 
   // 本地状态（操作相关）
@@ -127,9 +136,9 @@ const StatusMonitorRedux = ({ activeTab }) => {
 
   // 初始化时获取数据（只执行一次）
   useEffect(() => {
-    // 只在首次挂载时刷新，避免每次切换 Tab 都触发
-    const hasData = pods.length > 0 || services.length > 0;
-    if (!hasData) {
+    // 完整刷新过一次就不再触发，避免每次切换 Tab 都刷新。不能只看有没有 Pod：
+    // 推理页只拉取 Pod 和 Service，此时 Deployment、作业等列表还是空的
+    if (!lastUpdate && !loading) {
       dispatch(refreshAllAppStatus());
     }
 
@@ -842,12 +851,13 @@ const StatusMonitorRedux = ({ activeTab }) => {
   ];
 
 
-  // 统计信息
+  // 统计信息。按 phase 统计：getPodStatus 返回的是容器级原因（ContainerCreating、CrashLoopBackOff 等）
+  const countPhase = (phase) => pods.filter(p => p.status?.phase === phase).length;
   const podStats = {
     total: pods.length,
-    running: pods.filter(p => getPodStatus(p) === 'running').length,
-    pending: pods.filter(p => getPodStatus(p) === 'pending').length,
-    failed: pods.filter(p => getPodStatus(p) === 'failed').length,
+    running: countPhase('Running'),
+    pending: countPhase('Pending'),
+    failed: countPhase('Failed'),
   };
 
   const serviceStats = {
@@ -855,6 +865,11 @@ const StatusMonitorRedux = ({ activeTab }) => {
     loadBalancer: services.filter(s => s.spec.type === 'LoadBalancer').length,
     ready: services.filter(s => s.status?.loadBalancer?.ingress?.length > 0).length,
   };
+
+  // error 是 Pod / Service 的拉取错误，listError 是当前 Tab 自己的
+  const renderListError = (listError) => (
+    <LoadErrorAlert title={t('monitoring.appStatus.errorTitle')} error={error || listError} />
+  );
 
   // 渲染统计卡片
   const renderStatsCard = (stats, type) => {
@@ -1019,15 +1034,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     if (activeTab === 'services') {
       return (
         <div>
-          {error && (
-            <Alert
-              message={t('monitoring.appStatus.errorTitle')}
-              description={error}
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-            />
-          )}
+          {renderListError()}
           {refreshButton}
           {renderStatsCard(serviceStats, 'services')}
           <ResourceListToolbar {...serviceFilter.toolbarProps} extra={refreshExtra} />
@@ -1051,15 +1058,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     if (activeTab === 'rayjobs') {
       return (
         <div>
-          {(error || rayJobsError) && (
-            <Alert
-              message={t('monitoring.appStatus.errorTitle')}
-              description={error || rayJobsError}
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-            />
-          )}
+          {renderListError(rayJobsError)}
           {refreshButton}
           <ResourceListToolbar {...rayJobFilter.toolbarProps} extra={refreshExtra} />
           <Table
@@ -1082,15 +1081,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     if (activeTab === 'deployments') {
       return (
         <div>
-          {error && (
-            <Alert
-              message={t('monitoring.appStatus.errorTitle')}
-              description={error}
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-            />
-          )}
+          {renderListError(deploymentsError)}
           {refreshButton}
           <ResourceListToolbar {...deploymentFilter.toolbarProps} extra={refreshExtra} />
           <Table
@@ -1155,15 +1146,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       return (
         <div>
 
-          {(error || trainingJobsError) && (
-            <Alert
-              message={t('monitoring.appStatus.errorTitle')}
-              description={error || trainingJobsError}
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-            />
-          )}
+          {renderListError(trainingJobsError)}
 
           <ResourceListToolbar {...trainingJobFilter.toolbarProps} extra={refreshExtra} />
           <Table
@@ -1187,15 +1170,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
       return (
         <div>
 
-          {error && (
-            <Alert
-              message={t('monitoring.appStatus.errorTitle')}
-              description={error}
-              type="error"
-              showIcon
-              style={{ marginBottom: 16 }}
-            />
-          )}
+          {renderListError(inferenceEndpointsError)}
 
           {/* InferenceEndpointConfig 表格 */}
           <ResourceListToolbar {...inferenceEndpointFilter.toolbarProps} extra={refreshExtra} />
@@ -1219,9 +1194,7 @@ const StatusMonitorRedux = ({ activeTab }) => {
     if (activeTab === 'k8sjobs') {
       return (
         <div>
-          {error && (
-            <Alert message={t('monitoring.appStatus.errorTitle')} description={error} type="error" showIcon style={{ marginBottom: 16 }} />
-          )}
+          {renderListError(k8sJobsError)}
           <ResourceListToolbar {...k8sJobFilter.toolbarProps} extra={refreshExtra} />
           <Table
             columns={k8sJobColumns}

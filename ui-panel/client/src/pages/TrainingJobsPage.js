@@ -8,6 +8,7 @@ import {
   ApartmentOutlined,
 } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader';
+import LoadErrorAlert from '../components/LoadErrorAlert';
 import HyperPodJobPanel from '../components/HyperPodJobPanel';
 import RayJobPanel from '../components/RayJobPanel';
 import TrainingMonitorPanel from '../components/TrainingMonitorPanelRedux';
@@ -23,6 +24,7 @@ export default function TrainingJobsPage() {
   const {
     instanceTypes: hyperPodInstanceTypes,
     loading: instanceTypesLoading,
+    error: instanceTypesError,
     refresh: refreshInstanceTypes,
   } = useHyperPodInstanceTypes();
   const [jobTab, setJobTab] = useState('hyperpodrun-job');
@@ -58,6 +60,7 @@ export default function TrainingJobsPage() {
               style={{ height: cardHeight, overflow: 'hidden' }}
               styles={{ body: cardBodyStyle }}
             >
+              <LoadErrorAlert title={t('common.error.instanceTypesFailed')} error={instanceTypesError?.message} />
               <Tabs activeKey={jobTab} onChange={setJobTab} size="small" items={items} />
             </Card>
           </Col>

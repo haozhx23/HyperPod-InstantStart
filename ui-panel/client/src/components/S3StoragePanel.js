@@ -2,6 +2,7 @@ import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'rea
 import { List, Space, Typography, Spin, Empty, Tag, message } from 'antd';
 import { FolderOutlined, FileOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 import { localeTag } from '../i18n';
 
 const { Text } = Typography;
@@ -11,6 +12,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
   const [loading, setLoading] = useState(false);
   const [s3Data, setS3Data] = useState([]);
   const [bucketInfo, setBucketInfo] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [lastRefresh, setLastRefresh] = useState(null);
 
   const fetchS3Data = async () => {
@@ -33,10 +35,11 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
       if (result.success) {
         setS3Data(result.data || []);
         setBucketInfo(result.bucketInfo || null);
+        setLoadError(null);
         setLastRefresh(new Date().toLocaleTimeString(localeTag()));
         message.success(t('storage.contents.loaded', { n: result.data?.length || 0 }));
       } else {
-        message.error(t('storage.contents.fetchFailedWithError', { error: result.error }));
+        setLoadError(result.error);
         setS3Data([]);
         setBucketInfo(null);
       }
@@ -48,7 +51,7 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
         return;
       } else {
         console.error('Error fetching S3 data:', error);
-        message.error(t('storage.contents.fetchFailed'));
+        setLoadError(error.message);
         // 只在真正失败时清空数据
         setS3Data([]);
         setBucketInfo(null);
@@ -141,7 +144,9 @@ const S3StoragePanel = forwardRef(({ selectedStorage = 'default', onLoadingChang
       {/* S3 Contents List */}
       <div style={{ flex: 1, overflow: 'hidden' }}>
         <Spin spinning={loading} style={{ height: '100%' }}>
-          {s3Data.length === 0 ? (
+          {loadError ? (
+            <LoadErrorAlert title={t('storage.contents.fetchFailed')} error={loadError} />
+          ) : s3Data.length === 0 ? (
             <Empty
               description={
                 <Space direction="vertical">

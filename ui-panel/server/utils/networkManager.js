@@ -1,5 +1,5 @@
-const { execFileSync } = require('child_process');
 const { execAsync: exec } = require('./exec');
+const { runAws } = require('./awsCli');
 
 // Import existing subnet managers
 const SubnetManager = require('./subnetManager');
@@ -35,8 +35,7 @@ class NetworkManager {
         '--query', 'AvailabilityZones[*].{ZoneName:ZoneName,ZoneId:ZoneId}',
         '--output', 'json',
       ];
-      const result = execFileSync('aws', command, { encoding: 'utf8' });
-      const zones = JSON.parse(result);
+      const zones = JSON.parse(await runAws(command));
 
       return { success: true, zones };
     } catch (error) {
@@ -64,14 +63,9 @@ class NetworkManager {
    * @returns {Promise<string|null>} VPC CIDR or null
    */
   static async getVpcCidr(vpcId, region) {
-    try {
-      const command = ['ec2', 'describe-vpcs', '--vpc-ids', vpcId, '--region', region, '--query', 'Vpcs[0].CidrBlock', '--output', 'text'];
-      const result = execFileSync('aws', command, { encoding: 'utf8' }).trim();
-      return result && result !== 'None' ? result : null;
-    } catch (error) {
-      console.error(`Error getting VPC CIDR for ${vpcId}:`, error.message);
-      return null;
-    }
+    const command = ['ec2', 'describe-vpcs', '--vpc-ids', vpcId, '--region', region, '--query', 'Vpcs[0].CidrBlock', '--output', 'text'];
+    const result = (await runAws(command)).trim();
+    return result && result !== 'None' ? result : null;
   }
 
   /**
@@ -242,71 +236,6 @@ class NetworkManager {
   static async getSubnetInfo(vpcId, region) {
     const CloudFormationManager = require('./cloudFormationManager');
     return CloudFormationManager.fetchSubnetInfo(vpcId, region);
-  }
-
-  /**
-   * Get subnet's availability zone
-   * @param {string} subnetId - Subnet ID
-   * @param {string} region - Region of the subnet (the cluster's Region, not the panel host's)
-   * @returns {string|null} AZ name or null
-   */
-  static getSubnetAvailabilityZone(subnetId, region) {
-    try {
-      const cmd = ['ec2', 'describe-subnets', '--region', region, '--subnet-ids', subnetId, '--query', 'Subnets[0].AvailabilityZone', '--output', 'text'];
-      const az = execFileSync('aws', cmd, { encoding: 'utf8', timeout: 10000 }).trim();
-      return az && az !== 'None' ? az : null;
-    } catch (error) {
-      console.error(`Error getting subnet AZ: ${error.message}`);
-      return null;
-    }
-  }
-
-  // ==================== VPC Operations ====================
-
-  /**
-   * Get VPC CIDR blocks
-   * @param {string} vpcId - VPC ID
-   * @param {string} region - AWS region
-   * @returns {string[]} Array of CIDR blocks
-   */
-  static async getVpcCidrs(vpcId, region) {
-    try {
-      const cmd = [
-        'ec2', 'describe-vpcs',
-        '--region', region,
-        '--vpc-ids', vpcId,
-        '--query', "Vpcs[0].CidrBlockAssociationSet[?CidrBlockState.State=='associated'].CidrBlock",
-        '--output', 'json',
-      ];
-      const result = execFileSync('aws', cmd, { encoding: 'utf8' });
-      return JSON.parse(result);
-    } catch (error) {
-      console.error('Error getting VPC CIDRs:', error);
-      return [];
-    }
-  }
-
-  /**
-   * Get all subnets in a VPC
-   * @param {string} vpcId - VPC ID
-   * @param {string} region - AWS region
-   * @returns {Object[]} Array of subnet info
-   */
-  static async getAllVpcSubnets(vpcId, region) {
-    try {
-      const cmd = [
-        'ec2', 'describe-subnets',
-        '--region', region,
-        '--filters', `Name=vpc-id,Values=${vpcId}`,
-        '--query', 'Subnets[*].{SubnetId:SubnetId,CidrBlock:CidrBlock,AvailabilityZone:AvailabilityZone,MapPublicIpOnLaunch:MapPublicIpOnLaunch}',
-        '--output', 'json',
-      ];
-      const result = execFileSync('aws', cmd, { encoding: 'utf8' });
-      return JSON.parse(result);
-    } catch (error) {
-      console.error('Error getting VPC subnets:', error);
-      return [];
-    }
   }
 
   // ==================== Utility Functions ====================

@@ -3,7 +3,7 @@
  * 处理EKS集群的CloudFormation Stack创建和管理
  */
 
-const { execSync } = require('./exec');
+const { execAsync } = require('./exec');
 const { runAws } = require('./awsCli');
 const fs = require('fs-extra');
 const path = require('path');
@@ -129,13 +129,17 @@ class CloudFormationManager {
    */
   static async getStackEvents(stackName, region) {
     try {
-      const command = `aws cloudformation describe-stack-events --stack-name ${stackName} --region ${region}`;
-      const result = execSync(command, { encoding: 'utf8' });
+      const result = await runAws(
+        ['cloudformation', 'describe-stack-events', '--stack-name', stackName, '--region', region],
+        { timeout: 60000 }
+      );
       const events = JSON.parse(result).StackEvents;
       
       return events.map(event => ({
         timestamp: event.Timestamp,
         logicalResourceId: event.LogicalResourceId,
+        physicalResourceId: event.PhysicalResourceId,
+        stackId: event.StackId,
         resourceType: event.ResourceType,
         resourceStatus: event.ResourceStatus,
         resourceStatusReason: event.ResourceStatusReason
@@ -147,33 +151,41 @@ class CloudFormationManager {
   }
 
   /**
-   * 取消Stack创建
-   * @param {string} stackName - Stack名称
-   * @param {string} region - AWS区域
-   * @returns {Promise<Object>} 取消结果
+   * stack 失败的根因，形如 `<资源>: <AWS 的原因>`；取不到时返回 null。
+   *
+   * 取最早的一条 FAILED 事件：后面的多半是“被取消”，stack 自己那条只会列出失败的资源名。
+   * 失败的是嵌套 stack 时，原因在它自己的事件里，所以继续往里找。
    */
-  static async cancelStackCreation(stackName, region) {
+  static async getFailureReason(stackName, region, depth = 0) {
+    const events = await this.getStackEvents(stackName, region); // 新的在前
+    const first = events.filter(e => /_FAILED$/.test(e.resourceStatus) &&
+      e.resourceStatusReason && !/cancelled/i.test(e.resourceStatusReason)).at(-1);
+    if (!first) return null;
+
+    const isNestedStack = first.resourceType === 'AWS::CloudFormation::Stack' &&
+      first.physicalResourceId && first.physicalResourceId !== events[0].stackId;
+    const nested = isNestedStack && depth < 3
+      ? await this.getFailureReason(first.physicalResourceId, region, depth + 1)
+      : null;
+    return nested || `${first.logicalResourceId}: ${first.resourceStatusReason}`;
+  }
+
+  /**
+   * 删除 stack 并等它消失（最长 30 分钟）。stack 不存在时直接返回。
+   * @throws 删除失败，message 里有原因
+   */
+  static async deleteStackAndWait(stackName, region) {
+    await runAws(['cloudformation', 'delete-stack', '--stack-name', stackName, '--region', region], { timeout: 30000 });
     try {
-      const command = `aws cloudformation cancel-update-stack --stack-name ${stackName} --region ${region}`;
-      execSync(command, { encoding: 'utf8' });
-      
-      return {
-        success: true,
-        message: `Stack creation cancelled: ${stackName}`
-      };
+      await runAws(
+        ['cloudformation', 'wait', 'stack-delete-complete', '--stack-name', stackName, '--region', region],
+        { timeout: 30 * 60 * 1000 }
+      );
     } catch (error) {
-      // 如果是CREATE_IN_PROGRESS状态，使用delete-stack
-      try {
-        const deleteCommand = `aws cloudformation delete-stack --stack-name ${stackName} --region ${region}`;
-        execSync(deleteCommand, { encoding: 'utf8' });
-        
-        return {
-          success: true,
-          message: `Stack deletion initiated: ${stackName}`
-        };
-      } catch (deleteError) {
-        throw new Error(`Failed to cancel stack creation: ${deleteError.message}`);
-      }
+      const { stackStatus } = await this.getStackStatus(stackName, region);
+      if (stackStatus === 'NOT_FOUND' || stackStatus === 'DELETE_COMPLETE') return;
+      const reason = await this.getFailureReason(stackName, region);
+      throw new Error(`CloudFormation stack ${stackName} could not be deleted (${stackStatus})${reason ? `: ${reason}` : ''}`);
     }
   }
 
@@ -223,54 +235,6 @@ class CloudFormationManager {
   }
 
   /**
-   * 获取Stack输出信息（用于HyperPod部署）
-   * @param {string} stackName - 现有EKS Stack名称
-   * @param {string} region - AWS区域
-   * @returns {Promise<Object>} Stack输出信息
-   */
-  static async fetchStackInfo(stackName, region) {
-    try {
-      const command = `aws cloudformation describe-stacks --stack-name ${stackName} --region ${region} --query 'Stacks[0].Outputs' --output json`;
-      const result = execSync(command, { encoding: 'utf8' });
-      const outputs = JSON.parse(result);
-      
-      // 解析关键输出
-      const stackInfo = {};
-      outputs.forEach(output => {
-        switch(output.OutputKey) {
-          case 'OutputVpcId':
-            stackInfo.VPC_ID = output.OutputValue;
-            break;
-          case 'OutputSecurityGroupId':
-            stackInfo.SECURITY_GROUP_ID = output.OutputValue;
-            break;
-          case 'OutputEKSClusterName':
-            stackInfo.EKS_CLUSTER_NAME = output.OutputValue;
-            break;
-          case 'OutputSageMakerIAMRoleArn':
-            stackInfo.SAGEMAKER_ROLE_ARN = output.OutputValue;
-            // 提取role名称
-            stackInfo.SAGEMAKER_ROLE_NAME = output.OutputValue.split('/').pop();
-            break;
-          case 'OutputS3BucketName':
-            stackInfo.S3_BUCKET_NAME = output.OutputValue;
-            break;
-        }
-      });
-      
-      // 获取NAT Gateway
-      if (stackInfo.VPC_ID) {
-        stackInfo.NAT_GATEWAY_ID = await this.getNatGatewayId(stackInfo.VPC_ID, region);
-      }
-      
-      return stackInfo;
-    } catch (error) {
-      console.error('Error fetching stack info:', error);
-      throw error;
-    }
-  }
-
-  /**
    * 获取子网信息
    * @param {string} vpcId - VPC ID
    * @param {string} region - AWS区域
@@ -279,18 +243,19 @@ class CloudFormationManager {
   static async fetchSubnetInfo(vpcId, region) {
     try {
       // 获取所有子网
-      const subnetsCmd = `aws ec2 describe-subnets --filters "Name=vpc-id,Values=${vpcId}" --region ${region} --output json`;
-      const subnetsResult = execSync(subnetsCmd, { encoding: 'utf8' });
-      const subnetsData = JSON.parse(subnetsResult);
+      const subnetsData = JSON.parse(await runAws([
+        'ec2', 'describe-subnets', '--filters', `Name=vpc-id,Values=${vpcId}`, '--region', region, '--output', 'json',
+      ]));
       
       const publicSubnets = [];
       const privateSubnets = [];
       
       for (const subnet of subnetsData.Subnets) {
         // 检查路由表判断是否为公有子网
-        const routeTablesCmd = `aws ec2 describe-route-tables --filters "Name=association.subnet-id,Values=${subnet.SubnetId}" --region ${region} --output json`;
-        const routeTablesResult = execSync(routeTablesCmd, { encoding: 'utf8' });
-        const routeTablesData = JSON.parse(routeTablesResult);
+        const routeTablesData = JSON.parse(await runAws([
+          'ec2', 'describe-route-tables', '--filters', `Name=association.subnet-id,Values=${subnet.SubnetId}`,
+          '--region', region, '--output', 'json',
+        ]));
         
         let isPublic = false;
         for (const routeTable of routeTablesData.RouteTables) {
@@ -339,10 +304,10 @@ class CloudFormationManager {
       throw new Error(`checkEfaSupport: region is required (instance type ${instanceType})`);
     }
     try {
-      const result = execSync(
-        `aws ec2 describe-instance-types --region ${region} --instance-types ${instanceType} --query 'InstanceTypes[0].NetworkInfo.EfaSupported' --output text`,
-        { encoding: 'utf8', timeout: 10000 }
-      );
+      const result = await runAws([
+        'ec2', 'describe-instance-types', '--region', region, '--instance-types', instanceType,
+        '--query', 'InstanceTypes[0].NetworkInfo.EfaSupported', '--output', 'text',
+      ], { timeout: 10000 });
       return result.trim().toLowerCase() === 'true';
     } catch (error) {
       throw new Error(`Failed to check EFA support for ${instanceType} in ${region}: ${error.message}`);
@@ -573,10 +538,9 @@ class CloudFormationManager {
       const deleteCommand = `eksctl delete nodegroup --cluster=${clusterName} --name=${nodeGroupName} --region=${region}`;
       console.log(`Starting nodegroup deletion: ${deleteCommand}`);
 
-      const result = execSync(deleteCommand, {
-        encoding: 'utf8',
-        timeout: 300000 // 5分钟超时，eksctl删除可能需要更长时间
-      });
+      // 不设超时：eksctl 先封锁并排空节点再删 stack，中途杀掉会留下已封锁的节点。
+      // 它自己有 25 分钟的上限（--timeout）
+      const { stdout: result } = await execAsync(deleteCommand);
 
       console.log(`eksctl delete nodegroup result: ${result}`);
 
@@ -603,65 +567,13 @@ class CloudFormationManager {
   }
 
   /**
-   * 获取 EKS HyperPod Dependencies 模板路径
-   */
-  static getEksHpDepsTemplatePath() {
-    const projectRoot = path.join(__dirname, '../../hyperpod-instantstart');
-    return path.join(projectRoot, 'cli-min/1i-eks-hp-deps.yaml');
-  }
-
-  /**
-   * 创建 EKS HyperPod Dependencies Stack（S3 + LifeCycle + SageMaker Role）
-   * 用于导入的 EKS 集群
-   */
-  static async createEksHpDepsStack(clusterTag, region) {
-    const templatePath = this.getEksHpDepsTemplatePath();
-    
-    if (!fs.existsSync(templatePath)) {
-      throw new Error(`EKS HP deps template not found: ${templatePath}`);
-    }
-
-    const stackName = `eks-hp-deps-${clusterTag}`;
-    
-    const command = `aws cloudformation create-stack \
-      --stack-name ${stackName} \
-      --template-body file://${templatePath} \
-      --parameters ParameterKey=ResourceNamePrefix,ParameterValue=${clusterTag} \
-      --capabilities CAPABILITY_IAM \
-      --region ${region}`;
-
-    console.log(`Creating EKS HyperPod deps stack: ${stackName}`);
-    const result = execSync(command, { encoding: 'utf8' });
-    const stackId = JSON.parse(result).StackId;
-
-    // 等待 Stack 创建完成
-    console.log('Waiting for deps stack to complete...');
-    execSync(`aws cloudformation wait stack-create-complete --stack-name ${stackName} --region ${region}`, {
-      encoding: 'utf8',
-      timeout: 300000 // 5 分钟超时
-    });
-
-    // 获取 Stack 输出
-    const outputs = await this.getStackOutputs(stackName, region);
-    
-    return {
-      stackName,
-      stackId,
-      region,
-      outputs: {
-        S3BucketName: outputs.S3BucketName,
-        SageMakerIAMRoleArn: outputs.SageMakerIAMRoleArn,
-        SageMakerIAMRoleName: outputs.SageMakerIAMRoleName
-      }
-    };
-  }
-
-  /**
    * 获取 Stack 输出
    */
   static async getStackOutputs(stackName, region) {
-    const cmd = `aws cloudformation describe-stacks --stack-name ${stackName} --region ${region} --query "Stacks[0].Outputs" --output json`;
-    const result = execSync(cmd, { encoding: 'utf8' });
+    const result = await runAws([
+      'cloudformation', 'describe-stacks', '--stack-name', stackName, '--region', region,
+      '--query', 'Stacks[0].Outputs', '--output', 'json',
+    ], { timeout: 30000 });
     const outputs = JSON.parse(result);
     
     const outputMap = {};
@@ -716,52 +628,6 @@ class CloudFormationManager {
     } catch (error) {
       console.error('Error creating HyperPod stack:', error);
       throw error;
-    }
-  }
-
-  /**
-   * 获取HyperPod集群的Security Group IDs
-   * @param {string} clusterName - EKS集群名称
-   * @param {string} region - AWS区域
-   * @returns {Promise<Array>} Security Group IDs数组
-   */
-  static async getHyperPodSecurityGroups(clusterName, region) {
-    try {
-      // 根据命名约定生成HyperPod集群名称
-      const hpClusterName = clusterName.replace('eks-', 'hp-cluster-');
-      
-      const command = `aws sagemaker describe-cluster --cluster-name ${hpClusterName} --region ${region} --query 'VpcConfig.SecurityGroupIds' --output json`;
-      const result = execSync(command, { encoding: 'utf8' });
-      const securityGroups = JSON.parse(result);
-      
-      console.log(`Found HyperPod security groups for ${hpClusterName}:`, securityGroups);
-      return securityGroups || [];
-    } catch (error) {
-      console.warn(`Failed to get HyperPod security groups for cluster ${clusterName}:`, error.message);
-      return [];
-    }
-  }
-
-  /**
-   * 获取VPC中的NAT Gateway ID
-   * @param {string} vpcId - VPC ID
-   * @param {string} region - AWS区域
-   * @returns {Promise<string>} NAT Gateway ID
-   */
-  static async getNatGatewayId(vpcId, region) {
-    try {
-      const command = `aws ec2 describe-nat-gateways --region ${region} --filter "Name=vpc-id,Values=${vpcId}" "Name=state,Values=available" --query 'NatGateways[0].NatGatewayId' --output text`;
-      const result = execSync(command, { encoding: 'utf8' }).trim();
-      
-      if (result === 'None' || !result) {
-        console.warn(`No available NAT Gateway found in VPC ${vpcId}`);
-        return 'nat-placeholder';
-      }
-      
-      return result;
-    } catch (error) {
-      console.error('Error getting NAT Gateway:', error);
-      return 'nat-placeholder';
     }
   }
 

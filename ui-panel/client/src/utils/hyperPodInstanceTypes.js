@@ -5,77 +5,41 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import i18n from '../i18n';
+import { jsonOrThrow } from './jsonOrThrow';
 
 /**
- * 获取HyperPod集群中可用的实例类型
+ * 集群里现有的机型，按来源分组（见 server/routes/availableInstance.js）。查询失败时抛出服务端给出的原因。
+ */
+export const fetchAvailableInstanceTypes = async () =>
+  (await jsonOrThrow(await fetch('/api/cluster/cluster-available-instance'))).data;
+
+/**
+ * 获取HyperPod集群中可用的实例类型。查询失败时抛出，不用写死的机型代替：那些机型不一定在集群里。
  * @returns {Promise<Array>} 返回实例类型选项数组，格式：[{ value: 'ml.g5.8xlarge', label: 'ml.g5.8xlarge (group-name) [2 nodes]' }]
  */
-export const getHyperPodInstanceTypes = async () => {
-  try {
-    const response = await fetch('/api/cluster/cluster-available-instance');
-    const data = await response.json();
+const getHyperPodInstanceTypes = async () => {
+  // 提取HyperPod实例类型 (ml.*开头的)
+  const hyperPodTypes = (await fetchAvailableInstanceTypes()).hyperpod;
 
-    if (!response.ok || !data.success) {
-      console.warn('Failed to fetch HyperPod instance types:', data.error);
-      return getFallbackInstanceTypes();
-    }
-
-    // 提取HyperPod实例类型 (ml.*开头的)
-    const hyperPodTypes = data.data?.hyperpod || [];
-
-    if (hyperPodTypes.length === 0) {
-      console.warn('No HyperPod instance types found in cluster');
-      return getFallbackInstanceTypes();
-    }
-
-    // 转换为选项格式
-    const options = hyperPodTypes.map(item => ({
-      value: `${item.type}-${item.group}`, // 使用唯一标识作为value
-      label: i18n.t('common.instanceTypeOption', { type: item.type, group: item.group, count: item.count }),
-      disabled: false, // HyperPod集群中的节点都是可用的
-      instanceType: item.type // 保留原始实例类型
-    }));
-
-    console.log(`Loaded ${options.length} HyperPod instance types from cluster`);
-    return options;
-
-  } catch (error) {
-    console.error('Error fetching HyperPod instance types:', error);
+  if (hyperPodTypes.length === 0) {
+    console.warn('No HyperPod instance types found in cluster');
     return getFallbackInstanceTypes();
   }
+
+  // 转换为选项格式
+  const options = hyperPodTypes.map(item => ({
+    value: `${item.type}-${item.group}`, // 使用唯一标识作为value
+    label: i18n.t('common.instanceTypeOption', { type: item.type, group: item.group, count: item.count }),
+    disabled: false, // HyperPod集群中的节点都是可用的
+    instanceType: item.type // 保留原始实例类型
+  }));
+
+  console.log(`Loaded ${options.length} HyperPod instance types from cluster`);
+  return options;
 };
 
 /**
- * 获取HyperPod实例类型的简化列表（仅实例类型，无额外信息）
- * @returns {Promise<Array>} 返回实例类型字符串数组：['ml.g5.8xlarge', 'ml.g6.12xlarge', ...]
- */
-export const getHyperPodInstanceTypesList = async () => {
-  try {
-    const options = await getHyperPodInstanceTypes();
-    return options.map(option => option.value);
-  } catch (error) {
-    console.error('Error getting HyperPod instance types list:', error);
-    return getFallbackInstanceTypesList();
-  }
-};
-
-/**
- * 检查指定的实例类型是否在HyperPod集群中可用
- * @param {string} instanceType - 要检查的实例类型
- * @returns {Promise<boolean>} 是否可用
- */
-export const isInstanceTypeAvailable = async (instanceType) => {
-  try {
-    const types = await getHyperPodInstanceTypesList();
-    return types.includes(instanceType);
-  } catch (error) {
-    console.error('Error checking instance type availability:', error);
-    return false;
-  }
-};
-
-/**
- * 回退选项 - 当无法从集群获取时使用的默认ml.*实例类型
+ * 集群里还没有 HyperPod 节点时供选择的 ml.* 实例类型
  * 基于常见的HyperPod支持的实例类型
  */
 const getFallbackInstanceTypes = () => {
@@ -103,26 +67,6 @@ const getFallbackInstanceTypes = () => {
     label: type,  // 移除 (fallback) 标签
     disabled: false,
     instanceType: type // 保持与集群数据一致的格式
-  }));
-};
-
-/**
- * 回退实例类型列表
- */
-const getFallbackInstanceTypesList = () => {
-  const fallback = getFallbackInstanceTypes();
-  return fallback.map(option => option.value);
-};
-
-/**
- * 创建适用于Antd AutoComplete组件的选项
- * @returns {Promise<Array>} AutoComplete选项数组
- */
-export const getAutoCompleteOptions = async () => {
-  const options = await getHyperPodInstanceTypes();
-  return options.map(option => ({
-    value: option.value,
-    label: option.label
   }));
 };
 

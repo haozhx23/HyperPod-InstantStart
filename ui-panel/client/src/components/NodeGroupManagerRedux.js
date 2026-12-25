@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import i18n from '../i18n';
 import EksNodeGroupCreationPanel from './EksNodeGroupCreationPanel';
 import { buildEksColumns, buildHyperPodColumns } from './nodeGroupColumns';
+import LoadErrorAlert from './LoadErrorAlert';
+import confirmByName from '../utils/confirmByName';
 import {
   fetchNodeGroups,
   createHyperPod,
@@ -48,7 +50,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
   const hyperPodGroupsFromStore = useSelector(selectHyperPodGroups);
   const hyperPodGroups = Array.isArray(hyperPodGroupsFromStore) ? hyperPodGroupsFromStore : [];
   const loading = useSelector(selectNodeGroupsLoading);
-  // const error = useSelector(selectNodeGroupsError); // Unused
+  const loadError = useSelector(selectNodeGroupsError);
   const hyperPodCreationStatus = useSelector(selectHyperPodCreationStatus);
   const hyperPodDeletionStatus = useSelector(selectHyperPodDeletionStatus);
   // 失败记录带着原因留在后端，直到重试或关闭提示；它不算“正在创建”
@@ -210,14 +212,16 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         console.error('Failed to fetch HyperPod Karpenter resources:', data.error);
         setHyperpodKarpenterResources({
           nodeClasses: [],
-          nodePools: []
+          nodePools: [],
+          error: data.error
         });
       }
     } catch (error) {
       console.error('Error fetching HyperPod Karpenter resources:', error);
       setHyperpodKarpenterResources({
         nodeClasses: [],
-        nodePools: []
+        nodePools: [],
+        error: error.message
       });
     } finally {
       setHyperpodKarpenterLoading(false);
@@ -229,12 +233,11 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     try {
       const response = await fetch('/api/cluster/hyperpod-karpenter/status');
       const data = await response.json();
-      if (response.ok) {
-        setHyperpodKarpenterStatus(data.data);
-      }
+      // installed 为 null：查询失败，不知道装没装
+      setHyperpodKarpenterStatus(response.ok ? data.data : { installed: null, error: data.error });
     } catch (error) {
       console.error('Error fetching HyperPod Karpenter status:', error);
-      setHyperpodKarpenterStatus({ installed: false });
+      setHyperpodKarpenterStatus({ installed: null, error: error.message });
     }
   }, []);
 
@@ -288,6 +291,35 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     } finally {
       setNodeClaimsLoading(false);
     }
+  };
+
+  const handleDeleteNodePool = (name) => {
+    Modal.confirm({
+      title: t('nodeGroups.hyperpodKarpenter.deleteNodePoolTitle', { name }),
+      content: t('nodeGroups.hyperpodKarpenter.deleteNodePoolContent'),
+      okText: t('common.action.delete'),
+      okType: 'danger',
+      cancelText: t('common.action.cancel'),
+      onOk: async () => {
+        setDeletingNodePool(name);
+        try {
+          const response = await fetch(`/api/cluster/hyperpod-karpenter/nodepool/${name}`, { method: 'DELETE' });
+          const data = await response.json();
+
+          if (response.ok) {
+            message.success(t('nodeGroups.hyperpodKarpenter.nodePoolDeleted', { name }));
+            await fetchHyperPodKarpenterResources();
+          } else {
+            message.error(t('nodeGroups.hyperpodKarpenter.deleteFailed', { error: data.error || t('common.error.unknown') }));
+          }
+        } catch (error) {
+          console.error('Error deleting NodePool:', error);
+          message.error(t('nodeGroups.hyperpodKarpenter.deleteError', { error: error.message }));
+        } finally {
+          setDeletingNodePool(null);
+        }
+      }
+    });
   };
 
   const handleDeleteNodeClaim = (nodeClaimName) => {
@@ -453,7 +485,15 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
     });
   };
 
-  const handleUpdateSoftware = async (record) => {
+  const handleUpdateSoftware = (record) => confirmByName({
+    title: t('nodeGroups.instanceGroups.updateSoftwareTitle'),
+    content: t('nodeGroups.instanceGroups.updateSoftwareWarning'),
+    name: record.clusterName,
+    okText: t('nodeGroups.instanceGroups.updateSoftware'),
+    onOk: () => updateSoftware(record),
+  });
+
+  const updateSoftware = async (record) => {
     try {
       const response = await fetch('/api/cluster/hyperpod/update-software', {
         method: 'POST',
@@ -703,6 +743,8 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
       </div>
       */}
 
+      <LoadErrorAlert title={t('nodeGroups.instanceGroups.loadFailed')} error={loadError} />
+
       {/* HyperPod Instance Groups - 通过配置控制显示 */}
       {clusterConfig.hyperpodInstanceGroups !== 'off' && (
       <Card
@@ -734,11 +776,13 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                   ? t('nodeGroups.instanceGroups.creationInProgress')
                   : hyperPodDeletionStatus
                     ? t('nodeGroups.instanceGroups.deletionInProgress')
-                    : hyperPodGroups.length === 0
-                      ? t('nodeGroups.instanceGroups.noCluster')
-                      : addInstanceGroupLoading
-                        ? t('nodeGroups.instanceGroups.adding')
-                        : t('nodeGroups.instanceGroups.addTooltip')
+                    : loadError
+                      ? t('nodeGroups.instanceGroups.loadFailed')
+                      : hyperPodGroups.length === 0
+                        ? t('nodeGroups.instanceGroups.noCluster')
+                        : addInstanceGroupLoading
+                          ? t('nodeGroups.instanceGroups.adding')
+                          : t('nodeGroups.instanceGroups.addTooltip')
               }
             >
               {t('nodeGroups.instanceGroups.add')}
@@ -754,6 +798,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               disabled={
                 hyperPodCreating ||  // 创建中时禁用
                 !!hyperPodDeletionStatus ||  // 删除中时禁用
+                !!loadError ||               // 列表没拉到时，不知道集群里有没有 HyperPod
                 hyperPodGroups.length > 0    // 已存在HyperPod时禁用
               }
               loading={hyperPodCreationStatus === 'creating'}
@@ -762,9 +807,11 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                   ? t('nodeGroups.instanceGroups.creationInProgress')
                   : hyperPodDeletionStatus
                     ? t('nodeGroups.instanceGroups.deletionInProgress')
-                    : hyperPodGroups.length > 0
-                      ? t('nodeGroups.instanceGroups.alreadyExists')
-                      : t('nodeGroups.instanceGroups.createTooltip')
+                    : loadError
+                      ? t('nodeGroups.instanceGroups.loadFailed')
+                      : hyperPodGroups.length > 0
+                        ? t('nodeGroups.instanceGroups.alreadyExists')
+                        : t('nodeGroups.instanceGroups.createTooltip')
               }
             >
               {t('nodeGroups.instanceGroups.createHyperPod')}
@@ -804,11 +851,17 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
             closable
             onClose={handleDismissCreationFailure}
             style={{ marginBottom: '16px' }}
-            message={t('nodeGroups.instanceGroups.creationFailedTitle')}
+            message={hyperPodCreationStatus.phase === 'DELETE_FAILED'
+              ? t('nodeGroups.instanceGroups.deletionFailedTitle')
+              : t('nodeGroups.instanceGroups.creationFailedTitle')}
             description={
               <>
                 <div style={{ overflowWrap: 'anywhere' }}>{hyperPodCreationStatus.error}</div>
-                <div>{t('nodeGroups.instanceGroups.creationFailedHint')}</div>
+                <div>
+                  {hyperPodCreationStatus.phase === 'DELETE_FAILED'
+                    ? t('nodeGroups.instanceGroups.deletionFailedHint')
+                    : t('nodeGroups.instanceGroups.creationFailedHint')}
+                </div>
               </>
             }
           />
@@ -827,7 +880,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
         {/* HyperPod集群级操作 */}
         {renderHyperPodClusterActions()}
 
-        {hyperPodGroups.length === 0 && !hyperPodCreationStatus && (
+        {hyperPodGroups.length === 0 && !hyperPodCreationStatus && !loadError && (
           <div style={{ marginBottom: '16px', padding: '12px', backgroundColor: 'var(--theme-warning-bg)', border: '1px solid var(--theme-warning-border)', borderRadius: '6px' }}>
             <Space>
               <Tag color="orange">{t('nodeGroups.instanceGroups.notFound')}</Tag>
@@ -848,7 +901,7 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                   loading={loading}
                   size="small"
                   pagination={false}
-                  locale={{ emptyText: t('nodeGroups.instanceGroups.empty') }}
+                  locale={{ emptyText: loadError ? t('nodeGroups.instanceGroups.loadFailed') : t('nodeGroups.instanceGroups.empty') }}
                   style={{ minHeight: activeGroups.length === 0 ? '60px' : 'auto' }}
                 />
               )}
@@ -893,13 +946,14 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               icon={<PlusOutlined />}
               disabled={!hyperpodKarpenterStatus.installed || hyperPodGroups.length === 0}
               onClick={() => setHyperpodKarpenterResourceModalVisible(true)}
-              title={!hyperpodKarpenterStatus.installed ? t('nodeGroups.hyperpodKarpenter.enableFirst') : t('nodeGroups.hyperpodKarpenter.addResourceTitle')}
+              title={hyperpodKarpenterStatus.installed === false ? t('nodeGroups.hyperpodKarpenter.enableFirst') : t('nodeGroups.hyperpodKarpenter.addResourceTitle')}
             >
               {t('nodeGroups.hyperpodKarpenter.addResource')}
             </Button>
           </Space>
         }
       >
+        <LoadErrorAlert error={hyperpodKarpenterStatus.error || hyperpodKarpenterResources.error} />
         <Table
           dataSource={hyperpodKarpenterResources.nodePools}
           columns={[
@@ -919,11 +973,10 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
               title: t('common.field.status'),
               dataIndex: 'status',
               key: 'status',
-              render: (status) => (
-                <Tag color={status === 'Ready' ? 'success' : 'default'}>
-                  {status}
-                </Tag>
-              )
+              // 删除要等节点排空，期间 NodePool 仍在列表里
+              render: (status, record) => (record.deleting
+                ? <Tag color="processing">{t('nodeGroups.hyperpodKarpenter.deleting')}</Tag>
+                : <Tag color={status === 'Ready' ? 'success' : 'default'}>{status}</Tag>)
             },
             {
               title: t('nodeGroups.hyperpodKarpenter.instanceGroup'),
@@ -980,31 +1033,11 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
                     danger
                     icon={<DeleteOutlined />}
                     loading={deletingNodePool === record.name}
-                    disabled={deletingNodePool !== null}
-                  onClick={async () => {
-                    setDeletingNodePool(record.name);
-                    try {
-                      const response = await fetch(`/api/cluster/hyperpod-karpenter/nodepool/${record.name}`, {
-                        method: 'DELETE'
-                      });
-                      const data = await response.json();
-                      
-                      if (response.ok) {
-                        message.success(t('nodeGroups.hyperpodKarpenter.nodePoolDeleted', { name: record.name }));
-                        await fetchHyperPodKarpenterResources();
-                      } else {
-                        message.error(t('nodeGroups.hyperpodKarpenter.deleteFailed', { error: data.error || t('common.error.unknown') }));
-                      }
-                    } catch (error) {
-                      console.error('Error deleting NodePool:', error);
-                      message.error(t('nodeGroups.hyperpodKarpenter.deleteError', { error: error.message }));
-                    } finally {
-                      setDeletingNodePool(null);
-                    }
-                  }}
-                >
-                  {t('common.action.delete')}
-                </Button>
+                    disabled={deletingNodePool !== null || record.deleting}
+                    onClick={() => handleDeleteNodePool(record.name)}
+                  >
+                    {t('common.action.delete')}
+                  </Button>
                 </Space>
                 );
               }
@@ -1451,12 +1484,14 @@ const NodeGroupManagerRedux = ({ activeCluster, refreshTrigger, cluster }) => {
             { title: t('nodeGroups.columns.az'), dataIndex: 'zone', key: 'zone' },
             { title: t('common.field.status'), key: 'status', render: (_, r) => (
               <Space>
-                <Tag color={r.ready ? 'success' : 'warning'}>{r.ready ? t('nodeGroups.hyperpodKarpenter.ready') : t('nodeGroups.hyperpodKarpenter.pending')}</Tag>
+                {r.deleting
+                  ? <Tag color="processing">{t('nodeGroups.hyperpodKarpenter.deleting')}</Tag>
+                  : <Tag color={r.ready ? 'success' : 'warning'}>{r.ready ? t('nodeGroups.hyperpodKarpenter.ready') : t('nodeGroups.hyperpodKarpenter.pending')}</Tag>}
                 {r.drifted && <Tag color="orange">Drifted</Tag>}
               </Space>
             )},
             { title: t('common.field.actions'), key: 'actions', width: 140, render: (_, r) => (
-              <Button size="small" danger icon={<DeleteOutlined />} onClick={() => handleDeleteNodeClaim(r.name)}>
+              <Button size="small" danger icon={<DeleteOutlined />} disabled={r.deleting} onClick={() => handleDeleteNodeClaim(r.name)}>
                 {t('nodeGroups.hyperpodKarpenter.drainOk')}
               </Button>
             )}

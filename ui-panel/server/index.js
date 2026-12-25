@@ -38,6 +38,7 @@ const {
 // 引入集群状态V2模块
 const { 
   handleClusterStatusV2, 
+  handlePendingGPUs,
   handleClearCache, 
   handleCacheStatus,
 } = require('./clusterStatusV2');
@@ -132,34 +133,10 @@ function executeKubectl(command, timeout = 30000) { // 默认30秒超时
 }
 
 // shouldUseThreadsPerCore2 函数已迁移至 hyperpodApiManager.js
-// generateModelTag 函数已迁移至 s3StorageManager.js
 // generateNLBAnnotations, parseInferenceCommand, makeHttpRequest 函数已迁移至 utils/inferenceUtils.js
 
 // 获取Pending GPU统计
-app.get('/api/pending-gpus', async (req, res) => {
-  try {
-    const pendingPodsOutput = await executeKubectl('get pods --field-selector status.phase=Pending -o json');
-    const pendingPodsData = JSON.parse(pendingPodsOutput);
-    
-    let pendingGPUs = 0;
-    if (pendingPodsData.items && Array.isArray(pendingPodsData.items)) {
-      pendingGPUs = pendingPodsData.items.reduce((sum, pod) => {
-        if (pod.spec?.containers) {
-          return sum + pod.spec.containers.reduce((containerSum, container) => {
-            const gpuRequest = container.resources?.requests?.['nvidia.com/gpu'];
-            return containerSum + (parseInt(gpuRequest) || 0);
-          }, 0);
-        }
-        return sum;
-      }, 0);
-    }
-    
-    res.json({ pendingGPUs });
-  } catch (error) {
-    console.error('Error fetching pending GPUs:', error);
-    res.status(500).json({ error: error.message, pendingGPUs: 0 });
-  }
-});
+app.get('/api/pending-gpus', handlePendingGPUs);
 
 // 获取集群节点GPU使用情况 - V2优化版本
 app.get('/api/cluster-status', handleClusterStatusV2);
@@ -637,9 +614,6 @@ wss.on('connection', (ws) => {
       console.error('❌ Error fetching status for WebSocket:', error);
     }
   };
-  
-  // 🚀 优化：只在连接时发送一次初始状态，不再定时发送
-  sendStatusUpdate();
   
   // 存储WebSocket连接，用于按需广播
   ws.isAlive = true;

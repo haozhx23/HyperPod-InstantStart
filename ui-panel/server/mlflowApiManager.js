@@ -69,6 +69,12 @@ function saveMlflowConfig(config) {
   }
 }
 
+/** SageMaker 托管的 MLflow 用 ARN 作 tracking URI，自建的用 http(s) URL */
+function validateTrackingUri(trackingUri) {
+  const kind = String(trackingUri).startsWith('arn:') ? 'arn' : 'uri';
+  return collectInvalid([['tracking_uri', trackingUri, kind]]);
+}
+
 // ==================== API 路由 ====================
 
 /**
@@ -110,7 +116,7 @@ router.post('/mlflow-metric-config', (req, res) => {
     // `GET /training-history` 取出来作为 argv 传给 Python 脚本（本文件 `:527`）——
     // 属于二阶输入：存的时候看着无害，用的时候才兑现。argv 形式本身不过 shell，
     // 但首字符是 `-` 的值会被脚本的 argparse 当成 flag，所以这里一并卡住。
-    const problems = collectInvalid([['tracking_uri', tracking_uri, 'uri']]);
+    const problems = validateTrackingUri(tracking_uri);
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /mlflow-metric-config');
 
     const config = { tracking_uri };
@@ -155,8 +161,8 @@ router.post('/mlflow-metric-config/test', async (req, res) => {
     // 字符串字面量（`tracking_uri = "${tracking_uri}"`），脚本落盘后由
     // `spawn('python3', [tempScriptPath])` 执行。闭合双引号即可执行任意 Python，
     // 例如 `http://x" ; import os; os.system("id") #`。
-    // 'uri' 这一类同时拒引号、反斜杠、$、反引号和换行，并要求 scheme 是 http(s)。
-    const problems = collectInvalid([['tracking_uri', tracking_uri, 'uri']]);
+    // 'uri' 这一类同时拒引号、反斜杠、$、反引号和换行，并要求 scheme 是 http(s)；'arn' 的字符白名单更窄。
+    const problems = validateTrackingUri(tracking_uri);
     if (problems.length > 0) return rejectInvalid(res, problems, 'POST /mlflow-metric-config/test');
 
     console.log(`Testing MLflow connection to: ${tracking_uri}`);

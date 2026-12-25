@@ -13,7 +13,7 @@ export const selectCreatingClusters = state => state.clusters.creatingClusters;
 // 节点组相关选择器
 export const selectHyperPodGroups = state => state.nodeGroups.hyperPodGroups;
 export const selectNodeGroupsLoading = state => state.nodeGroups.loading;
-export const selectNodeGroupsError = state => state.nodeGroups.error;
+export const selectNodeGroupsError = state => state.nodeGroups.fetchError;
 export const selectHyperPodCreationStatus = state => state.nodeGroups.hyperPodCreationStatus;
 export const selectHyperPodDeletionStatus = state => state.nodeGroups.hyperPodDeletionStatus;
 export const selectInstanceGroupAdditionStatus = state => state.nodeGroups.instanceGroupAdditionStatus;
@@ -131,6 +131,7 @@ export const selectBindingServicesError = state => state.appStatus?.bindingServi
 export const selectDeploymentsError = state => state.appStatus?.deploymentsError;                       // 新增
 export const selectTrainingJobsError = state => state.appStatus?.trainingJobsError;                     // 新增
 export const selectInferenceEndpointsError = state => state.appStatus?.inferenceEndpointsError;
+export const selectK8sJobsError = state => state.appStatus?.k8sJobsError;
 
 // 分别获取各个组件的更新时间
 export const selectPodsLastUpdate = state => state.appStatus?.lastPodsUpdate;

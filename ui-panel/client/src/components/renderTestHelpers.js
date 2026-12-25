@@ -4,13 +4,19 @@ import { configureStore } from '@reduxjs/toolkit';
 import appStatusReducer from '../store/slices/appStatusSlice';
 import nodeGroupsReducer from '../store/slices/nodeGroupsSlice';
 import clustersReducer from '../store/slices/clustersSlice';
+import clusterStatusReducer from '../store/slices/clusterStatusSlice';
+import trainingReducer from '../store/slices/trainingSlice';
+import webSocketReducer from '../store/slices/webSocketSlice';
 
 export function makeStore() {
   return configureStore({
     reducer: {
       appStatus: appStatusReducer,
       nodeGroups: nodeGroupsReducer,
-      clusters: clustersReducer
+      clusters: clustersReducer,
+      clusterStatus: clusterStatusReducer,
+      training: trainingReducer,
+      webSocket: webSocketReducer
     }
   });
 }

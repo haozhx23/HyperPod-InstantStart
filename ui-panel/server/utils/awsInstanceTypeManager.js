@@ -1,4 +1,4 @@
-const { execFileSync } = require('child_process');
+const { runAws } = require('./awsCli');
 const MetadataUtils = require('./metadataUtils');
 const { getEffectiveRegion } = require('./regionResolver');
 
@@ -145,7 +145,7 @@ class AWSInstanceTypeManager {
     const currentRegion = getEffectiveRegion(clusterName);
 
     // 获取子网的可用区（子网属于集群，必须在集群 region 查）
-    const availabilityZone = this._getSubnetAvailabilityZone(subnetId, currentRegion);
+    const availabilityZone = await this._getSubnetAvailabilityZone(subnetId, currentRegion);
 
     if (!availabilityZone) {
       return { success: false, error: `Subnet ${subnetId} not found or invalid` };
@@ -241,15 +241,10 @@ class AWSInstanceTypeManager {
    * 获取子网的可用区
    * @private
    */
-  static _getSubnetAvailabilityZone(subnetId, region) {
-    try {
-      const cmd = ['ec2', 'describe-subnets', '--region', region, '--subnet-ids', subnetId, '--query', 'Subnets[0].AvailabilityZone', '--output', 'text'];
-      const az = execFileSync('aws', cmd, { encoding: 'utf8', timeout: 10000 }).trim();
-      return az && az !== 'None' ? az : null;
-    } catch (error) {
-      console.error(`Error getting subnet AZ: ${error.message}`);
-      return null;
-    }
+  static async _getSubnetAvailabilityZone(subnetId, region) {
+    const cmd = ['ec2', 'describe-subnets', '--region', region, '--subnet-ids', subnetId, '--query', 'Subnets[0].AvailabilityZone', '--output', 'text'];
+    const az = (await runAws(cmd, { timeout: 10000 })).trim();
+    return az && az !== 'None' ? az : null;
   }
 
   /**
@@ -270,7 +265,7 @@ class AWSInstanceTypeManager {
 
     console.log(`Fetching ${family} instance types from region ${region}`);
 
-    const output = execFileSync('aws', cmd, { encoding: 'utf8', timeout: 15000 });
+    const output = await runAws(cmd, { timeout: 15000 });
     const awsInstanceTypes = JSON.parse(output);
 
     return this._transformInstanceTypes(awsInstanceTypes, family);
@@ -293,7 +288,7 @@ class AWSInstanceTypeManager {
       '--output', 'json',
     ];
 
-    const azOutput = execFileSync('aws', azCmd, { encoding: 'utf8', timeout: 15000 });
+    const azOutput = await runAws(azCmd, { timeout: 15000 });
     const availableInstanceTypeNames = JSON.parse(azOutput);
 
     console.log(`Found ${availableInstanceTypeNames.length} GPU instance types available in ${availabilityZone}`);
@@ -313,7 +308,7 @@ class AWSInstanceTypeManager {
       '--output', 'json',
     ];
 
-    const detailsOutput = execFileSync('aws', detailsCmd, { encoding: 'utf8', timeout: 25000 });
+    const detailsOutput = await runAws(detailsCmd, { timeout: 25000 });
     const instanceDetails = JSON.parse(detailsOutput);
 
     // Step 3: 转换格式

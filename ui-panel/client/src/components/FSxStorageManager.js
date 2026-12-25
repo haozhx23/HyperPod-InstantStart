@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Card, Form, Input, Button, Table, Space, message, Modal, Typography, Tag, Row, Col, Alert, Spin } from 'antd';
 import { CloudOutlined, DeleteOutlined, CheckCircleOutlined, ReloadOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
+import LoadErrorAlert from './LoadErrorAlert';
 
 const { Text } = Typography;
 
@@ -9,6 +10,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [storages, setStorages] = useState([]);
+  const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [fsxInfoLoading, setFsxInfoLoading] = useState(false);
@@ -42,8 +44,10 @@ const FSxStorageManager = ({ onStorageChange }) => {
           form.setFieldValue('name', 'fsx-claim');
         }
       }
+      setLoadError(result.success ? null : result.error);
     } catch (error) {
       console.error('Error fetching FSx storages:', error);
+      setLoadError(error.message);
     } finally {
       setLoading(false);
     }
@@ -362,6 +366,7 @@ const FSxStorageManager = ({ onStorageChange }) => {
           </Button>
         }
       >
+        <LoadErrorAlert error={loadError} />
         <Table
           columns={columns}
           dataSource={storages}

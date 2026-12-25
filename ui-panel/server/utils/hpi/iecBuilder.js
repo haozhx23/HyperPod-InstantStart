@@ -138,7 +138,9 @@ function autoScalingSpec(as, { name, modelName, engine, min, max }) {
       name: 'invocations',
       namespace: 'AWS/SageMaker',
       metricName: 'Invocations',
-      dimensions: [{ name: 'EndpointName', value: String(name) }],
+      // CloudWatch 按完整的维度组合匹配。SageMaker 只发布带 VariantName 的指标，只写 EndpointName 读不到数据，
+      // KEDA 按 0 处理，永远不扩容（2026-12-25 在线上端点确认）。operator 注册的端点 variant 固定叫 AllTraffic
+      dimensions: [{ name: 'EndpointName', value: String(name) }, { name: 'VariantName', value: 'AllTraffic' }],
       metricStat: 'Sum',
       targetValue: Number(as.targetValue || 100),
     };
@@ -421,8 +423,9 @@ function managedResourcesFor(form, object) {
     if (spec.intelligentRoutingSpec) op.push(planned('Router Deployment', `${name}-${ns}-router`, spec.intelligentRoutingSpec.routingStrategy));
     if (spec.kvCacheSpec) op.push(planned('KV cache (LMCache)', '', [spec.kvCacheSpec.enableL1Cache && 'L1 CPU', spec.kvCacheSpec.enableL2Cache && `L2 ${spec.kvCacheSpec.l2CacheSpec.l2CacheBackend}`].filter(Boolean).join(' + ')));
   }
-  op.push(planned('Service', `${name}-routing-service`));
-  op.push(planned('Ingress', name, 'drives the ALB'));
+  const entry = spec.pdSpec || spec.intelligentRoutingSpec ? `${name}-${ns}` : name; // the router's objects carry the namespace
+  op.push(planned('Service', `${entry}-routing-service`));
+  op.push(planned('Ingress', `alb-${entry}`, 'drives the ALB'));
   op.push(planned('Certificate', name, 'TLS via cert-manager'));
   if (spec.metrics && spec.metrics.enabled) op.push(planned('Metrics config', name, 'scraped by HyperPod observability'));
   if (spec.modelCacheConfig) {

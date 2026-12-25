@@ -1,7 +1,7 @@
-const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const { runAws } = require('./awsCli');
 
 /**
  * Compute Subnet Manager
@@ -68,25 +68,19 @@ class ComputeSubnetManager {
    * 查找指定 AZ 的共享 compute subnet (hp-compute-{az})
    */
   static async findComputeSubnet(vpcId, availabilityZone, region) {
-    try {
-      const subnetName = this.computeSubnetName(availabilityZone);
-      const cmd = [
-        'ec2', 'describe-subnets',
-        '--region', region,
-        '--filters', `Name=vpc-id,Values=${vpcId}`, `Name=tag:Name,Values=${subnetName}`,
-        '--query', 'Subnets[0].{SubnetId:SubnetId,CidrBlock:CidrBlock}',
-        '--output', 'json',
-      ];
-
-      const result = JSON.parse(execFileSync('aws', cmd, { encoding: 'utf8' }));
-      if (result && result.SubnetId) {
-        return { subnetId: result.SubnetId, cidrBlock: result.CidrBlock };
-      }
-      return null;
-    } catch (error) {
-      console.log(`[ComputeSubnetManager] No existing compute subnet found: ${error.message}`);
-      return null;
+    const subnetName = this.computeSubnetName(availabilityZone);
+    // 查询失败直接抛出：当成“没有”的话，调用方会再建一个同名子网
+    const result = JSON.parse(await runAws([
+      'ec2', 'describe-subnets',
+      '--region', region,
+      '--filters', `Name=vpc-id,Values=${vpcId}`, `Name=tag:Name,Values=${subnetName}`,
+      '--query', 'Subnets[0].{SubnetId:SubnetId,CidrBlock:CidrBlock}',
+      '--output', 'json',
+    ]));
+    if (result && result.SubnetId) {
+      return { subnetId: result.SubnetId, cidrBlock: result.CidrBlock };
     }
+    return null;
   }
 
   /**
@@ -120,7 +114,7 @@ class ComputeSubnetManager {
       '--output', 'text',
     ];
 
-    const subnetId = execFileSync('aws', createSubnetCmd, { encoding: 'utf8' }).trim();
+    const subnetId = (await runAws(createSubnetCmd)).trim();
     console.log(`[ComputeSubnetManager] Created subnet: ${subnetId}`);
 
     // 5. 创建路由表
@@ -134,20 +128,20 @@ class ComputeSubnetManager {
       '--output', 'text',
     ];
 
-    const routeTableId = execFileSync('aws', createRtCmd, { encoding: 'utf8' }).trim();
+    const routeTableId = (await runAws(createRtCmd)).trim();
     console.log(`[ComputeSubnetManager] Created route table: ${routeTableId}`);
 
     // 6. 关联路由表到子网
-    execFileSync('aws', ['ec2', 'associate-route-table', '--region', region, '--route-table-id', routeTableId, '--subnet-id', subnetId], { encoding: 'utf8' });
+    await runAws(['ec2', 'associate-route-table', '--region', region, '--route-table-id', routeTableId, '--subnet-id', subnetId]);
 
     // 7. 添加默认路由到 NAT Gateway
-    execFileSync('aws', [
+    await runAws([
       'ec2', 'create-route',
       '--region', region,
       '--route-table-id', routeTableId,
       '--destination-cidr-block', '0.0.0.0/0',
       '--nat-gateway-id', natGwId,
-    ], { encoding: 'utf8' });
+    ]);
     console.log(`[ComputeSubnetManager] Added NAT Gateway route`);
 
     // 8. 配置 S3 VPC Endpoint
@@ -173,7 +167,7 @@ class ComputeSubnetManager {
       '--query', "Vpcs[0].CidrBlockAssociationSet[?CidrBlockState.State=='associated'].CidrBlock",
       '--output', 'text',
     ];
-    const vpcCidrs = execFileSync('aws', vpcCmd, { encoding: 'utf8' }).trim().split(/\s+/);
+    const vpcCidrs = (await runAws(vpcCmd)).trim().split(/\s+/);
 
     // 获取已存在的子网 CIDR
     const subnetCmd = [
@@ -183,7 +177,7 @@ class ComputeSubnetManager {
       '--query', 'Subnets[*].CidrBlock',
       '--output', 'text',
     ];
-    const existingCidrs = execFileSync('aws', subnetCmd, { encoding: 'utf8' }).trim().split(/\s+/).filter(c => c);
+    const existingCidrs = (await runAws(subnetCmd)).trim().split(/\s+/).filter(c => c);
 
     const subnetSize = Math.pow(2, 32 - TARGET_PREFIX);
 
@@ -256,7 +250,7 @@ class ComputeSubnetManager {
       '--query', `AvailabilityZones[?ZoneName=='${availabilityZone}'].ZoneId`,
       '--output', 'text',
     ];
-    const azId = execFileSync('aws', cmd, { encoding: 'utf8' }).trim();
+    const azId = (await runAws(cmd)).trim();
     if (!azId) {
       throw new Error(`Invalid availability zone: ${availabilityZone}`);
     }
@@ -274,7 +268,7 @@ class ComputeSubnetManager {
       '--query', 'NatGateways[0].NatGatewayId',
       '--output', 'text',
     ];
-    const natGwId = execFileSync('aws', cmd, { encoding: 'utf8' }).trim();
+    const natGwId = (await runAws(cmd)).trim();
     if (!natGwId || natGwId === 'None') {
       throw new Error(`No available NAT Gateway found in VPC: ${vpcId}`);
     }
@@ -294,21 +288,21 @@ class ComputeSubnetManager {
         '--query', 'VpcEndpoints[0].VpcEndpointId',
         '--output', 'text',
       ];
-      const existingEndpoint = execFileSync('aws', checkCmd, { encoding: 'utf8' }).trim();
+      const existingEndpoint = (await runAws(checkCmd)).trim();
 
       if (existingEndpoint && existingEndpoint !== 'None') {
         // 添加路由表到现有 endpoint
-        execFileSync('aws', ['ec2', 'modify-vpc-endpoint', '--region', region, '--vpc-endpoint-id', existingEndpoint, '--add-route-table-ids', routeTableId], { encoding: 'utf8', stdio: 'pipe' });
+        await runAws(['ec2', 'modify-vpc-endpoint', '--region', region, '--vpc-endpoint-id', existingEndpoint, '--add-route-table-ids', routeTableId]);
         console.log(`[ComputeSubnetManager] Added route table to existing S3 endpoint`);
       } else {
         // 创建新的 endpoint
-        execFileSync('aws', [
+        await runAws([
           'ec2', 'create-vpc-endpoint',
           '--region', region,
           '--vpc-id', vpcId,
           '--service-name', `com.amazonaws.${region}.s3`,
           '--route-table-ids', routeTableId,
-        ], { encoding: 'utf8' });
+        ]);
         console.log(`[ComputeSubnetManager] Created new S3 VPC endpoint`);
       }
     } catch (error) {

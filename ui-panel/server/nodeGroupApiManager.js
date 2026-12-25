@@ -130,7 +130,9 @@ router.get('/nodegroups', async (req, res) => {
               });
             }
           } catch (hpError) {
-            console.warn(`Failed to get latest HyperPod cluster status for ${hpClusterName}:`, hpError.message);
+            // 集群确实不存在才返回空列表
+            if (!hpError.message.includes('ResourceNotFound')) throw hpError;
+            console.warn(`HyperPod cluster ${hpClusterName} no longer exists:`, hpError.message);
           }
         } else {
           console.log('No HyperPod cluster found in metadata');
@@ -140,7 +142,8 @@ router.get('/nodegroups', async (req, res) => {
       }
 
     } catch (hpError) {
-      console.log('Error reading HyperPod cluster metadata:', hpError.message);
+      // 凭证、权限、限流等失败必须报出来：返回空列表会让界面显示“没有 HyperPod 集群”
+      throw new Error(`Failed to read HyperPod instance groups: ${hpError.message}`);
     }
 
     console.log(`Returning ${hyperPodGroups.length} HyperPod instance groups`);

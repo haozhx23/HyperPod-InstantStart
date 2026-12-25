@@ -13,7 +13,8 @@ import './deploy.css';
 
 // HyperPod Inference › Deploy。模式写在 URL 的 ?mode=（standard / dpd / dynamo / dgd），
 // 表单 + 底部 Review（摘要、问题、可展开的 YAML 预览）；表单变化 300ms 后调一次纯计算的 render（不碰集群）。
-function useDebouncedRender(form) {
+// 规则还取决于采集到的集群信息（空闲 GPU、保留标记等），重新采集后也要再算一次。
+function useDebouncedRender(form, collectedAt) {
   const [state, setState] = useState({ preview: null, form: null, loading: false, error: null });
   const seq = useRef(0);
   useEffect(() => {
@@ -30,7 +31,7 @@ function useDebouncedRender(form) {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [form]);
+  }, [form, collectedAt]);
   const current = state.form === form;
   return { ...state, current, loading: !!form && (!current || state.loading), error: current ? state.error : null };
 }
@@ -159,7 +160,7 @@ export default function DeployTab({ onDeployed, active = true }) {
   };
 
   const form = mode === 'dgd' ? null : forms[mode] || null;
-  const { preview: shown, loading, error, current } = useDebouncedRender(form);
+  const { preview: shown, loading, error, current } = useDebouncedRender(form, caps && caps.collectedAt);
 
   const onChange = (path, value) => {
     setForms((prev) => ({ ...prev, [mode]: setIn(prev[mode], path, value) }));

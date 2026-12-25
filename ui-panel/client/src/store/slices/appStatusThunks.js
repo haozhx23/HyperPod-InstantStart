@@ -4,6 +4,7 @@
  * imports keep working. Only the sentinel-free public thunks live here.
  */
 import { createAsyncThunk } from '@reduxjs/toolkit';
+import { jsonOrThrow } from '../../utils/jsonOrThrow';
 
 // 异步操作：获取 Pods 状态 (使用V2 API)
 export const fetchPods = createAsyncThunk(
@@ -12,12 +13,7 @@ export const fetchPods = createAsyncThunk(
     try {
       console.log('Fetching pods status via Redux V2...');
       const response = await fetch('/api/v2/app-status');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       if (data.errors?.pods) throw new Error(data.errors.pods);
       console.log('Pods V2 status response:', data);
 
@@ -39,12 +35,7 @@ export const fetchServices = createAsyncThunk(
     try {
       console.log('Fetching services status via Redux V2...');
       const response = await fetch('/api/v2/app-status');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       if (data.errors?.services) throw new Error(data.errors.services);
       console.log('Services V2 status response:', data);
 
@@ -66,14 +57,7 @@ export const fetchRayJobs = createAsyncThunk(
     try {
       console.log('Fetching RayJobs status via Redux...');
       const response = await fetch('/api/rayjobs');
-
-      if (!response.ok) {
-        // 服务端在集群不可达等情况下返回 { error }，这是用户需要看到的原因
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || `HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('RayJobs status response:', data);
 
       return {
@@ -94,12 +78,7 @@ export const fetchBindingServices = createAsyncThunk(
     try {
       console.log('Fetching binding services status via Redux...');
       const response = await fetch('/api/binding-services');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('Business services status response:', data);
 
       return {
@@ -120,12 +99,7 @@ export const fetchDeployments = createAsyncThunk(
     try {
       console.log('Fetching deployments status via Redux...');
       const response = await fetch('/api/deployments');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('Deployments status response:', data);
 
       return {
@@ -146,14 +120,7 @@ export const fetchTrainingJobs = createAsyncThunk(
     try {
       console.log('Fetching HyperPod training jobs status via Redux...');
       const response = await fetch('/api/hyperpod-jobs');
-
-      if (!response.ok) {
-        // 服务端在集群不可达等情况下返回 { error }，这是用户需要看到的原因
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.error || `HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('Training jobs status response:', data);
 
       return {

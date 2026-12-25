@@ -4,10 +4,28 @@ const kubectlContext = require('./utils/kubectlContext');
 // 加速器计数（GPU 卡数 / logical NeuronCore 数），与 HyperPod 推理部署页共用
 const { nodeAccelerator, podAcceleratorRequests } = require('./utils/accelerators');
 
-const matchesNodeSelector = (pod, labels) => {
-  const selector = pod.nodeSelector;
-  if (!selector) return true;
-  return Object.entries(selector).every(([k, v]) => labels[k] === v);
+// nodeAffinity 的运算符，语义同 Kubernetes：节点没有这个标签时，只有 NotIn 和 DoesNotExist 成立
+const NODE_OPERATORS = {
+  In: (value, values) => values.includes(value),
+  NotIn: (value, values) => !values.includes(value),
+  Exists: value => value !== undefined,
+  DoesNotExist: value => value === undefined,
+  Gt: (value, values) => Number(value) > Number(values[0]),
+  Lt: (value, values) => Number(value) < Number(values[0])
+};
+
+const matchesRequirements = (requirements, fields) => (requirements || []).every(
+  ({ key, operator, values }) => NODE_OPERATORS[operator](fields[key], values)
+);
+
+/** Pod 能否调度到这个节点：nodeSelector 全部满足，且必须满足的 nodeAffinity 至少命中一个 term */
+const matchesNode = (pod, node) => {
+  const labels = node.metadata.labels || {};
+  if (!Object.entries(pod.nodeSelector || {}).every(([k, v]) => labels[k] === v)) return false;
+  return !pod.nodeSelectorTerms || pod.nodeSelectorTerms.some(term =>
+    matchesRequirements(term.matchExpressions, labels) &&
+    matchesRequirements(term.matchFields, { 'metadata.name': node.metadata.name })
+  );
 };
 
 /**
@@ -52,6 +70,7 @@ class ClusterStatusV2 {
       nodeName: pod.spec?.nodeName,
       phase: pod.status?.phase,
       nodeSelector: pod.spec?.nodeSelector,
+      nodeSelectorTerms: pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms,
       ...podAcceleratorRequests(pod.spec)
     }));
   }
@@ -102,6 +121,7 @@ class ClusterStatusV2 {
       const nodeName = node.metadata.name;
       const labels = node.metadata?.labels || {};
       const nodeReady = node.status?.conditions?.find(c => c.type === 'Ready')?.status === 'True';
+      const unschedulable = node.spec?.unschedulable === true;
       
       const instanceType = labels['node.kubernetes.io/instance-type'] || 
                           labels['beta.kubernetes.io/instance-type'] || 'Unknown';
@@ -126,9 +146,9 @@ class ClusterStatusV2 {
         .filter(pod => !['Succeeded', 'Failed'].includes(pod.phase))
         .reduce((sum, pod) => sum + accelerator.podRequest(pod), 0);
 
-      // 计算 Pending 请求量（使用精简后的 pod.nodeSelector）
+      // 计算 Pending 请求量：只算可能调度到本节点的 Pod。没有请求量这个条件，CPU 节点也会显示待调度的 GPU
       const pendingGPU = pendingPods
-        .filter(pod => matchesNodeSelector(pod, labels))
+        .filter(pod => matchesNode(pod, node) && accelerator.podRequest(pod) <= allocatableGPU)
         .reduce((sum, pod) => sum + accelerator.podRequest(pod), 0);
 
       return {
@@ -140,10 +160,12 @@ class ClusterStatusV2 {
         lnc: accelerator.lnc,
         totalGPU,
         usedGPU,
-        availableGPU: Math.max(0, allocatableGPU - usedGPU),
+        // 未就绪和已封锁的节点接不了新 Pod，空着的卡不算可用
+        availableGPU: nodeReady && !unschedulable ? Math.max(0, allocatableGPU - usedGPU) : 0,
         allocatableGPU,
         pendingGPU,
         nodeReady,
+        unschedulable,
         fetchTime: Date.now()
       };
     });
@@ -151,7 +173,7 @@ class ClusterStatusV2 {
 
   /**
    * 集群级的 Neuron 待调度量，按 (unit, lnc) 分组。GPU 的集群级待调度量仍由 /api/pending-gpus 提供。
-   * 待调度 Pod 还没有节点，按 nodeSelector 匹配到的第一个 Neuron 节点的计数方式折算；
+   * 待调度 Pod 还没有节点，按 nodeSelector 和 nodeAffinity 匹配到的第一个 Neuron 节点的计数方式折算；
    * 匹配不到 Neuron 节点的 Pod 不计入。
    */
   getNeuronPendingBatch(nodes, allPods) {
@@ -160,7 +182,7 @@ class ClusterStatusV2 {
         const labels = node.metadata?.labels || {};
         const instanceType = labels['node.kubernetes.io/instance-type'] ||
                             labels['beta.kubernetes.io/instance-type'] || 'Unknown';
-        return { labels, accelerator: nodeAccelerator(node, instanceType) };
+        return { node, accelerator: nodeAccelerator(node, instanceType) };
       })
       .filter(({ accelerator }) => accelerator.unit === 'neuroncore' || accelerator.unit === 'neurondevice');
 
@@ -168,7 +190,7 @@ class ClusterStatusV2 {
     for (const pod of allPods) {
       if (pod.nodeName || pod.phase !== 'Pending') continue;
       if (pod.neuronDeviceRequest === 0 && pod.neuronCoreRequest === 0) continue;
-      const target = neuronNodes.find(({ labels }) => matchesNodeSelector(pod, labels));
+      const target = neuronNodes.find(({ node }) => matchesNode(pod, node));
       if (!target) continue;
       const { unit, lnc } = target.accelerator;
       let group = groups.find(g => g.unit === unit && g.lnc === lnc);
@@ -179,6 +201,17 @@ class ClusterStatusV2 {
       group.pending += target.accelerator.podRequest(pod);
     }
     return groups;
+  }
+
+  /**
+   * 集群级的待调度 GPU 数，覆盖全部命名空间。已经分到节点、正在拉镜像的 Pod 也处于 Pending，
+   * 它占的卡已计入该节点的已用量，这里不再算
+   */
+  async getPendingGPUs() {
+    const output = await this.executeKubectlWithTimeout('get pods -A --field-selector status.phase=Pending -o json');
+    return this.minimizePodData(JSON.parse(output).items)
+      .filter(pod => !pod.nodeName)
+      .reduce((sum, pod) => sum + pod.gpuRequest, 0);
   }
 
 
@@ -400,6 +433,16 @@ const handleClusterStatusV2 = async (req, res) => {
   }
 };
 
+// 集群级待调度 GPU 数的路由处理函数
+const handlePendingGPUs = async (req, res) => {
+  try {
+    res.json({ pendingGPUs: await clusterStatusV2.getPendingGPUs() });
+  } catch (error) {
+    console.error('Error fetching pending GPUs:', error);
+    res.status(500).json({ error: error.message, pendingGPUs: 0 });
+  }
+};
+
 // 清除缓存的路由处理函数
 const handleClearCache = (req, res) => {
   clusterStatusV2.clearCache();
@@ -426,6 +469,7 @@ module.exports = {
   ClusterStatusV2,
   clusterStatusV2,
   handleClusterStatusV2,
+  handlePendingGPUs,
   handleClearCache,
   handleCacheStatus,
 };

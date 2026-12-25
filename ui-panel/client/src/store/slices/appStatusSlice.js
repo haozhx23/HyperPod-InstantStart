@@ -9,6 +9,7 @@ import {
   fetchDeployments,
   fetchTrainingJobs,
 } from './appStatusThunks';
+import { jsonOrThrow } from '../../utils/jsonOrThrow';
 export {
   fetchPods,
   fetchServices,
@@ -24,12 +25,7 @@ export const fetchInferenceEndpoints = createAsyncThunk(
     try {
       console.log('Fetching InferenceEndpointConfig resources via Redux...');
       const response = await fetch('/api/inference-endpoints');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('Inference endpoints status response:', data);
 
       return {
@@ -49,8 +45,7 @@ export const fetchK8sJobs = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       const response = await fetch('/api/k8s-jobs');
-      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       return { k8sJobs: data.success ? (data.jobs || []) : [], timestamp: new Date().toISOString() };
     } catch (error) {
       console.error('Error fetching k8s jobs:', error);
@@ -128,12 +123,7 @@ export const fetchAppStatusV2 = createAsyncThunk(
     try {
       console.log('Fetching app status via V2 API...');
       const response = await fetch('/api/v2/app-status');
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
+      const data = await jsonOrThrow(response);
       console.log('App Status V2 response:', data);
 
       return {

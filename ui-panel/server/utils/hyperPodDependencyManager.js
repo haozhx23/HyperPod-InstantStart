@@ -1,4 +1,4 @@
-const { execSync, spawn } = require('./exec');
+const { spawn } = require('./exec');
 const fs = require('fs');
 const path = require('path');
 
@@ -508,56 +508,6 @@ class HyperPodDependencyManager {
     '`;
 
     await this.executeNonBlocking(commands);
-  }
-
-  /**
-   * 检查HyperPod依赖配置状态
-   */
-  static async checkHyperPodDependencyStatus(configDir) {
-    try {
-      const checkCmd = `cd ${configDir} && bash -c 'source cluster_envs &&
-        aws eks describe-addon --cluster-name $EKS_CLUSTER_NAME --addon-name amazon-sagemaker-hyperpod-training-operator --region $AWS_REGION --query "addon.status" --output text 2>/dev/null || echo "NOT_INSTALLED"
-      '`;
-
-      const result = execSync(checkCmd, { encoding: 'utf8' }).trim();
-
-      return {
-        success: true,
-        status: result,
-        isConfigured: result === 'ACTIVE'
-      };
-
-    } catch (error) {
-      return {
-        success: false,
-        error: error.message,
-        isConfigured: false
-      };
-    }
-  }
-
-  /**
-   * 清理HyperPod依赖配置
-   */
-  static async cleanupHyperPodDependencies(configDir) {
-    try {
-      console.log('Cleaning up HyperPod dependencies...');
-
-      const cleanupCmd = `cd ${configDir} && bash -c 'source cluster_envs &&
-      source cluster_envs &&
-        aws eks delete-addon --cluster-name $EKS_CLUSTER_NAME --addon-name amazon-sagemaker-hyperpod-training-operator --region $AWS_REGION || true
-        aws eks delete-pod-identity-association --cluster-name $EKS_CLUSTER_NAME --association-arn $(aws eks list-pod-identity-associations --cluster-name $EKS_CLUSTER_NAME --region $AWS_REGION --query "associations[?serviceAccount==\`hp-training-operator-controller-manager\`].associationArn" --output text) --region $AWS_REGION || true
-        echo "HyperPod dependencies cleanup completed"
-      '`;
-
-      execSync(cleanupCmd, { stdio: 'inherit' });
-
-      return { success: true };
-
-    } catch (error) {
-      console.error('Error cleaning up HyperPod dependencies:', error);
-      throw error;
-    }
   }
 
   /**

@@ -63,58 +63,65 @@ const { Option } = Select;
 /**
  * Advanced Features 字段声明表
  *
- * 设计意图：
- *   Submit 时只把"用户亲手动过的"字段发给后端，避免 stale form 值导致后端误操作
- *   （典型场景：某 feature 被另一个 feature 自动补装后，form 里残留的 unchecked 状态
- *    会触发 `_updateCertManager({enabled: false})` 把刚装好的 cert-manager 又卸载）。
+ * 提交时只发送与打开弹窗时读到的值不同的选项（见 buildAddonUpdates）。不能用 antd 的
+ * isFieldTouched 判断：setFieldsValue 会把值有变化的字段也标记为 touched，于是重新打开弹窗
+ * 后，加载时变化过的字段会跟着一起提交，可能把正在更新的组件卸载掉。
  *
  * 每行含义：
- *   - touchKeys: form 字段名数组。只要其中任一字段被用户动过（antd isFieldTouched=true），
- *                就认为这个 feature 需要更新。聚合字段（如 Karpenter 的 disruption）会有多项。
- *   - updateKey: 后端 updates 对象里对应的 key（见 managedFeaturesManager.updateAdvancedFeatures）。
+ *   - keys: form 字段名数组，第一个是开关。任一字段有变化就更新这个 feature；聚合字段
+ *           （如自动扩缩容的 disruption）会有多项。
+ *   - updateKey: 后端 updates 对象里对应的 key（见 managedFeaturesManager.updateAdvancedFeatures），
+ *                也是状态接口返回对象里的 key。
+ *   - label / labelKey: 组件名称，用在卸载确认和“读不到状态”的提示里。
  *   - build(values): 从 form values 组装成后端期望的对象结构。
  *   - hyperPodOnly: true 表示该 feature 仅在当前集群有 HyperPod 时才提交。
  *
  * 新增 feature 时：
- *   1. 在 handleOpenAddons 的 setFieldsValue 里加一行，把 addon 状态映射到 form 字段
- *   2. 在这里加一行，描述它的 touch 字段集、updateKey、build 函数
- *   （不用改 handleSubmitAddons 的循环逻辑）
+ *   1. 在 handleOpenAddons 的 loaded 里加一行，把 addon 状态映射到 form 字段
+ *   2. 在这里加一行
+ *   （不用改 handleSubmitAddons）
  *
  * HAMi 不在此表：它走独立 API (/api/cluster/hami/install|uninstall)，由 handleSubmitAddons 单独处理。
  */
 const ADDON_FIELD_MAP = [
   // 通用功能（不依赖 HyperPod）
   {
-    touchKeys: ['kuberayOperatorEnabled'],
+    keys: ['kuberayOperatorEnabled'],
     updateKey: 'kuberayOperator',
+    label: 'KubeRay Operator',
     build: (v) => ({ enabled: v.kuberayOperatorEnabled }),
   },
   {
-    touchKeys: ['certManagerEnabled'],
+    keys: ['certManagerEnabled'],
     updateKey: 'certManager',
+    label: 'cert-manager',
     build: (v) => ({ enabled: v.certManagerEnabled }),
   },
   {
-    touchKeys: ['fsxCsiDriverEnabled'],
+    keys: ['fsxCsiDriverEnabled'],
     updateKey: 'fsxCsiDriver',
+    label: 'FSx Lustre CSI Driver',
     build: (v) => ({ enabled: v.fsxCsiDriverEnabled }),
   },
   // HyperPod 专属
   {
-    touchKeys: ['inferenceOperatorEnabled'],
+    keys: ['inferenceOperatorEnabled'],
     updateKey: 'inferenceOperator',
+    label: 'HyperPod Inference Operator',
     build: (v) => ({ enabled: v.inferenceOperatorEnabled }),
     hyperPodOnly: true,
   },
   {
-    touchKeys: ['trainingOperatorEnabled'],
+    keys: ['trainingOperatorEnabled'],
     updateKey: 'trainingOperator',
+    label: 'HyperPod Training Operator',
     build: (v) => ({ enabled: v.trainingOperatorEnabled }),
     hyperPodOnly: true,
   },
   {
-    touchKeys: ['tieredStorageEnabled', 'tieredStorageMode', 'tieredStoragePercentage'],
+    keys: ['tieredStorageEnabled', 'tieredStorageMode', 'tieredStoragePercentage'],
     updateKey: 'tieredStorage',
+    labelKey: 'cluster.tieredStorage.title',
     build: (v) => ({
       enabled: v.tieredStorageEnabled,
       configMode: v.tieredStorageMode,
@@ -123,13 +130,14 @@ const ADDON_FIELD_MAP = [
     hyperPodOnly: true,
   },
   {
-    touchKeys: [
+    keys: [
       'karpenterEnabled',
       'karpenterConsolidationPolicy',
       'karpenterConsolidateAfter',
       'karpenterBudgetNodes',
     ],
     updateKey: 'karpenter',
+    labelKey: 'cluster.hyperpodKarpenter.title',
     build: (v) => ({
       enabled: v.karpenterEnabled,
       disruption: {
@@ -141,6 +149,22 @@ const ADDON_FIELD_MAP = [
     hyperPodOnly: true,
   },
 ];
+
+const HAMI_KEYS = ['hamiEnabled', 'hamiSplitCount', 'hamiNodePolicy', 'hamiGpuPolicy'];
+
+// 没有显示出来的字段不在 values 里，算作没有变化
+const hasChanged = (keys, values, loaded) =>
+  keys.some((key) => values[key] !== undefined && values[key] !== loaded[key]);
+
+/** 发给后端的 updates：只包含与 loaded（打开弹窗时读到的值）不同的 feature */
+export function buildAddonUpdates(values, loaded, hasHyperPod) {
+  const updates = {};
+  for (const field of ADDON_FIELD_MAP) {
+    if (field.hyperPodOnly && !hasHyperPod) continue;
+    if (hasChanged(field.keys, values, loaded)) updates[field.updateKey] = field.build(values);
+  }
+  return updates;
+}
 
 // 自定义滚动条样式 - 深色主题
 const customScrollbarStyle = `
@@ -205,7 +229,8 @@ const ClusterManagementRedux = () => {
   const [addonsData, setAddonsData] = useState(null);
   const [addonsLoading, setAddonsLoading] = useState(false);
   const [addonsUpdating, setAddonsUpdating] = useState(false);
-  const [hamiStatus, setHamiStatus] = useState(null);
+  // 打开弹窗时读到的 form 值，提交时与它比较
+  const [loadedAddons, setLoadedAddons] = useState({});
 
   const [form] = Form.useForm();
   const [currentStep, setCurrentStep] = useState(0);
@@ -366,15 +391,16 @@ const ClusterManagementRedux = () => {
   // 统一的全局刷新函数
   const refreshAllStatus = async () => {
     try {
-      await dispatch(fetchClusters());
+      await dispatch(fetchClusters()).unwrap();
 
       // 触发NodeGroupManager刷新
       setRefreshTrigger(prev => prev + 1);
 
       message.success(t('cluster.refresh.success'));
     } catch (error) {
+      // fetchClusters 以字符串形式给出失败原因
       console.error('Error refreshing status:', error);
-      message.error(t('cluster.refresh.failed', { error: error.message }));
+      message.error(t('cluster.refresh.failed', { error }));
     }
   };
 
@@ -397,6 +423,14 @@ const ClusterManagementRedux = () => {
     (Array.isArray(hyperPodGroups) && hyperPodGroups.length > 0)
   );
 
+  const addonLabel = (field) => (field.labelKey ? t(field.labelKey) : field.label);
+  // 读不到状态的组件不能修改：不知道它装没装，勾选或取消都可能做错
+  const isAddonUnknown = (updateKey) => addonsData?.[updateKey]?.status === 'UNKNOWN';
+  const unknownAddons = [
+    ...(isAddonUnknown('hami') ? [t('cluster.addons.hamiTitle')] : []),
+    ...ADDON_FIELD_MAP.filter((field) => isAddonUnknown(field.updateKey)).map(addonLabel),
+  ];
+
   // Advanced Features: 打开 Modal
   const handleOpenAddons = async () => {
     setAddonsModalVisible(true);
@@ -407,12 +441,13 @@ const ClusterManagementRedux = () => {
         dispatch(fetchAdvancedFeatures()).unwrap(),
         fetch('/api/cluster/hami/status')
       ]);
-      setAddonsData(result.advancedFeatures);
-
       const hamiData = await hamiResponse.json();
-      setHamiStatus(hamiData);
+      setAddonsData({
+        ...result.advancedFeatures,
+        hami: { status: hamiData.error ? 'UNKNOWN' : hamiData.status }
+      });
 
-      addonsForm.setFieldsValue({
+      const loaded = {
         hamiEnabled: hamiData.installed || false,
         hamiSplitCount: hamiData.config?.splitCount || 10,
         hamiNodePolicy: hamiData.config?.nodePolicy || 'binpack',
@@ -420,7 +455,7 @@ const ClusterManagementRedux = () => {
         tieredStorageEnabled: result.advancedFeatures.tieredStorage.enabled,
         tieredStorageMode: result.advancedFeatures.tieredStorage.configMode,
         tieredStoragePercentage: result.advancedFeatures.tieredStorage.percentage || 50,
-        inferenceOperatorEnabled: result.advancedFeatures.inferenceOperator.enabled,
+        inferenceOperatorEnabled: result.advancedFeatures.inferenceOperator.enabled || false,
         trainingOperatorEnabled: result.advancedFeatures.trainingOperator?.enabled || false,
         kuberayOperatorEnabled: result.advancedFeatures.kuberayOperator?.enabled || false,
         certManagerEnabled: result.advancedFeatures.certManager?.enabled || false,
@@ -429,7 +464,9 @@ const ClusterManagementRedux = () => {
         karpenterConsolidationPolicy: result.advancedFeatures.karpenter?.disruption?.consolidationPolicy || 'WhenEmptyOrUnderutilized',
         karpenterConsolidateAfter: result.advancedFeatures.karpenter?.disruption?.consolidateAfter || '0s',
         karpenterBudgetNodes: result.advancedFeatures.karpenter?.disruption?.budgetNodes || '90%',
-      });
+      };
+      setLoadedAddons(loaded);
+      addonsForm.setFieldsValue(loaded);
     } catch (error) {
       console.error('Error fetching cluster add-ons:', error);
       message.error(t('cluster.addons.loadFailed', { error }));
@@ -439,34 +476,46 @@ const ClusterManagementRedux = () => {
     }
   };
 
-  // Advanced Features: 提交更新
-  //
-  // 只把用户"亲手动过"的字段发给后端（antd Form isFieldTouched 语义）。
-  // setFieldsValue 通过 fetchAddons 设置的初始值不算 touched，避免 stale form 状态
-  // 触发后端误操作（如把 inference operator 自动补装的 cert-manager 又卸载掉）。
-  //
-  // 哪些字段进入 updates 对象由 ADDON_FIELD_MAP 声明，新增 feature 只需在表里加一行。
-  // HAMi 走独立 API，不在 ADDON_FIELD_MAP 里，下面单独处理。
+  // Advanced Features: 列出将被卸载的组件，用户确认后返回 true
+  const confirmUninstall = (names) => new Promise((resolve) => {
+    Modal.confirm({
+      title: t('cluster.addons.uninstallTitle'),
+      content: (
+        <>
+          <ul style={{ paddingLeft: 20 }}>{names.map((name) => <li key={name}>{name}</li>)}</ul>
+          {t('cluster.addons.uninstallContent')}
+        </>
+      ),
+      okText: t('cluster.addons.uninstallOk'),
+      okType: 'danger',
+      cancelText: t('common.action.cancel'),
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+
+  // Advanced Features: 提交更新。只发送有变化的选项，字段见 ADDON_FIELD_MAP；HAMi 走独立 API
   const handleSubmitAddons = async () => {
     try {
-      setAddonsUpdating(true);
       const values = await addonsForm.validateFields();
+      const updates = buildAddonUpdates(values, loadedAddons, hasHyperPod);
+      const hamiChanged = hasChanged(HAMI_KEYS, values, loadedAddons);
 
-      // 按声明表 + isFieldTouched 构造只含 diff 的 updates
-      const updates = {};
-      for (const field of ADDON_FIELD_MAP) {
-        if (field.hyperPodOnly && !hasHyperPod) continue;
-        const touched = field.touchKeys.some((key) => addonsForm.isFieldTouched(key));
-        if (touched) {
-          updates[field.updateKey] = field.build(values);
-        }
+      if (!hamiChanged && Object.keys(updates).length === 0) {
+        setAddonsModalVisible(false);
+        addonsForm.resetFields();
+        return;
       }
 
-      // HAMi 处理
-      const currentHamiEnabled = hamiStatus?.installed || false;
-      const newHamiEnabled = values.hamiEnabled || false;
+      const uninstalling = ADDON_FIELD_MAP
+        .filter((field) => updates[field.updateKey]?.enabled === false && loadedAddons[field.keys[0]])
+        .map(addonLabel);
+      if (hamiChanged && !values.hamiEnabled) uninstalling.unshift(t('cluster.addons.hamiTitle'));
+      if (uninstalling.length > 0 && !(await confirmUninstall(uninstalling))) return;
 
-      if (newHamiEnabled && !currentHamiEnabled) {
+      setAddonsUpdating(true);
+
+      if (hamiChanged && values.hamiEnabled) {
         const hamiResponse = await fetch('/api/cluster/hami/install', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -477,33 +526,16 @@ const ClusterManagementRedux = () => {
           })
         });
         const hamiResult = await hamiResponse.json();
-        if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiInstallFailed'));
-      } else if (newHamiEnabled && currentHamiEnabled) {
-        const hamiResponse = await fetch('/api/cluster/hami/install', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            splitCount: values.hamiSplitCount,
-            nodePolicy: values.hamiNodePolicy,
-            gpuPolicy: values.hamiGpuPolicy
-          })
-        });
-        const hamiResult = await hamiResponse.json();
-        if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiUpdateFailed'));
-      } else if (!newHamiEnabled && currentHamiEnabled) {
+        if (!hamiResult.success) {
+          throw new Error(hamiResult.message || t(loadedAddons.hamiEnabled ? 'cluster.addons.hamiUpdateFailed' : 'cluster.addons.hamiInstallFailed'));
+        }
+      } else if (hamiChanged) {
         const hamiResponse = await fetch('/api/cluster/hami/uninstall', { method: 'DELETE' });
         const hamiResult = await hamiResponse.json();
         if (!hamiResult.success) throw new Error(hamiResult.message || t('cluster.addons.hamiUninstallFailed'));
       }
 
-      // 刷新 HAMi 状态
-      try {
-        const statusResponse = await fetch('/api/cluster/hami/status');
-        const statusData = await statusResponse.json();
-        setHamiStatus(statusData);
-      } catch (e) { /* ignore */ }
-
-      // 更新其他功能（仅当有实际 diff 时才调用后端）
+      // 更新其他功能
       if (Object.keys(updates).length > 0) {
         const result = await dispatch(updateAdvancedFeatures(updates)).unwrap();
         // 后端逐个 feature 处理，某一项失败时 HTTP 仍是 200，靠 envelope 的 success
@@ -891,6 +923,14 @@ const ClusterManagementRedux = () => {
       >
         <Spin spinning={addonsLoading}>
           <Form form={addonsForm} layout="vertical">
+            {unknownAddons.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16 }}
+                message={t('cluster.addons.statusUnknown', { names: unknownAddons.join(', ') })}
+              />
+            )}
 
             {/* ── General Section ── */}
             <Divider orientation="left" style={{ marginTop: 0 }}>{t('cluster.addons.general')}</Divider>
@@ -898,7 +938,7 @@ const ClusterManagementRedux = () => {
             {/* HAMi GPU Virtualization */}
             <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
               <Form.Item name="hamiEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                <Checkbox><Text strong>{t('cluster.addons.hamiTitle')}</Text></Checkbox>
+                <Checkbox disabled={isAddonUnknown('hami')}><Text strong>{t('cluster.addons.hamiTitle')}</Text></Checkbox>
               </Form.Item>
               <Form.Item noStyle shouldUpdate={(prev, curr) => prev.hamiEnabled !== curr.hamiEnabled}>
                 {({ getFieldValue }) =>
@@ -948,7 +988,7 @@ const ClusterManagementRedux = () => {
             {/* KubeRay Operator */}
             <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
               <Form.Item name="kuberayOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                <Checkbox><Text strong>KubeRay Operator</Text></Checkbox>
+                <Checkbox disabled={isAddonUnknown('kuberayOperator')}><Text strong>KubeRay Operator</Text></Checkbox>
               </Form.Item>
               <Form.Item noStyle shouldUpdate={(prev, curr) => prev.kuberayOperatorEnabled !== curr.kuberayOperatorEnabled}>
                 {({ getFieldValue }) =>
@@ -974,7 +1014,7 @@ const ClusterManagementRedux = () => {
                     {/* cert-manager */}
                     <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                       <Form.Item name="certManagerEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                        <Checkbox><Text strong>cert-manager</Text></Checkbox>
+                        <Checkbox disabled={isAddonUnknown('certManager')}><Text strong>cert-manager</Text></Checkbox>
                       </Form.Item>
                       <Form.Item noStyle shouldUpdate={(prev, curr) => prev.certManagerEnabled !== curr.certManagerEnabled}>
                         {({ getFieldValue }) =>
@@ -993,7 +1033,7 @@ const ClusterManagementRedux = () => {
                     {/* FSx CSI Driver */}
                     <Card size="small" style={{ backgroundColor: 'var(--theme-bg-subtle)' }}>
                       <Form.Item name="fsxCsiDriverEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                        <Checkbox><Text strong>FSx Lustre CSI Driver</Text></Checkbox>
+                        <Checkbox disabled={isAddonUnknown('fsxCsiDriver')}><Text strong>FSx Lustre CSI Driver</Text></Checkbox>
                       </Form.Item>
                       <Form.Item noStyle shouldUpdate={(prev, curr) => prev.fsxCsiDriverEnabled !== curr.fsxCsiDriverEnabled}>
                         {({ getFieldValue }) =>
@@ -1123,7 +1163,7 @@ const ClusterManagementRedux = () => {
                 {/* Inference Operator */}
                 <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="inferenceOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                    <Checkbox><Text strong>HyperPod Inference Operator</Text></Checkbox>
+                    <Checkbox disabled={isAddonUnknown('inferenceOperator')}><Text strong>HyperPod Inference Operator</Text></Checkbox>
                   </Form.Item>
                   <Form.Item noStyle shouldUpdate={(prev, curr) => prev.inferenceOperatorEnabled !== curr.inferenceOperatorEnabled}>
                     {({ getFieldValue }) =>
@@ -1140,7 +1180,7 @@ const ClusterManagementRedux = () => {
                 {/* Training Operator */}
                 <Card size="small" style={{ marginBottom: 16, backgroundColor: 'var(--theme-bg-subtle)' }}>
                   <Form.Item name="trainingOperatorEnabled" valuePropName="checked" style={{ marginBottom: 12 }}>
-                    <Checkbox><Text strong>HyperPod Training Operator</Text></Checkbox>
+                    <Checkbox disabled={isAddonUnknown('trainingOperator')}><Text strong>HyperPod Training Operator</Text></Checkbox>
                   </Form.Item>
                   <Form.Item noStyle shouldUpdate={(prev, curr) => prev.trainingOperatorEnabled !== curr.trainingOperatorEnabled}>
                     {({ getFieldValue }) =>

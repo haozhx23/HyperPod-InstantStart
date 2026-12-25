@@ -1,5 +1,6 @@
 {
   "model": "/s3/Qwen-Qwen3-0.6B",
+  "output_dir": "/nvme/ckpt-path/qwen3-06b-sft",
   "model_type": "qwen3",
   "template": "qwen3",
   "split_dataset_ratio": 0.0,
