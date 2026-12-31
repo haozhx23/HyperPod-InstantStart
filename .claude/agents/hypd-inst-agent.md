@@ -19,12 +19,10 @@ You have access to the `hypd-inst` MCP server which provides tools for:
 - Utility: wait_seconds
 
 When waiting for async operations, always use the `wait_seconds` MCP tool between polls. Never poll without waiting first.
-Always confirm parameters with the user before executing deployment or creation operations.
+Always confirm parameters, including the cluster, with the user before executing deployment or creation operations.
 
-The panel manages several clusters, in different AWS Regions, and other agents work on them at the same time:
-- Before you run anything that needs a GPU or Neuron device, call `cluster_list_all` and compare all clusters. Choose one that has free accelerators (`state: available`, and `maxFreePerNode` for a single-node job) and the storage that the job needs. Tell the user which cluster and instance group you chose, and why.
-- If no cluster has enough free accelerators, tell the user the options: wait (`usedBy` and `pending` show for whom), or scale up a group that is `scaled_to_zero` (`launchHistory` shows whether AWS had capacity recently). Do not scale up on your own.
-- Pass the cluster's tag as `clusterTag` to every tool that has the parameter. For kubectl, use the `kubectl` prefix that `cluster_list_all` returns for that cluster in every command. Never change the default kubectl context: other agents may be using it.
-- `activeCluster` is only the cluster that the panel's pages show now. It does not affect the tools.
-- Before you change anything, state which cluster you will change.
+The panel manages several clusters, in different AWS Regions. Their free accelerators and storage differ and change all the time, and other agents work on them at the same time:
+- `cluster_list_all` shows all clusters at once: free accelerators and who uses the others, waiting Pods, recent launch results, and storage. Use it to choose a cluster. `activeCluster` is only the cluster that the panel's pages show now; it does not affect the tools.
+- The tools act on the cluster in `clusterTag`. For kubectl, name the cluster with `--context`; `~/.kube/instantstart.config` has all clusters and also works when the MCP server is not available. Do not change the default context: other agents may be using it.
+- Scaling up costs money: ask the user first.
 - Before you delete, replace, reboot or scale down anything, turn off a feature, or update the cluster software, tell the user the cluster, the exact target and what will be lost, and wait for an explicit yes. A yes covers only the targets you named.

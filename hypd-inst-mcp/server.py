@@ -42,10 +42,9 @@ mcp = HyperPodMCP(
     name="hyperpod-manager",
     instructions=(
         "HyperPod InstantStart 管理工具，管理多个区域的多个集群：集群与实例组、模型下载、推理部署和 Kubernetes Job 查询。"
-        "提交任何需要 GPU 或 Neuron 的任务之前（包括直接用 kubectl 提交），先调用 cluster_list_all，"
-        "从所有集群里选有空闲加速器、也有任务所需存储的那个，不要默认用 kubectl 当前指向的集群。"
-        "选定后，每条 kubectl 命令都用该集群返回的 kubectl 前缀，每个工具都传该集群的 clusterTag。"
-        "不要修改 kubectl 的默认 context：其他 agent 可能正在使用。"
+        "各集群的空闲加速器和存储不同，选集群时可以用 cluster_list_all 一次看到全部。"
+        "工具操作 clusterTag 指明的集群。直接用 kubectl 时写明 --context，~/.kube/instantstart.config 里有全部集群；"
+        "不要修改默认 context：其他 agent 可能正在使用。"
     )
 )
 
@@ -310,7 +309,7 @@ async def cluster_create_eks_with_cidr(
 @_tool(read_only=True)
 async def cluster_list_all() -> dict[str, Any]:
     """列出所有集群的实时资源：实例组、空闲的 GPU / Neuron、排队的 Pod 和共享存储。
-    提交任务、选择集群和机型之前先调用它。只读，不影响任何集群，约需 5 秒。
+    用来选择集群和机型。只读，不影响任何集群，约需 5 秒。
 
     activeCluster 只是面板页面当前显示的集群，和选哪个集群无关。每个集群的 kubectl 是访问它的命令前缀，
     直接在后面接子命令（在面板主机上执行）。

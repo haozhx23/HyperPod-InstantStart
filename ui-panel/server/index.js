@@ -72,8 +72,8 @@ const { authMiddleware, verifyHandler, verifyWebSocketClient, selectWebSocketPro
 const { targetCluster } = require('./utils/targetCluster');
 const app = express();
 // Unified single-port design: HTTP (static + /api) and WebSocket (/ws) share one TCP port.
-// Production (client/build exists) listens on PORT (default 3099, which start-prod.sh, the
-// Dockerfile EXPOSE and smoke-test.sh all assume); dev (no build) uses API_PORT so the Vite
+// Production (client/build exists) listens on PORT (default 3099, which start-prod.sh and the
+// Dockerfile EXPOSE assume; smoke-test.sh sets another one); dev (no build) uses API_PORT so the Vite
 // dev server on :3000 can proxy /api and /ws to it. config/auth.json carries no port: the
 // field was never returned by getAuthConfig(), and start-prod.sh rewrites the file with
 // only enabled/hash.

@@ -43,7 +43,6 @@
     "@hypd-inst/wait_seconds"
   ],
   "resources": [
-    "file://.kiro/steering/*.md",
     "skill://.kiro/skills/**/SKILL.md"
   ],
   "keyboardShortcut": "ctrl+shift+h",
