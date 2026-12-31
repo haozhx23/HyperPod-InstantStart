@@ -5,7 +5,9 @@ description: Create a full HyperPod cluster from scratch, including EKS creation
 
 ## Overview
 
-Full pipeline: EKS Cluster → Switch → Create HyperPod
+Full pipeline: EKS Cluster → Verify → Create HyperPod
+
+From Step 2 on, pass the new cluster's tag as `clusterTag` to every tool. The panel's pages keep showing the cluster they show now; the user selects the new one there.
 
 There is no separate dependency step. The panel installs base add-ons (OIDC, Pod Identity Agent, S3 CSI) in the background once the EKS cluster is created, and `hyperpod_create` installs anything still missing plus the HyperPod Helm chart before it submits the HyperPod stack.
 
@@ -16,8 +18,8 @@ Each step is async and requires polling until completion before proceeding. User
 If user says "continue" or "resume cluster creation", detect current progress before starting:
 
 1. Call `cluster_get_eks_creation_status` without arguments — for a cluster with `state: creating`, resume polling from Step 1; for one with `state: failed`, report its `error`
-2. Call `cluster_list_all` and `cluster_get_status` — check which cluster is active
-3. Call `hyperpod_get_creation_status` — if HyperPod is creating, resume polling from Step 3
+2. Call `cluster_list_all` — a cluster without `hyperPodCluster` still needs Step 3. If there are several, ask the user which one to continue
+3. Call `hyperpod_get_creation_status` for that cluster — if HyperPod is creating, resume polling from Step 3
 
 Report the detected state to the user and confirm before continuing.
 
@@ -34,12 +36,10 @@ Report the detected state to the user and confirm before continuing.
 6. `state: created` means that the stack is complete and the cluster is registered in the panel: go to Step 2. `state: failed` means that the creation failed: report `error` and stop. The tag cannot be used again until the user selects **Delete Failed Stack** on the cluster creation page.
 7. `registrationError` in a result means that the stack is complete but the panel could not register the cluster. Each poll tries again. If it is still there at the next poll, report it and stop.
 
-## Step 2: Switch to New Cluster and Verify
+## Step 2: Verify the New Cluster
 
-1. Call `cluster_switch` with the new cluster tag
-2. Call `cluster_list_all` and confirm `activeCluster` matches the new cluster tag
-3. Call `cluster_get_status` to verify the panel can reach the cluster API; this endpoint does not return a cluster tag. A newly created EKS cluster has no worker nodes until HyperPod is created, so an empty `nodes` list with `nodeCount: 0` is expected here and counts as success. Do not wait for nodes to appear.
-4. Stop and report the error only if a call fails (`isError: true`) or `activeCluster` does not match. When `cluster_get_status` fails, the reason is in the `stderr` field of the result.
+1. Call `cluster_get_status` with the new cluster tag to verify the panel can reach the cluster API. A newly created EKS cluster has no worker nodes until HyperPod is created, so an empty `nodes` list with `nodeCount: 0` is expected here and counts as success. Do not wait for nodes to appear.
+2. Stop and report the error only if the call fails (`isError: true`).
 
 ## Step 3: Create HyperPod Cluster
 

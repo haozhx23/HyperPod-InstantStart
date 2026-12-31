@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { store } from '../store';
 import { setPodsServices } from '../store/slices/appStatusSlice';
 import { setDeploymentStatus } from '../store/slices/webSocketSlice';
 import { activeClusterReported } from '../store/slices/clustersSlice';
@@ -20,6 +21,15 @@ import resourceEventBus from './resourceEventBus';
 // Plan update — this file is the "reference implementation" of pre-refactor WS.
 export function handleWsMessage(data, ctx) {
   const { dispatch, message, operationRefresh } = ctx;
+
+  // An agent can change a cluster that this page does not show: say so with the name of
+  // the cluster, and leave the page as it is.
+  const { activeCluster } = store.getState().clusters;
+  if (data.targetCluster && activeCluster && data.targetCluster !== activeCluster) {
+    const show = message[data.status] || message.info;
+    if (data.message) show(`[${data.targetCluster}] ${data.message}`);
+    return;
+  }
 
   switch (data.type) {
     case 'status_update':

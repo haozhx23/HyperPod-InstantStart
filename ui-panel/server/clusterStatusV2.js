@@ -40,11 +40,9 @@ const matchesNode = (pod, node) => {
 
 class ClusterStatusV2 {
   constructor() {
-    this.cache = {
-      data: null,
-      timestamp: 0,
-      ttl: 30000 // 30秒缓存
-    };
+    // 集群 context → { data, timestamp }。每个集群一份：agent 查询其他集群时不会挤掉页面正在用的
+    this.cache = new Map();
+    this.ttl = 30000; // 30秒缓存
     this.defaultTimeout = 30000; // 30秒默认超时
   }
 
@@ -67,6 +65,9 @@ class ClusterStatusV2 {
    */
   minimizePodData(pods) {
     return pods.map(pod => ({
+      name: pod.metadata?.name,
+      namespace: pod.metadata?.namespace,
+      createdAt: pod.metadata?.creationTimestamp,
       nodeName: pod.spec?.nodeName,
       phase: pod.status?.phase,
       nodeSelector: pod.spec?.nodeSelector,
@@ -141,10 +142,11 @@ class ClusterStatusV2 {
       const allocatableGPU = accelerator.allocatable;
 
       // 计算已使用量（排除 Succeeded/Failed，使用精简后的 pod.phase）
-      const nodePods = podsByNode[nodeName] || [];
-      const usedGPU = nodePods
+      const acceleratorPods = (podsByNode[nodeName] || [])
         .filter(pod => !['Succeeded', 'Failed'].includes(pod.phase))
-        .reduce((sum, pod) => sum + accelerator.podRequest(pod), 0);
+        .map(pod => ({ namespace: pod.namespace, name: pod.name, count: accelerator.podRequest(pod), createdAt: pod.createdAt }))
+        .filter(pod => pod.count > 0);
+      const usedGPU = acceleratorPods.reduce((sum, pod) => sum + pod.count, 0);
 
       // 计算 Pending 请求量：只算可能调度到本节点的 Pod。没有请求量这个条件，CPU 节点也会显示待调度的 GPU
       const pendingGPU = pendingPods
@@ -164,11 +166,38 @@ class ClusterStatusV2 {
         availableGPU: nodeReady && !unschedulable ? Math.max(0, allocatableGPU - usedGPU) : 0,
         allocatableGPU,
         pendingGPU,
+        acceleratorPods, // 正在占用加速器的 Pod，count 的单位同上
         nodeReady,
         unschedulable,
         fetchTime: Date.now()
       };
     });
+  }
+
+  /**
+   * 等待调度、且请求了加速器的 Pod。fitsNodes 是满足它的 nodeSelector / nodeAffinity、整机也放得下它的节点；
+   * 为空说明现有节点都不合适，等别的 Pod 结束也排不上。
+   */
+  getPendingAcceleratorPods(nodes, allPods) {
+    const targets = nodes.map(node => {
+      const labels = node.metadata?.labels || {};
+      return { node, accelerator: nodeAccelerator(node, labels['node.kubernetes.io/instance-type'] || 'Unknown') };
+    });
+    return allPods
+      .filter(pod => !pod.nodeName && pod.phase === 'Pending' &&
+        pod.gpuRequest + pod.neuronDeviceRequest + pod.neuronCoreRequest > 0)
+      .map(pod => ({
+        namespace: pod.namespace,
+        name: pod.name,
+        createdAt: pod.createdAt,
+        gpus: pod.gpuRequest,
+        neuronDevices: pod.neuronDeviceRequest,
+        neuronCores: pod.neuronCoreRequest,
+        fitsNodes: targets
+          .filter(({ node, accelerator }) => matchesNode(pod, node) &&
+            accelerator.podRequest(pod) > 0 && accelerator.podRequest(pod) <= accelerator.allocatable)
+          .map(({ node }) => node.metadata.name)
+      }));
   }
 
   /**
@@ -219,39 +248,31 @@ class ClusterStatusV2 {
    * 检查缓存是否有效
    */
   isCacheValid(context = kubectlContext.resolveActiveContext()) {
-    const now = Date.now();
-    return Boolean(context && this.cache.context === context && this.cache.data && (now - this.cache.timestamp) < this.cache.ttl);
+    const entry = this.cache.get(context);
+    return Boolean(entry && (Date.now() - entry.timestamp) < this.ttl);
   }
 
   /**
    * 更新缓存
    */
-  updateCache(data, context, requestCache) {
-    if (this.cache !== requestCache || context !== kubectlContext.resolveActiveContext()) return;
-    this.cache = {
-      data: { ...data, cached: false },
-      context,
-      timestamp: Date.now(),
-      ttl: 30000
-    };
+  updateCache(data, context, generation, previous) {
+    // 查询期间缓存被清除，或另一个请求已写入更新的结果：不写回旧结果
+    if (this.cache !== generation || generation.get(context) !== previous) return;
+    generation.set(context, { data: { ...data, cached: false }, timestamp: Date.now() });
   }
 
   /**
    * 获取缓存数据
    */
-  getCachedData() {
-    return { ...this.cache.data, cached: true };
+  getCachedData(context) {
+    return { ...this.cache.get(context).data, cached: true };
   }
 
   /**
    * 清除缓存
    */
   clearCache() {
-    this.cache = {
-      data: null,
-      timestamp: 0,
-      ttl: 30000
-    };
+    this.cache = new Map();
     console.log('Cluster status cache cleared');
   }
 
@@ -319,9 +340,10 @@ class ClusterStatusV2 {
       const target = kubectlContext.resolveClusterTarget();
       if (!forceRefresh && this.isCacheValid(target.context)) {
         console.log('Returning cached cluster status');
-        return this.getCachedData();
+        return this.getCachedData(target.context);
       }
-      const requestCache = this.cache;
+      const generation = this.cache;
+      const previous = generation.get(target.context);
       console.log('Fetching fresh cluster status (batch mode)...');
       
       // 并行获取所有节点和所有 Pod（只调用 2 次 kubectl）
@@ -340,8 +362,8 @@ class ClusterStatusV2 {
         // kubectl 成功返回、集群里确实没有节点（不可达会在上面抛错）。和非空结果一样入缓存，
         // 否则刚建好的空集群上每个请求都要重新打两次 kubectl。
         console.log('No nodes found in cluster, returning empty result');
-        const emptyResult = { nodes: [], fetchTime: Date.now() - startTime, timestamp: Date.now(), nodeCount: 0, version: 'v2-batch' };
-        this.updateCache(emptyResult, target.context, requestCache);
+        const emptyResult = { nodes: [], pendingAcceleratorPods: this.getPendingAcceleratorPods([], minimizedPods), fetchTime: Date.now() - startTime, timestamp: Date.now(), nodeCount: 0, version: 'v2-batch' };
+        this.updateCache(emptyResult, target.context, generation, previous);
         return emptyResult;
       }
 
@@ -359,6 +381,7 @@ class ClusterStatusV2 {
       const result = {
         nodes: gpuUsage,
         neuronPending: this.getNeuronPendingBatch(nodesData.items, minimizedPods),
+        pendingAcceleratorPods: this.getPendingAcceleratorPods(nodesData.items, minimizedPods),
         fetchTime,
         timestamp: Date.now(),
         nodeCount: gpuUsage.length,
@@ -366,7 +389,7 @@ class ClusterStatusV2 {
       };
       
       // 更新缓存
-      this.updateCache(result, target.context, requestCache);
+      this.updateCache(result, target.context, generation, previous);
       
       console.log(`Cluster status V2 (batch) fetched in ${fetchTime}ms: ${gpuUsage.length} nodes`);
       return result;
@@ -456,12 +479,12 @@ const handleClearCache = (req, res) => {
 
 // 获取缓存状态的路由处理函数
 const handleCacheStatus = (req, res) => {
-  const isValid = clusterStatusV2.isCacheValid();
+  const { timestamp = 0 } = clusterStatusV2.cache.get(kubectlContext.resolveActiveContext()) || {};
   res.json({
-    cached: isValid,
-    timestamp: clusterStatusV2.cache.timestamp,
-    ttl: clusterStatusV2.cache.ttl,
-    age: Date.now() - clusterStatusV2.cache.timestamp
+    cached: clusterStatusV2.isCacheValid(),
+    timestamp,
+    ttl: clusterStatusV2.ttl,
+    age: Date.now() - timestamp
   });
 };
 

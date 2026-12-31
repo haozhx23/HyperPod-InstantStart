@@ -20,6 +20,7 @@ let clusterManager = null;
 let CloudFormationManager = null;
 let ClusterDependencyManager = null;
 let NetworkManager = null;
+let registerKubeconfigEntry = null;
 
 /**
  * 初始化模块依赖
@@ -31,6 +32,7 @@ function initialize(deps) {
   CloudFormationManager = deps.CloudFormationManager;
   ClusterDependencyManager = deps.ClusterDependencyManager;
   NetworkManager = deps.NetworkManager;
+  registerKubeconfigEntry = deps.registerKubeconfigEntry;
 }
 
 const PROCESS_STARTED_AT = Date.now() - process.uptime() * 1000;
@@ -285,6 +287,8 @@ async function checkCreatingCluster(clusterTag, { stackName, stackId, region, cr
     console.log(`EKS cluster ${clusterTag} creation completed, registering basic cluster...`);
     try {
       await registerCompletedCluster(clusterTag, 'active');
+      // 登记后 MCP 就会直接操作它，不经过切换
+      await registerKubeconfigEntry(clusterTag);
     } catch (error) {
       updateCreatingClustersStatus(clusterTag, 'IN_PROGRESS', { registrationError: error.message });
       return stackStatus;

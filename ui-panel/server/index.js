@@ -647,6 +647,8 @@ wss.on('connection', (ws) => {
 function broadcast(message) {
   const messageStr = JSON.stringify({
     ...message,
+    // 这条通知说的是哪个集群。页面显示的是另一个集群时，只提示，不刷新
+    targetCluster: kubectlContext.pinnedClusterTag(),
     timestamp: new Date().toISOString()
   });
   
@@ -870,12 +872,14 @@ app.use('/api', mlflowApiManager.router);
 console.log('MLflow API Manager loaded');
 
 // 初始化 EKS Creation 管理模块
+const clusterLifecycleRoutes = require('./routes/clusterLifecycle');
 eksCreationManager.initialize({
   broadcast,
   clusterManager,
   CloudFormationManager,
   ClusterDependencyManager,
-  NetworkManager
+  NetworkManager,
+  registerKubeconfigEntry: clusterLifecycleRoutes.registerKubeconfigEntry
 });
 
 // 注册 EKS Creation API 路由
@@ -954,7 +958,6 @@ app.use('/api', hamiRoutes.router);
 console.log('HAMi routes loaded');
 
 // 多集群 + 集群生命周期委托路由 — 自包含（Phase 3 波6）
-const clusterLifecycleRoutes = require('./routes/clusterLifecycle');
 clusterLifecycleRoutes.initialize({ broadcast });
 app.use('/api', clusterLifecycleRoutes.router);
 console.log('Cluster lifecycle routes loaded');

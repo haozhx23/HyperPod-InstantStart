@@ -15,6 +15,7 @@ const router = express.Router();
 
 const MultiClusterAPIs = require('../multiClusterApis');
 const MultiClusterStatus = require('../multiClusterStatus');
+const { getClusterOverview } = require('../utils/clusterOverview');
 
 let broadcast = () => {};
 
@@ -27,6 +28,8 @@ const multiClusterStatus = new MultiClusterStatus();
 
 // 多集群管理API
 router.get('/multi-cluster/list', (req, res) => multiClusterAPIs.handleGetClusters(req, res));
+// 所有集群的实时资源，供 MCP 的 cluster_list_all 使用；页面的集群列表用上面的 list，只读本地元数据
+router.get('/multi-cluster/overview', async (req, res) => res.json(await getClusterOverview()));
 router.post('/multi-cluster/switch', (req, res) => multiClusterAPIs.handleSwitchCluster(req, res));
 router.post('/multi-cluster/switch-kubectl', (req, res) => multiClusterAPIs.handleSwitchKubectlConfig(req, res));
 router.get('/multi-cluster/local-kubectl', (req, res) => multiClusterAPIs.handleGetLocalKubectl(req, res));
@@ -47,7 +50,8 @@ router.get('/cluster/step1-status', (req, res) => multiClusterStatus.handleStep1
 router.get('/cluster/step2-status', (req, res) => multiClusterStatus.handleStep2Status(req, res));
 router.get('/cluster/cloudformation-status', (req, res) => multiClusterStatus.handleCloudFormationStatus(req, res));
 
-// 启动时由 index.js 调用一次：把活跃集群写进面板自己的 kubeconfig
+// 启动时由 index.js 调用一次：把已登记的集群写进面板自己的 kubeconfig
 const ensurePanelKubeconfig = () => multiClusterAPIs.ensurePanelKubeconfig();
+const registerKubeconfigEntry = clusterTag => multiClusterAPIs.registerKubeconfigEntry(clusterTag);
 
-module.exports = { router, initialize, ensurePanelKubeconfig };
+module.exports = { router, initialize, ensurePanelKubeconfig, registerKubeconfigEntry };

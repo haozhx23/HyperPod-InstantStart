@@ -9,7 +9,7 @@ const { PANEL_KUBECONFIG, LOCAL_KUBECONFIG } = require('./utils/kubeconfigPaths'
 
 // 切换会写 kubeconfig 文件、改 current-context，不能并发交错。进程内串行化，失败时也不会
 // 让另一个切换把回滚上下文覆盖掉。本文件里写 kubeconfig 的路径都进这条链
-// （switch、switch-kubectl、import、redetect-state、test-connection、启动补条目），
+// （switch、switch-kubectl、import、redetect-state、test-connection、启动补条目、新集群登记），
 // 否则它们会插进 switch 的"切换 → 提交 / 回滚"之间。fn 里不能再调用本函数（会死锁）。
 // 不在链里的：依赖安装脚本（utils/clusterDependencyManager.js）里的
 // `aws eks update-kubeconfig`。它写的是面板自己的 kubeconfig（继承 KUBECONFIG），
@@ -425,25 +425,32 @@ class MultiClusterAPIs {
   }
 
   /**
-   * 启动时把活跃集群写进面板 kubeconfig。
+   * 启动时把所有已登记的集群写进面板 kubeconfig。
    *
-   * 面板 kubectl 都带 --context，需要面板 kubeconfig 里有活跃集群的条目。从共用
-   * ~/.kube/config 升级上来时面板 kubeconfig 是空的；其他集群在切换、导入、装依赖时
-   * 各自写入条目。失败只打日志，不阻止面板启动。
+   * 面板 kubectl 都带 --context，需要面板 kubeconfig 里有目标集群的条目；MCP 工具可以直接操作
+   * 任何一个集群，不会先切换过去，所以不能只写活跃集群。先写活跃集群，页面马上要用；写其他集群时
+   * 不改 current-context。失败只打日志，不影响其他集群，也不阻止面板启动。
    */
   async ensurePanelKubeconfig() {
     const activeCluster = this.clusterManager.getActiveCluster();
-    if (!activeCluster) return;
-    try {
-      const target = await serializeClusterSwitch(() => this.switchKubectlConfig(activeCluster));
-      console.log(`Panel kubeconfig ${PANEL_KUBECONFIG} is ready for ${activeCluster} (${target.context})`);
-    } catch (error) {
-      console.error(
-        `Failed to write ${activeCluster} into panel kubeconfig ${PANEL_KUBECONFIG}; ` +
-        `kubectl calls for this cluster fail until the entry is written ` +
-        `(restart the panel, or switch to another cluster and back): ${error.message}`
-      );
+    const others = this.clusterManager.getAllClusters().map(c => c.clusterTag).filter(tag => tag !== activeCluster);
+    for (const clusterTag of activeCluster ? [activeCluster, ...others] : others) {
+      try {
+        const { context } = await this.registerKubeconfigEntry(clusterTag);
+        console.log(`Panel kubeconfig ${PANEL_KUBECONFIG} is ready for ${clusterTag} (${context})`);
+      } catch (error) {
+        console.error(
+          `Failed to write ${clusterTag} into panel kubeconfig ${PANEL_KUBECONFIG}; ` +
+          `kubectl calls for this cluster fail until the entry is written ` +
+          `(restart the panel, or switch to another cluster and back): ${error.message}`
+        );
+      }
     }
+  }
+
+  /** 给一个集群写入面板 kubeconfig 条目；它不是活跃集群时不改 current-context。 */
+  registerKubeconfigEntry(clusterTag) {
+    return serializeClusterSwitch(() => this.addKubeconfigEntry(clusterTag));
   }
 
   /**

@@ -40,7 +40,13 @@ class HyperPodMCP(FastMCP):
 
 mcp = HyperPodMCP(
     name="hyperpod-manager",
-    instructions="HyperPod InstantStart 管理工具，提供集群管理、模型下载、推理部署和 Kubernetes Job 查询。操作针对面板当前的活跃集群，其他用户随时可能切换它：执行会改动集群的操作时传入 clusterTag，活跃集群已不是它时会被拒绝。"
+    instructions=(
+        "HyperPod InstantStart 管理工具，管理多个区域的多个集群：集群与实例组、模型下载、推理部署和 Kubernetes Job 查询。"
+        "提交任何需要 GPU 或 Neuron 的任务之前（包括直接用 kubectl 提交），先调用 cluster_list_all，"
+        "从所有集群里选有空闲加速器、也有任务所需存储的那个，不要默认用 kubectl 当前指向的集群。"
+        "选定后，每条 kubectl 命令都用该集群返回的 kubectl 前缀，每个工具都传该集群的 clusterTag。"
+        "不要修改 kubectl 的默认 context：其他 agent 可能正在使用。"
+    )
 )
 
 BASE_URL = os.environ.get("HYPD_INST_API_BASE_URL", "http://127.0.0.1:3099").rstrip("/")
@@ -50,10 +56,8 @@ NonNegativeInt = Annotated[int, Field(ge=0, strict=True)]
 InstanceCount = Annotated[int, Field(ge=0, le=10000, strict=True)]
 VolumeSize = Annotated[int, Field(ge=1, le=65536, strict=True)]
 PortNumber = Annotated[int, Field(ge=1, le=65535, strict=True)]
-# 面板只有一个活跃集群，其他人随时可能切换它。写明集群后，后端发现活跃集群不是它就拒绝执行。
-ClusterTag = Annotated[str, Field(min_length=1, description=(
-    "要操作的集群标签（见 cluster_list_all）。面板的活跃集群不是它时拒绝执行，不会有任何改动"
-))]
+# 每次调用都写明集群，后端直接操作它，和面板页面当前显示哪个集群无关，所以多个 agent 可以同时操作不同的集群。
+ClusterTag = Annotated[str, Field(min_length=1, description="要操作的集群标签（见 cluster_list_all）")]
 AutoResource = Annotated[int, Field(ge=-1, strict=True)]
 
 
@@ -83,13 +87,14 @@ class TieredStorageConfig(FeatureToggle):
 # https://code.claude.com/docs/en/mcp#require-approval-for-a-specific-tool
 REQUIRES_APPROVAL = {"anthropic/requiresUserInteraction": True}
 
+TARGET_HEADER = "x-target-cluster"
 CLUSTER_HEADER = "x-cluster-tag"
-# 本次调用实际操作的集群，后端写在写请求的响应头里
+# 本次调用实际操作的集群，后端写在响应头里
 _acted_cluster: ContextVar[str | None] = ContextVar("acted_cluster", default=None)
 
 
 def _tool(*, read_only=False, destructive=False, open_world=True):
-    """统一注册工具，保留参数 schema，并返回可直接读取的结构化结果。写操作的结果里带 clusterTag。"""
+    """统一注册工具，保留参数 schema，并返回可直接读取的结构化结果。针对某个集群的结果里带 clusterTag。"""
     def register(fn):
         @wraps(fn)
         async def invoke(*args, **kwargs):
@@ -161,26 +166,15 @@ async def _check_response(response: httpx.Response):
 
 
 def api_client(cluster_tag: str | None = None, **kwargs) -> httpx.AsyncClient:
-    """cluster_tag: 写请求的目标集群，和面板的活跃集群不一致时后端返回 409。"""
+    """cluster_tag: 请求的目标集群，读写都算；面板没有登记它时后端返回 404。"""
     kwargs.setdefault("timeout", 60)
     headers = _auth_headers()
     if cluster_tag:
-        headers[CLUSTER_HEADER] = cluster_tag
+        headers[TARGET_HEADER] = cluster_tag
     return httpx.AsyncClient(
         headers=headers, event_hooks={"response": [_check_response]}, **kwargs
     )
 
-
-async def _active_cluster_tag() -> str:
-    async with api_client() as client:
-        response = await client.get(f"{BASE_URL}/api/multi-cluster/list")
-        data = response.json()
-    if data.get("success") is False:
-        raise ValueError(data.get("error") or "Cannot list managed clusters")
-    cluster_tag = data.get("activeCluster")
-    if not cluster_tag:
-        raise ValueError("No active cluster found. Please specify clusterTag.")
-    return cluster_tag
 
 # ============ 通用工具 ============
 
@@ -197,16 +191,19 @@ async def wait_seconds(seconds: Annotated[int, Field(ge=0, le=300, strict=True)]
 # ============ 集群管理工具 ============
 
 @_tool(read_only=True)
-async def cluster_get_status() -> dict[str, Any]:
-    """获取当前集群 EKS 节点运行状态，包括节点 Ready 状态、加速器（GPU / Neuron）使用量等实时信息。
+async def cluster_get_status(clusterTag: ClusterTag) -> dict[str, Any]:
+    """获取一个集群每个节点的运行状态，包括节点 Ready 状态、标签、加速器（GPU / Neuron）使用量等实时信息。
+    只想知道哪里有空闲资源时用 cluster_list_all。
 
     节点的 totalGPU / allocatableGPU / usedGPU / availableGPU / pendingGPU 沿用 GPU 字段名，
     单位由 acceleratorUnit 决定：gpu 为 GPU 卡数；neuroncore 为 logical NeuronCore 数，
     模型的 tensor parallel size 按这个数设置，lnc 为该机型的 LNC 设置（1 或 2）；
     neurondevice 为 Neuron 设备数（未识别的 Neuron 系列）；null 表示节点没有加速器。
-    neuronPending 按 unit 和 lnc 分组汇总尚未调度的 Neuron 请求。
+    acceleratorPods 是正在占用该节点加速器的 Pod。
+    neuronPending 按 unit 和 lnc 分组汇总尚未调度的 Neuron 请求；pendingAcceleratorPods 是等待调度的 Pod，
+    fitsNodes 为空表示现有节点都不满足它的要求，继续等待也排不上。
     """
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/cluster-status")
         return response.json()
 
@@ -247,7 +244,7 @@ async def cluster_create_eks(clusterTag: str | None = None, region: str | None =
                 "clusterTag": clusterTag,
                 "region": region,
                 "estimatedTime": "8-12 minutes",
-                "tip": f"Use cluster_get_eks_creation_status(clusterTag='{clusterTag}') to monitor progress, then 'cluster_switch' to switch to the new cluster"
+                "tip": f"Use cluster_get_eks_creation_status(clusterTag='{clusterTag}') to monitor progress, then pass this clusterTag to the other tools"
             }
         else:
             return result
@@ -312,35 +309,34 @@ async def cluster_create_eks_with_cidr(
 
 @_tool(read_only=True)
 async def cluster_list_all() -> dict[str, Any]:
-    """列出所有已管理的集群"""
-    async with api_client() as client:
-        response = await client.get(f"{BASE_URL}/api/multi-cluster/list")
-        return response.json()
+    """列出所有集群的实时资源：实例组、空闲的 GPU / Neuron、排队的 Pod 和共享存储。
+    提交任务、选择集群和机型之前先调用它。只读，不影响任何集群，约需 5 秒。
 
-@_tool(read_only=True)
-async def cluster_get_instance_groups() -> dict[str, Any]:
-    """获取当前集群的所有实例组（EKS 节点组 + HyperPod 实例组），包括 CurrentCount=0 的实例组"""
-    async with api_client() as client:
-        response = await client.get(f"{BASE_URL}/api/cluster/nodegroups")
-        return response.json()
+    activeCluster 只是面板页面当前显示的集群，和选哪个集群无关。每个集群的 kubectl 是访问它的命令前缀，
+    直接在后面接子命令（在面板主机上执行）。
 
-@_tool()
-async def cluster_switch(clusterTag: str, sync_local_kubectl: bool = False) -> dict[str, Any]:
-    """切换面板当前操作的集群
+    groups[] 是实例组，包括节点数为 0 的。nodes 是当前 / 目标节点数；accelerator 的 name、memoryGiB（每张 GPU）、
+    perNode 是机型规格，free / total 是现有节点上的空闲数和总数，单位见 unit（neuroncore 为 logical NeuronCore）；
+    单节点任务看 maxFreePerNode。state 说明现在能不能用：
+    - available：有空闲（没有加速器的组表示节点可用）。nodes.current 大于 target 时正在缩容，空闲的卡可能马上消失。
+    - full：节点都在，加速器已占满。usedBy 是占用者和开始时间，accelerator.pending 是还在排队的数量。
+    - scaled_to_zero：配置还在，节点数为 0，扩容后才能用。扩容会产生费用，先征得用户同意，
+      再用 hyperpod_scale_instance_group。
+    - provisioning：正在要机器，还没有节点加入集群。
+    - unavailable：节点存在但不能用，原因在 problem。
+    - unknown：查询失败，原因在 errors。不要当成没有资源。
 
-    默认只切换面板，不改面板主机上 ~/.kube/config 的 current-context。
+    launchHistory 是该组最近几天（从 since 开始）要机器的结果。launchFailed 多、lastFailure.reason 是容量不足，
+    说明扩容很可能等不到机器；spotReclaimed 多，说明 Spot 节点容易被回收，长任务要能断点续跑。没有这一项表示没有记录。
 
-    Args:
-        clusterTag: 目标集群标签
-        sync_local_kubectl: 为 True 时同时让面板主机上的 kubectl 默认指向该集群。
-            只在用户明确要求时设为 True。结果在响应的 localKubectl 字段里，
-            同步失败不影响面板切换。
+    pendingPods 是等待调度的 Pod；fitsGroups 为空表示现有节点都不满足它的要求，继续等待也排不上。
+
+    storage 是共享存储（S3、FSx）。claim 是 namespace/PVC 名，只能在该 namespace 里挂载。两个集群的 source 相同，
+    就是同一份数据，任务可以换过去；任务依赖的存储在目标集群上没有时，先解决数据再换。crossRegion 为 true 时
+    读取更慢，并产生跨区流量费。
     """
-    async with api_client() as client:
-        response = await client.post(
-            f"{BASE_URL}/api/multi-cluster/switch",
-            json={"clusterTag": clusterTag, "syncLocalKubectl": sync_local_kubectl},
-        )
+    async with api_client(timeout=120) as client:
+        response = await client.get(f"{BASE_URL}/api/multi-cluster/overview")
         return response.json()
 
 def _json_or_error(response: httpx.Response) -> dict[str, Any]:
@@ -359,7 +355,7 @@ def _json_or_error(response: httpx.Response) -> dict[str, Any]:
 
 @_tool(read_only=True)
 async def cluster_test_connection(eksClusterName: str, region: str) -> dict[str, Any]:
-    """测试面板能否连接一个已有的 EKS 集群（不导入、不切换活跃集群）
+    """测试面板能否连接一个已有的 EKS 集群（不导入）
 
     集群可以和面板主机不在同一个 AWS 区域。返回节点数；EKS API endpoint 关闭公网访问
     或限制了来源 CIDR 时，结果里的 endpointWarning 会说明。
@@ -379,7 +375,7 @@ async def cluster_test_connection(eksClusterName: str, region: str) -> dict[str,
 async def cluster_import(eksClusterName: str, region: str, hyperPodClusters: str | None = None, computeSecurityGroup: str | None = None) -> dict[str, Any]:
     """导入一个已有的 EKS（+ HyperPod）集群，集群可以和面板主机不在同一个 AWS 区域
 
-    导入不会切换活跃集群；导入成功后用 cluster_switch(clusterTag) 切换。结果里的
+    导入成功后，把它的 clusterTag 传给其他工具就可以操作，不改变面板页面显示的集群。结果里的
     detectedState.hyperPodClusters 是关联的 HyperPod 集群，warnings 列出需要注意的问题
     （如 EKS API endpoint 只开私有访问）。
 
@@ -404,7 +400,7 @@ async def cluster_get_eks_creation_status(clusterTag: str | None = None) -> dict
     """查询 EKS 集群的创建进度。stack 建好后，由这次查询把集群登记到面板。
 
     Args:
-        clusterTag: 要查询的集群标签。state 为 creating（进行中）、created（已建好并登记，可以切换过去）
+        clusterTag: 要查询的集群标签。state 为 creating（进行中）、created（已建好并登记，可以操作）
             或 failed（失败，原因在 error）；terminal 为 true 时不用再查。
             省略时列出所有正在创建和创建失败的集群，不包含已建好的
     """
@@ -427,6 +423,7 @@ async def cluster_get_eks_creation_status(clusterTag: str | None = None) -> dict
 
 @_tool()
 async def hyperpod_create(
+    clusterTag: ClusterTag,
     initInstanceGroupTag: str,
     AcceleratedInstanceType: str,
     AcceleratedInstanceCount: InstanceCount,
@@ -434,9 +431,8 @@ async def hyperpod_create(
     AcceleratedEBSVolumeSize: VolumeSize = 500,
     AcceleratedTrainingPlanArn: str = "",
     computeSubnetId: str = "",
-    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
-    """创建 HyperPod 集群（需要先完成 EKS 集群创建并切换到该集群）。
+    """在一个 EKS 集群上创建 HyperPod 集群（EKS 集群要先创建完成）。
     提交前会自动补齐基础组件并安装 HyperPod Helm chart（已存在则跳过），首次可能需要几分钟。
     HyperPod 集群名由后端按 hp-cluster-<EKS clusterTag> 生成。
 
@@ -482,17 +478,11 @@ async def hyperpod_create(
     return result
 
 @_tool()
-async def hyperpod_get_creation_status(clusterTag: str | None = None) -> dict[str, Any]:
+async def hyperpod_get_creation_status(clusterTag: ClusterTag) -> dict[str, Any]:
     """获取首次创建 HyperPod 集群的 CloudFormation 状态。
     添加实例组、扩缩容后的运行状态请用 hyperpod_get_instance_group_status。
-    
-    Args:
-        clusterTag: 集群标签（可选，默认使用当前活跃集群）
     """
-    if not clusterTag:
-        clusterTag = await _active_cluster_tag()
-    
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/cluster/hyperpod-creation-status/{clusterTag}")
         result = response.json()
         status = result.get("status")
@@ -501,17 +491,16 @@ async def hyperpod_get_creation_status(clusterTag: str | None = None) -> dict[st
         return {"success": True, "clusterTag": clusterTag, "status": status}
 
 @_tool(read_only=True)
-async def cluster_get_available_instances() -> dict[str, Any]:
-    """获取当前集群可用的实例类型列表（用于创建 HyperPod 或节点组时选择实例类型）"""
-    async with api_client() as client:
+async def cluster_get_available_instances(clusterTag: ClusterTag) -> dict[str, Any]:
+    """获取一个集群可用的实例类型列表（用于创建 HyperPod 或节点组时选择实例类型）"""
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/cluster/cluster-available-instance")
         return response.json()
 
 @_tool(read_only=True)
-async def cluster_get_availability_zones() -> dict[str, Any]:
-    """获取当前集群可用的可用区列表"""
-    async with api_client() as client:
-        # 获取当前活跃集群的 region(active-region 优先返回活跃集群 region,无集群时回退主机)
+async def cluster_get_availability_zones(clusterTag: ClusterTag) -> dict[str, Any]:
+    """获取一个集群所在区域的可用区列表"""
+    async with api_client(clusterTag) as client:
         region_resp = await client.get(f"{BASE_URL}/api/aws/active-region")
         region = region_resp.json().get("region")
         if not region:
@@ -522,32 +511,21 @@ async def cluster_get_availability_zones() -> dict[str, Any]:
 
 @_tool()
 async def hyperpod_karpenter_install(
-    clusterTag: str | None = None,
+    clusterTag: ClusterTag,
     hyperPodClusterName: str | None = None,
 ) -> dict[str, Any]:
     """为 HyperPod 集群启用托管 Karpenter。
 
     Args:
-        clusterTag: 已管理的集群标签（可选，默认当前活跃集群）
         hyperPodClusterName: HyperPod 集群名（可选，从该集群的元数据中读取）
     """
-    async with api_client(timeout=300) as client:
-        if not clusterTag or not hyperPodClusterName:
-            response = await client.get(f"{BASE_URL}/api/multi-cluster/list")
-            data = response.json()
-            if data.get("success") is False:
-                return data
-            clusterTag = clusterTag or data.get("activeCluster")
-            if not clusterTag:
-                return {"success": False, "error": "No active cluster found. Please specify clusterTag."}
+    async with api_client(clusterTag, timeout=300) as client:
+        if not hyperPodClusterName:
+            data = (await client.get(f"{BASE_URL}/api/multi-cluster/list")).json()
+            cluster = next((c for c in data.get("clusters", []) if c.get("clusterTag") == clusterTag), {})
+            hyperPodClusterName = cluster.get("hyperPodCluster", {}).get("ClusterName")
             if not hyperPodClusterName:
-                cluster = next(
-                    (c for c in data.get("clusters", []) if c.get("clusterTag") == clusterTag),
-                    None,
-                )
-                hyperPodClusterName = (cluster or {}).get("hyperPodCluster", {}).get("ClusterName")
-                if not hyperPodClusterName:
-                    return {"success": False, "error": f"No HyperPod cluster found for {clusterTag}"}
+                return {"success": False, "error": f"No HyperPod cluster found for {clusterTag}"}
         response = await client.post(
             f"{BASE_URL}/api/cluster/hyperpod-karpenter/install",
             json={"clusterTag": clusterTag, "hyperPodClusterName": hyperPodClusterName},
@@ -556,9 +534,9 @@ async def hyperpod_karpenter_install(
 
 
 @_tool(read_only=True)
-async def hyperpod_karpenter_get_status() -> dict[str, Any]:
-    """获取当前活跃集群的 HyperPod 托管 Karpenter 安装状态"""
-    async with api_client() as client:
+async def hyperpod_karpenter_get_status(clusterTag: ClusterTag) -> dict[str, Any]:
+    """获取一个集群的 HyperPod 托管 Karpenter 安装状态"""
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/cluster/hyperpod-karpenter/status")
         result = response.json()
         if result.get("success") is False:
@@ -566,9 +544,9 @@ async def hyperpod_karpenter_get_status() -> dict[str, Any]:
         return {"success": True, **result.get("data", {})}
 
 @_tool(read_only=True)
-async def hyperpod_get_advanced_features() -> dict[str, Any]:
-    """获取当前活跃 HyperPod 集群的高级功能配置和安装状态"""
-    async with api_client(timeout=30) as client:
+async def hyperpod_get_advanced_features(clusterTag: ClusterTag) -> dict[str, Any]:
+    """获取一个 HyperPod 集群的高级功能配置和安装状态"""
+    async with api_client(clusterTag, timeout=30) as client:
         response = await client.get(f"{BASE_URL}/api/cluster/hyperpod/advanced-features")
         return response.json()
 
@@ -601,18 +579,18 @@ async def hyperpod_update_advanced_features(
 # ============ S3 存储管理工具 ============
 
 @_tool(read_only=True)
-async def s3_storage_get_defaults() -> dict[str, Any]:
+async def s3_storage_get_defaults(clusterTag: ClusterTag) -> dict[str, Any]:
     """获取 S3 存储挂载的默认配置（claim 名称、S3 桶名称、区域）"""
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
         return response.json()
 
 @_tool()
 async def s3_storage_create(
+    clusterTag: ClusterTag,
     name: str | None = None,
     bucketName: str | None = None,
     region: str | None = None,
-    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """创建 S3 存储挂载（PV + PVC）
 
@@ -622,7 +600,7 @@ async def s3_storage_create(
         region: S3 桶所在的 AWS 区域（可选；使用默认桶时默认取该桶的区域，指定其他桶时默认取集群所在区域）
     """
     # 获取默认值填充未提供的参数
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         defaults_resp = await client.get(f"{BASE_URL}/api/s3-storage-defaults")
         defaults = defaults_resp.json().get("defaults", {})
 
@@ -655,13 +633,13 @@ async def s3_storage_create(
         return result
 
 @_tool(read_only=True)
-async def s3_storage_list_contents(storage: str | None = None) -> dict[str, Any]:
+async def s3_storage_list_contents(clusterTag: ClusterTag, storage: str | None = None) -> dict[str, Any]:
     """列出 S3 存储桶中的文件和文件夹（模型文件等）
     
     Args:
         storage: PVC 存储名称（可选，默认使用 s3-claim）
     """
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         params = {"storage": storage} if storage else {}
         response = await client.get(f"{BASE_URL}/api/s3-storage", params=params)
         return response.json()
@@ -670,12 +648,12 @@ async def s3_storage_list_contents(storage: str | None = None) -> dict[str, Any]
 
 @_tool()
 async def model_download_enhanced(
+    clusterTag: ClusterTag,
     modelId: str,
     s3Storage: str | None = None,
     cpu: str = "4",
     memory: str = "16",
     hfToken: str | None = None,
-    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """从 HuggingFace 下载模型到集群存储
     
@@ -690,7 +668,7 @@ async def model_download_enhanced(
         return {"success": False, "error": "cpu and memory must be positive numbers"}
     # 与后端 getModelStorage（HyperPod Inference 读模型用）一致：优先 s3-claim，否则第一个 S3 存储
     if not s3Storage:
-        async with api_client() as client:
+        async with api_client(clusterTag) as client:
             storage_resp = await client.get(f"{BASE_URL}/api/s3-storages")
         storages = storage_resp.json().get("storages", [])
         default = next((s for s in storages if s.get("name") == "s3-claim"), storages[0] if storages else {})
@@ -730,7 +708,7 @@ async def model_download_enhanced(
                     "cpu": f"{cpu} cores",
                     "memory": f"{memory}GB"
                 },
-                "tip": f"Monitor: job_get_status {job_name}"
+                "tip": f"Use job_get_status(clusterTag='{clusterTag}', jobName='{job_name}') to monitor progress"
             }
         return result
 
@@ -761,22 +739,18 @@ _JOB_LABELS = {
 
 @_tool(read_only=True)
 async def job_get_status(
+    clusterTag: ClusterTag,
     jobName: str,
     namespace: str = "default",
-    clusterTag: str | None = None,
 ) -> dict[str, Any]:
     """查询 Kubernetes Job；只有最终 Failed 条件才表示任务失败。
 
     Args:
         jobName: 模型下载等任务返回的完整 Job 名称
         namespace: Job 所在的命名空间（默认 default）
-        clusterTag: 集群标签（可选，默认面板当前活跃集群）
     """
-    params = {"namespace": namespace}
-    if clusterTag:
-        params["clusterTag"] = clusterTag
-    async with api_client() as client:
-        response = await client.get(f"{BASE_URL}/api/k8s-jobs/{jobName}", params=params)
+    async with api_client(clusterTag) as client:
+        response = await client.get(f"{BASE_URL}/api/k8s-jobs/{jobName}", params={"namespace": namespace})
         result = response.json()
     if result.get("success") is False:
         return result
@@ -805,19 +779,16 @@ async def job_get_status(
 
 @_tool(read_only=True)
 async def job_list_all(
+    clusterTag: ClusterTag,
     namespace: str | None = None,
-    clusterTag: str | None = None,
 ) -> dict[str, Any]:
     """列出 Kubernetes Jobs（包括模型下载任务），默认查询所有命名空间。
 
     Args:
         namespace: 只查询该命名空间（可选，省略时查询全部）
-        clusterTag: 集群标签（可选，默认面板当前活跃集群）
     """
     params = {"namespace": namespace} if namespace is not None else {"allNamespaces": "true"}
-    if clusterTag:
-        params["clusterTag"] = clusterTag
-    async with api_client() as client:
+    async with api_client(clusterTag) as client:
         response = await client.get(f"{BASE_URL}/api/k8s-jobs", params=params)
         result = response.json()
     if result.get("success") is False:
@@ -832,6 +803,7 @@ async def job_list_all(
 
 @_tool()
 async def inference_deploy_container(
+    clusterTag: ClusterTag,
     deploymentCommand: str,
     gpuCount: NonNegativeInt,
     instanceTypes: Annotated[str, Field(min_length=1)],
@@ -844,7 +816,6 @@ async def inference_deploy_container(
     gpuMemory: AutoResource = -1,
     cpuRequest: AutoResource = -1,
     memoryRequest: AutoResource = -1,
-    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """部署容器化推理服务（vLLM、SGLang 等）
 
@@ -853,7 +824,7 @@ async def inference_deploy_container(
             服务要监听 0.0.0.0 和下面的 port：SGLang 默认是 127.0.0.1:30000，必须写 --host 0.0.0.0 --port 8000
         gpuCount: GPU 数量
         instanceTypes: 可以调度到的机型，逗号分隔如 'ml.g5.xlarge,ml.g5.2xlarge'。
-            只能用集群里已有的机型（cluster_get_status），否则 Pod 会一直 Pending
+            只能用该集群里有节点的机型（见 cluster_list_all），否则 Pod 会一直 Pending
         dockerImage: Docker 镜像（可选，省略时使用后端默认的 vLLM 镜像）
         deploymentName: 部署名称（可选，自动生成）
         replicas: 副本数（默认 1）
@@ -912,7 +883,7 @@ def _pod_problem(pod: dict[str, Any]) -> str | None:
     return status.get("reason") or "starting"
 
 @_tool(read_only=True)
-async def inference_get_deployment_status(deploymentTag: str, clusterTag: ClusterTag | None = None) -> dict[str, Any]:
+async def inference_get_deployment_status(clusterTag: ClusterTag, deploymentTag: str) -> dict[str, Any]:
     """查询推理部署的 Pod 是否就绪。Service 建好不代表模型可用：Pod 可能排不上节点、拉不到镜像或启动失败
 
     ready 为 true 时才能调用模型。pods[].problem 是没有就绪的原因；"starting" 表示正在启动，
@@ -944,9 +915,9 @@ async def inference_get_deployment_status(deploymentTag: str, clusterTag: Cluste
     }
 
 @_tool(read_only=True)
-async def inference_list_services() -> dict[str, Any]:
-    """列出所有推理服务（包括内部 ClusterIP 和外部 LoadBalancer）"""
-    async with api_client() as client:
+async def inference_list_services(clusterTag: ClusterTag) -> dict[str, Any]:
+    """列出一个集群的所有推理服务（包括内部 ClusterIP 和外部 LoadBalancer）"""
+    async with api_client(clusterTag) as client:
         services = await _inference_services(client)
         
         # 分类服务
@@ -1013,9 +984,9 @@ async def inference_list_services() -> dict[str, Any]:
         }
 
 @_tool(read_only=True)
-async def inference_list_public_services() -> dict[str, Any]:
-    """列出可公开访问的推理服务（仅 LoadBalancer 类型）"""
-    async with api_client() as client:
+async def inference_list_public_services(clusterTag: ClusterTag) -> dict[str, Any]:
+    """列出一个集群可公开访问的推理服务（仅 LoadBalancer 类型）"""
+    async with api_client(clusterTag) as client:
         services = await _inference_services(client)
         public_services = []
         
@@ -1111,6 +1082,7 @@ async def _proxy_model_request(
 
 @_tool()
 async def inference_call_model(
+    clusterTag: ClusterTag,
     service_name: str,
     prompt: str,
     namespace: str = "default",
@@ -1132,7 +1104,7 @@ async def inference_call_model(
     """
     if model is not None and not model.strip():
         return {"success": False, "error": "model must be a non-empty model ID"}
-    async with api_client(timeout=620) as client:  # 面板最多等模型回答 600 秒
+    async with api_client(clusterTag, timeout=620) as client:  # 面板最多等模型回答 600 秒
         services = await _inference_services(client)
         target = next((svc for svc in services if
             svc.get("metadata", {}).get("name") == service_name and
@@ -1221,6 +1193,7 @@ async def hyperpod_node_delete(clusterTag: ClusterTag, nodeId: str) -> dict[str,
 
 @_tool()
 async def hyperpod_add_instance_group(
+    clusterTag: ClusterTag,
     instanceGroupName: str,
     instanceType: str,
     instanceCount: InstanceCount,
@@ -1232,7 +1205,6 @@ async def hyperpod_add_instance_group(
     newSubnet: bool = False,
     computeSubnetId: str | None = None,
     subnetId: str | None = None,
-    clusterTag: ClusterTag | None = None,
 ) -> dict[str, Any]:
     """向现有 HyperPod 集群添加新的实例组
 
@@ -1292,28 +1264,23 @@ async def hyperpod_add_instance_group(
                 "instanceCount": instanceCount,
                 "availabilityZone": availabilityZone,
                 "isSpot": isSpot,
-                "tip": f"Use hyperpod_get_instance_group_status(name='{instanceGroupName}') to monitor progress"
+                "tip": f"Use hyperpod_get_instance_group_status(clusterTag='{clusterTag}', name='{instanceGroupName}') to monitor progress"
             }
         return result
 
 
 @_tool(read_only=True)
 async def hyperpod_get_instance_group_status(
+    clusterTag: ClusterTag,
     name: str | None = None,
-    clusterTag: str | None = None,
 ) -> dict[str, Any]:
     """查询添加或扩缩容实例组后的运行状态，返回当前数量、目标数量、ready 和 failed。
 
     Args:
         name: 实例组名称（可选，省略时查询所有实例组）
-        clusterTag: 集群标签（可选，默认当前活跃集群）
     """
-    params = {}
-    if name is not None:
-        params["name"] = name
-    if clusterTag is not None:
-        params["clusterTag"] = clusterTag
-    async with api_client() as client:
+    params = {"name": name} if name is not None else {}
+    async with api_client(clusterTag) as client:
         response = await client.get(
             f"{BASE_URL}/api/cluster/hyperpod/instance-group-status", params=params
         )
@@ -1348,7 +1315,7 @@ async def hyperpod_scale_instance_group(clusterTag: ClusterTag, name: str, targe
             return {
                 "success": True,
                 "message": f"✅ Instance group '{name}' scaling to {targetCount} initiated",
-                "tip": f"Use hyperpod_get_instance_group_status(name='{name}') to monitor progress",
+                "tip": f"Use hyperpod_get_instance_group_status(clusterTag='{clusterTag}', name='{name}') to monitor progress",
             }
         return result
 

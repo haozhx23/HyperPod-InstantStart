@@ -37,6 +37,105 @@ function initialize(broadcastFn, clusterMgr) {
 // ==================== 节点组列表 API ====================
 
 /**
+ * 一个集群的所有节点组（EKS + HyperPod），包括节点数为 0 的。
+ * @param {ClusterManager} localClusterManager
+ * @param {string} clusterTag
+ * @param {object} clusterInfo 该集群的 cluster_info.json
+ */
+async function listNodeGroups(localClusterManager, clusterTag, clusterInfo) {
+  const clusterName = clusterInfo.eksCluster?.name || clusterTag;
+  const region = clusterInfo.region;
+
+  // 获取EKS节点组
+  const eksCmd = `aws eks list-nodegroups --cluster-name ${clusterName} --region ${region} --output json`;
+  const eksResult = await execAsync(eksCmd);
+  const eksData = JSON.parse(eksResult.stdout);
+
+
+  // 获取HyperPod实例组 - 优先使用userCreated，然后使用detected
+  const hyperPodGroups = [];
+
+  try {
+    // 从metadata中获取HyperPod集群信息
+    const metadataDir = localClusterManager.getClusterMetadataDir(clusterTag);
+    const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
+
+    if (fs.existsSync(clusterInfoPath)) {
+      const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
+
+      // 使用新的hyperPodCluster结构，动态获取最新状态
+      if (clusterInfo.hyperPodCluster) {
+        const hpClusterName = clusterInfo.hyperPodCluster.ClusterName;
+        console.log(`Found HyperPod cluster: ${hpClusterName}, fetching latest status...`);
+
+        try {
+          // 使用AWS Helper动态获取最新的HyperPod集群状态
+          const AWSHelpers = require('./utils/awsHelpers');
+          const hpData = await AWSHelpers.describeHyperPodCluster(hpClusterName, region);
+
+          // Collect all subnet IDs to batch-resolve AZs (include cluster-level VpcConfig as fallback)
+          const clusterSubnets = hpData.VpcConfig?.Subnets || [];
+          const allSubnetIds = [...new Set([
+            ...clusterSubnets,
+            ...(hpData.InstanceGroups || [])
+              .flatMap(ig => ig.OverrideVpcConfig?.Subnets || [])
+          ])];
+          const subnetAZMap = await AWSHelpers.getSubnetAZs(allSubnetIds, region);
+
+          for (const instanceGroup of hpData.InstanceGroups || []) {
+            // 判断 Capacity Type: Spot > Training Plan > On-Demand
+            let capacityType = 'on-demand';
+            if (instanceGroup.CapacityRequirements?.Spot) {
+              capacityType = 'spot';
+            } else if (instanceGroup.TrainingPlanArn) {
+              capacityType = 'training-plan';
+            }
+
+            // Resolve AZ from subnet: instance-level OverrideVpcConfig first, fallback to cluster-level VpcConfig
+            const subnets = instanceGroup.OverrideVpcConfig?.Subnets || clusterSubnets;
+            const availabilityZone = subnets.length > 0 ? subnetAZMap[subnets[0]] || '' : '';
+
+            hyperPodGroups.push({
+              clusterName: hpData.ClusterName,
+              clusterArn: hpData.ClusterArn,
+              clusterStatus: hpData.ClusterStatus, // 添加集群级别状态
+              name: instanceGroup.InstanceGroupName,
+              status: instanceGroup.Status,
+              instanceType: instanceGroup.InstanceType,
+              availabilityZone,
+              capacityType: capacityType, // 添加容量类型
+              currentCount: instanceGroup.CurrentCount,
+              targetCount: instanceGroup.TargetCount,
+              executionRole: instanceGroup.ExecutionRole,
+              // 网卡接口类型（efa | efa-only），legacy 组为 null。用于列表 EFA-only badge。
+              interfaceType: instanceGroup.NetworkInterface?.InterfaceType || null
+            });
+          }
+        } catch (hpError) {
+          // 集群确实不存在才返回空列表
+          if (!hpError.message.includes('ResourceNotFound')) throw hpError;
+          console.warn(`HyperPod cluster ${hpClusterName} no longer exists:`, hpError.message);
+        }
+      } else {
+        console.log('No HyperPod cluster found in metadata');
+      }
+    } else {
+      console.log('No cluster metadata found, no HyperPod clusters available');
+    }
+
+  } catch (hpError) {
+    // 凭证、权限、限流等失败必须报出来：返回空列表会让界面显示“没有 HyperPod 集群”
+    throw new Error(`Failed to read HyperPod instance groups: ${hpError.message}`);
+  }
+
+  console.log(`Returning ${hyperPodGroups.length} HyperPod instance groups`);
+
+  return {
+    hyperPodInstanceGroups: hyperPodGroups
+  };
+}
+
+/**
  * GET /nodegroups
  * 获取当前集群的所有节点组（EKS + HyperPod）
  */
@@ -57,96 +156,7 @@ router.get('/nodegroups', async (req, res) => {
       return res.status(400).json({ error: 'Cluster configuration not found' });
     }
 
-    const clusterName = clusterInfo.eksCluster?.name || activeClusterName;
-    const region = clusterInfo.region;
-
-    // 获取EKS节点组
-    const eksCmd = `aws eks list-nodegroups --cluster-name ${clusterName} --region ${region} --output json`;
-    const eksResult = await execAsync(eksCmd);
-    const eksData = JSON.parse(eksResult.stdout);
-
-
-    // 获取HyperPod实例组 - 优先使用userCreated，然后使用detected
-    const hyperPodGroups = [];
-
-    try {
-      // 从metadata中获取HyperPod集群信息
-      const metadataDir = localClusterManager.getClusterMetadataDir(activeClusterName);
-      const clusterInfoPath = path.join(metadataDir, 'cluster_info.json');
-
-      if (fs.existsSync(clusterInfoPath)) {
-        const clusterInfo = JSON.parse(fs.readFileSync(clusterInfoPath, 'utf8'));
-
-        // 使用新的hyperPodCluster结构，动态获取最新状态
-        if (clusterInfo.hyperPodCluster) {
-          const hpClusterName = clusterInfo.hyperPodCluster.ClusterName;
-          console.log(`Found HyperPod cluster: ${hpClusterName}, fetching latest status...`);
-
-          try {
-            // 使用AWS Helper动态获取最新的HyperPod集群状态
-            const AWSHelpers = require('./utils/awsHelpers');
-            const hpData = await AWSHelpers.describeHyperPodCluster(hpClusterName, region);
-
-            // Collect all subnet IDs to batch-resolve AZs (include cluster-level VpcConfig as fallback)
-            const clusterSubnets = hpData.VpcConfig?.Subnets || [];
-            const allSubnetIds = [...new Set([
-              ...clusterSubnets,
-              ...(hpData.InstanceGroups || [])
-                .flatMap(ig => ig.OverrideVpcConfig?.Subnets || [])
-            ])];
-            const subnetAZMap = await AWSHelpers.getSubnetAZs(allSubnetIds, region);
-
-            for (const instanceGroup of hpData.InstanceGroups || []) {
-              // 判断 Capacity Type: Spot > Training Plan > On-Demand
-              let capacityType = 'on-demand';
-              if (instanceGroup.CapacityRequirements?.Spot) {
-                capacityType = 'spot';
-              } else if (instanceGroup.TrainingPlanArn) {
-                capacityType = 'training-plan';
-              }
-
-              // Resolve AZ from subnet: instance-level OverrideVpcConfig first, fallback to cluster-level VpcConfig
-              const subnets = instanceGroup.OverrideVpcConfig?.Subnets || clusterSubnets;
-              const availabilityZone = subnets.length > 0 ? subnetAZMap[subnets[0]] || '' : '';
-
-              hyperPodGroups.push({
-                clusterName: hpData.ClusterName,
-                clusterArn: hpData.ClusterArn,
-                clusterStatus: hpData.ClusterStatus, // 添加集群级别状态
-                name: instanceGroup.InstanceGroupName,
-                status: instanceGroup.Status,
-                instanceType: instanceGroup.InstanceType,
-                availabilityZone,
-                capacityType: capacityType, // 添加容量类型
-                currentCount: instanceGroup.CurrentCount,
-                targetCount: instanceGroup.TargetCount,
-                executionRole: instanceGroup.ExecutionRole,
-                // 网卡接口类型（efa | efa-only），legacy 组为 null。用于列表 EFA-only badge。
-                interfaceType: instanceGroup.NetworkInterface?.InterfaceType || null
-              });
-            }
-          } catch (hpError) {
-            // 集群确实不存在才返回空列表
-            if (!hpError.message.includes('ResourceNotFound')) throw hpError;
-            console.warn(`HyperPod cluster ${hpClusterName} no longer exists:`, hpError.message);
-          }
-        } else {
-          console.log('No HyperPod cluster found in metadata');
-        }
-      } else {
-        console.log('No cluster metadata found, no HyperPod clusters available');
-      }
-
-    } catch (hpError) {
-      // 凭证、权限、限流等失败必须报出来：返回空列表会让界面显示“没有 HyperPod 集群”
-      throw new Error(`Failed to read HyperPod instance groups: ${hpError.message}`);
-    }
-
-    console.log(`Returning ${hyperPodGroups.length} HyperPod instance groups`);
-
-    res.json({
-      hyperPodInstanceGroups: hyperPodGroups
-    });
+    res.json(await listNodeGroups(localClusterManager, activeClusterName, clusterInfo));
   } catch (error) {
     console.error('Error fetching node groups:', error);
     res.status(500).json({ error: error.message });
@@ -158,5 +168,6 @@ router.get('/nodegroups', async (req, res) => {
 
 module.exports = {
   router,
-  initialize
+  initialize,
+  listNodeGroups
 };

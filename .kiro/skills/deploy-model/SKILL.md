@@ -1,6 +1,6 @@
 ---
 name: deploy-model
-description: Deploy a containerized inference model (vLLM, SGLang, etc.) to the cluster. Use when user wants to deploy a model, start inference service, or serve a model.
+description: Deploy a containerized inference model (vLLM, SGLang, etc.) to a cluster. Use when user wants to deploy a model, start inference service, or serve a model.
 ---
 
 ## Overview
@@ -20,7 +20,7 @@ Ask user for:
 - **gpuCount** (required): how many GPUs per replica
 - **replicas**: how many replicas (default 1)
 - **serviceType**: clusterip (default) or external (LoadBalancer)? Don't ask if user doesn't mention it.
-- **instanceTypes** (required by the tool): which instance type(s) to schedule on — can be multiple, e.g. ml.g5.xlarge and ml.g5.2xlarge. If user doesn't specify, call `cluster_get_status` to get the instance types in the cluster and use only GPU instance types (ml.g*, ml.p*, g*, p*). Never schedule inference workloads on CPU-only nodes. A type that is not in the cluster leaves the Pods pending.
+- **Cluster and instanceTypes**: call `cluster_list_all` and propose where to deploy, unless the user named both. Choose a cluster with a group that is `available`, has `maxFreePerNode` ≥ gpuCount, enough `free` for all replicas, enough GPU memory for the model, and the storage that the command reads (`/s3` needs an S3 claim). instanceTypes can be multiple, e.g. ml.g5.xlarge and ml.g5.2xlarge; use only types with nodes in that cluster, otherwise the Pods stay pending. Never schedule inference workloads on CPU-only nodes. If nothing fits, show the user the options (wait, or scale up a `scaled_to_zero` group) and stop.
 
 ## Step 2: Parse Command and Infer Parameters
 
@@ -46,15 +46,15 @@ The container runs the command directly, without a shell. `$VAR`, pipes, redirec
 
 ## Step 3: Confirm and Deploy
 
-1. Call `cluster_list_all` for the active cluster's tag, then show parsed parameters summary:
-   - Cluster
+1. Show parsed parameters summary:
+   - Cluster, and why this one
    - Docker image (inferred or user-specified)
    - Deployment command
    - GPU count × replicas
    - Port
    - Service type
    - Instance types
-2. After user confirms, call `inference_deploy_container` with `clusterTag`. If it is refused because the active cluster has changed, nothing was deployed: tell the user and stop
+2. After user confirms, call `inference_deploy_container`. Pass the same `clusterTag` to it and to every tool in Step 4
 
 ## Step 4: Verify
 

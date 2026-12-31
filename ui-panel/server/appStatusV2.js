@@ -14,10 +14,11 @@ const kubectlContext = require('./utils/kubectlContext');
 
 class AppStatusV2 {
   constructor() {
+    // entries：集群 context → { data, timestamp }。每个集群一份，原因同 clusterStatusV2
     this.cache = {
-      pods: { data: null, timestamp: 0, ttl: 15000 }, // 15秒缓存
-      services: { data: null, timestamp: 0, ttl: 30000 }, // 30秒缓存
-      combined: { data: null, timestamp: 0, ttl: 15000 } // 组合数据缓存
+      pods: { ttl: 15000, entries: new Map() },
+      services: { ttl: 30000, entries: new Map() },
+      combined: { ttl: 15000, entries: new Map() }
     };
     this.defaultTimeout = 20000; // 20秒默认超时
   }
@@ -39,30 +40,25 @@ class AppStatusV2 {
    * 检查缓存是否有效
    */
   isCacheValid(cacheKey, context = kubectlContext.resolveActiveContext()) {
-    const cache = this.cache[cacheKey];
-    const now = Date.now();
-    return Boolean(context && cache.context === context && cache.data && (now - cache.timestamp) < cache.ttl);
+    const { ttl, entries } = this.cache[cacheKey];
+    const entry = entries.get(context);
+    return Boolean(entry && (Date.now() - entry.timestamp) < ttl);
   }
 
   /**
    * 更新缓存
    */
-  updateCache(cacheKey, data, context, requestCache) {
-    // clearCache 或另一个请求已替换条目时，不允许旧请求写回；切走的集群也不写回。
-    if (this.cache[cacheKey] !== requestCache || context !== kubectlContext.resolveActiveContext()) return;
-    this.cache[cacheKey] = {
-      data: { ...data, cached: false },
-      context,
-      timestamp: Date.now(),
-      ttl: this.cache[cacheKey].ttl
-    };
+  updateCache(cacheKey, data, context, generation, previous) {
+    // 查询期间缓存被清除，或另一个请求已写入更新的结果：不写回旧结果
+    if (this.cache[cacheKey].entries !== generation || generation.get(context) !== previous) return;
+    generation.set(context, { data: { ...data, cached: false }, timestamp: Date.now() });
   }
 
   /**
    * 获取缓存数据
    */
-  getCachedData(cacheKey) {
-    return { ...this.cache[cacheKey].data, cached: true };
+  getCachedData(cacheKey, context) {
+    return { ...this.cache[cacheKey].entries.get(context).data, cached: true };
   }
 
   /**
@@ -74,9 +70,10 @@ class AppStatusV2 {
       const { context } = target;
       if (!forceRefresh && this.isCacheValid('pods', context)) {
         console.log('Returning cached pods data');
-        return this.getCachedData('pods');
+        return this.getCachedData('pods', context);
       }
-      const requestCache = this.cache.pods;
+      const generation = this.cache.pods.entries;
+      const previous = generation.get(context);
       console.log('Fetching fresh pods data...');
       const startTime = Date.now();
       
@@ -91,7 +88,7 @@ class AppStatusV2 {
         version: 'v2'
       };
 
-      this.updateCache('pods', result, context, requestCache);
+      this.updateCache('pods', result, context, generation, previous);
       console.log(`Pods data fetched in ${result.fetchTime}ms: ${result.count} pods`);
       
       return result;
@@ -115,9 +112,10 @@ class AppStatusV2 {
       const { context } = target;
       if (!forceRefresh && this.isCacheValid('services', context)) {
         console.log('Returning cached services data');
-        return this.getCachedData('services');
+        return this.getCachedData('services', context);
       }
-      const requestCache = this.cache.services;
+      const generation = this.cache.services.entries;
+      const previous = generation.get(context);
       console.log('Fetching fresh services data...');
       const startTime = Date.now();
       
@@ -163,7 +161,7 @@ class AppStatusV2 {
         version: 'v2'
       };
 
-      this.updateCache('services', result, context, requestCache);
+      this.updateCache('services', result, context, generation, previous);
       console.log(`Services data fetched in ${result.fetchTime}ms: ${result.count} services (default + hyperpod-inference-system routing)`);
       
       return result;
@@ -185,9 +183,10 @@ class AppStatusV2 {
       const target = kubectlContext.resolveClusterTarget();
       if (!forceRefresh && this.isCacheValid('combined', target.context)) {
         console.log('Returning cached combined app status');
-        return this.getCachedData('combined');
+        return this.getCachedData('combined', target.context);
       }
-      const requestCache = this.cache.combined;
+      const generation = this.cache.combined.entries;
+      const previous = generation.get(target.context);
       console.log('Fetching fresh combined app status...');
       const startTime = Date.now();
       
@@ -215,7 +214,7 @@ class AppStatusV2 {
 
       // 部分失败可返回成功的资源，但不能缓存为一次完整成功，下一次请求应重试失败项。
       if (!pods.error && !services.error) {
-        this.updateCache('combined', result, target.context, requestCache);
+        this.updateCache('combined', result, target.context, generation, previous);
       }
       console.log(`Combined app status fetched in ${result.fetchTime}ms`);
       
@@ -234,13 +233,7 @@ class AppStatusV2 {
    * 清除所有缓存
    */
   clearAllCache() {
-    Object.keys(this.cache).forEach(key => {
-      this.cache[key] = {
-        data: null,
-        timestamp: 0,
-        ttl: this.cache[key].ttl
-      };
-    });
+    Object.values(this.cache).forEach(cache => { cache.entries = new Map(); });
     console.log('All app status cache cleared');
   }
 
@@ -249,11 +242,7 @@ class AppStatusV2 {
    */
   clearCache(cacheKey) {
     if (this.cache[cacheKey]) {
-      this.cache[cacheKey] = {
-        data: null,
-        timestamp: 0,
-        ttl: this.cache[cacheKey].ttl
-      };
+      this.cache[cacheKey].entries = new Map();
       console.log(`App status cache cleared: ${cacheKey}`);
     }
   }
@@ -316,12 +305,13 @@ const handleAppCacheStatus = (req, res) => {
   const cacheStatus = {};
   
   Object.keys(appStatusV2.cache).forEach(key => {
-    const cache = appStatusV2.cache[key];
+    const { ttl, entries } = appStatusV2.cache[key];
+    const { timestamp = 0 } = entries.get(kubectlContext.resolveActiveContext()) || {};
     cacheStatus[key] = {
       cached: appStatusV2.isCacheValid(key),
-      timestamp: cache.timestamp,
-      ttl: cache.ttl,
-      age: Date.now() - cache.timestamp
+      timestamp,
+      ttl,
+      age: Date.now() - timestamp
     };
   });
   

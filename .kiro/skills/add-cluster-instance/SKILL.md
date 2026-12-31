@@ -5,11 +5,11 @@ description: Add a new instance group to an existing HyperPod cluster. Use when 
 
 ## Overview
 
-Add a new HyperPod instance group to the current active cluster. Corresponds to the "Add Instance Group" button on the Cluster Management page.
+Add a new HyperPod instance group to a cluster. Corresponds to the "Add Instance Group" button on the Cluster Management page.
 
 ## Step 1: Collect Parameters
 
-1. Call `cluster_list_all` for the active cluster's tag, then `cluster_get_availability_zones` and `cluster_get_available_instances` in parallel
+1. Call `cluster_list_all`. If the user did not name a cluster and there is more than one, ask which one. If that cluster already has a group with the wanted instance type that is `scaled_to_zero`, say so: scaling it up may be all that is needed. Then call `cluster_get_availability_zones` and `cluster_get_available_instances` in parallel, with that cluster's `clusterTag`
 2. Ask user for ALL of the following (show available options):
    - **instanceGroupName**: name for the new instance group
    - **instanceType**: GPU instance type (e.g. ml.g5.xlarge, ml.p4d.24xlarge)
@@ -29,13 +29,13 @@ Add a new HyperPod instance group to the current active cluster. Corresponds to 
 
 ## Step 3: Add Instance Group
 
-1. Call `hyperpod_add_instance_group` with the validated parameters and `clusterTag`. If it is refused because the active cluster has changed, nothing was added: tell the user and stop
+1. Call `hyperpod_add_instance_group` with the validated parameters and `clusterTag`
 2. Inform user: estimated wait 5-15 minutes
-3. **MUST poll** `hyperpod_get_instance_group_status(name=instanceGroupName)` every **60 seconds** until `ready: true` or `failed: true`. This checks actual cluster state and current/target capacity; `hyperpod_get_creation_status` only checks the initial CloudFormation creation. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling.
+3. **MUST poll** `hyperpod_get_instance_group_status(clusterTag, name=instanceGroupName)` every **60 seconds** until `ready: true` or `failed: true`. This checks actual cluster state and current/target capacity; `hyperpod_get_creation_status` only checks the initial CloudFormation creation. Between each poll, call `wait_seconds(60)` to wait. Report each poll result to the user. Do NOT skip polling.
 
 ## Step 4: Verify
 
-1. Call `cluster_get_status` to show updated cluster state (nodes, GPUs, instance groups)
+1. Call `cluster_list_all` to show the updated state of the cluster (instance groups, nodes, GPUs)
 2. Summarize what was added
 
 ## Rules

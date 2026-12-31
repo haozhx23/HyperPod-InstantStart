@@ -215,14 +215,17 @@ async function getCurrentRoleArn() {
   return extractRoleArn(identity.Arn);
 }
 
-// Instance type info cache: { ec2Type: { vCPUs, memoryGiB, gpuCount, gpuMemoryMiB, efaSupported, efaInterfaces } }
+// Instance type info cache: { ec2Type: getInstanceTypeInfo() 的结果 }
 const _instanceInfoCache = {};
 
 /**
  * 查询实例类型的完整硬件信息（带缓存）
  * @param {string} instanceType - 实例类型，如 ml.p5.48xlarge 或 p5.48xlarge
  * @param {string} [region] - AWS 区域，默认当前区域
- * @returns {Promise<Object>} { vCPUs, memoryGiB, gpuCount, gpuMemoryMiB, efaSupported, efaInterfaces }
+ * @returns {Promise<Object>} { vCPUs, memoryGiB, gpuCount, gpuMemoryMiB, neuronDeviceCount, acceleratorName,
+ *   acceleratorMemoryMiB, efaSupported, efaInterfaces }。acceleratorName 是 GPU 或 Neuron 设备的型号，
+ *   acceleratorMemoryMiB 是单张 GPU 的显存；Neuron 不给，EC2 报的值不对（2026-12-31 实测 trn2.48xlarge
+ *   每颗 512 GiB，规格是 96 GB）。查询失败时数量全为 0（vCPUs 为 0 只会出现在这种情况）
  */
 async function getInstanceTypeInfo(instanceType, region) {
   const ec2Type = instanceType.replace(/^ml\./, '');
@@ -235,7 +238,7 @@ async function getInstanceTypeInfo(instanceType, region) {
     const stdout = await runAws([
       'ec2', 'describe-instance-types',
       '--instance-types', ec2Type,
-      '--query', 'InstanceTypes[0].{vCPUs: VCpuInfo.DefaultVCpus, MemoryMiB: MemoryInfo.SizeInMiB, GPUs: GpuInfo.Gpus[0].Count, GPUMemMiB: GpuInfo.TotalGpuMemoryInMiB, EfaSupported: NetworkInfo.EfaSupported, EfaInterfaces: NetworkInfo.EfaInfo.MaximumEfaInterfaces}',
+      '--query', 'InstanceTypes[0].{vCPUs: VCpuInfo.DefaultVCpus, MemoryMiB: MemoryInfo.SizeInMiB, GPUs: GpuInfo.Gpus[0].Count, GPUMemMiB: GpuInfo.TotalGpuMemoryInMiB, Gpu: GpuInfo.Gpus[0], Neuron: NeuronInfo.NeuronDevices[0], EfaSupported: NetworkInfo.EfaSupported, EfaInterfaces: NetworkInfo.EfaInfo.MaximumEfaInterfaces}',
       '--output', 'json',
       '--region', r,
     ]);
@@ -245,6 +248,9 @@ async function getInstanceTypeInfo(instanceType, region) {
       memoryGiB: raw.MemoryMiB ? Math.round(raw.MemoryMiB / 1024) : 0,
       gpuCount: raw.GPUs || 0,
       gpuMemoryMiB: raw.GPUMemMiB || 0,
+      neuronDeviceCount: raw.Neuron?.Count || 0,
+      acceleratorName: (raw.Gpu || raw.Neuron)?.Name || null,
+      acceleratorMemoryMiB: raw.Gpu?.MemoryInfo?.SizeInMiB || null,
       efaSupported: raw.EfaSupported || false,
       efaInterfaces: raw.EfaInterfaces || 0,
     };
@@ -254,7 +260,7 @@ async function getInstanceTypeInfo(instanceType, region) {
     console.warn(`Failed to query instance info for ${ec2Type}:`, e.message);
     // 失败结果不进缓存：缓存只按实例类型做 key、在进程内永久有效，一次失败（网络抖动、
     // 或在另一个集群的 region 查询失败）会让这个类型此后一直显示为全零。
-    return { vCPUs: 0, memoryGiB: 0, gpuCount: 0, gpuMemoryMiB: 0, efaSupported: false, efaInterfaces: 0 };
+    return { vCPUs: 0, memoryGiB: 0, gpuCount: 0, gpuMemoryMiB: 0, neuronDeviceCount: 0, acceleratorName: null, acceleratorMemoryMiB: null, efaSupported: false, efaInterfaces: 0 };
   }
 }
 

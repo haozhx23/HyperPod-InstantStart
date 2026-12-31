@@ -16,8 +16,8 @@
  * `arn:aws:eks:<region>:<account>:cluster/<name>`，因此不需要额外记录映射。
  *
  * **多步操作（务必先读）**：本模块在 **exec 时刻** 解析活跃集群，所以同一个操作的前后两条
- * 命令之间有人切换集群时，目标会变。写请求由 `utils/targetCluster.js` 用 `runWithCluster()`
- * 把请求开始时的集群固定到整个请求，包括它启动的后台任务。读请求不固定：状态查询用
+ * 命令之间有人切换集群时，目标会变。写请求和指明了目标集群的请求由 `utils/targetCluster.js`
+ * 用 `runWithCluster()` 把集群固定到整个请求，包括它启动的后台任务。其他读请求不固定：状态查询用
  * `resolveClusterTarget()` 捕获目标，导入/连接测试使用 describe-cluster 返回的 ARN。
  * 不在请求里运行的代码（定时器、WebSocket 消息）要自己先取一次 context 再传给每条命令。
  *
@@ -81,8 +81,13 @@ function runWithCluster(clusterTag, fn) {
   return requestCluster.run(clusterTag, fn);
 }
 
+/** 当前请求固定到的集群；不在请求里，或请求没有固定目标时是 undefined。 */
+function pinnedClusterTag() {
+  return requestCluster.getStore();
+}
+
 function readActiveClusterTag(baseDir) {
-  const pinned = requestCluster.getStore();
+  const pinned = pinnedClusterTag();
   if (pinned) return pinned;
   try {
     const data = JSON.parse(fs.readFileSync(path.join(baseDir, 'active_cluster.json'), 'utf8'));
@@ -309,6 +314,7 @@ module.exports = {
   isInjectionEnabled,
   readContextFromMetadata,
   runWithCluster,
+  pinnedClusterTag,
   readActiveClusterTag,
   resolveClusterTarget,
   resolveActiveContext,
